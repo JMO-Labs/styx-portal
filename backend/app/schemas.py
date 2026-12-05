@@ -452,6 +452,7 @@ class WorkstationHeartbeatResponse(BaseModel):
     # One-shot: when True the agent restarts its gateway, dropping live stream
     # clients (set by logout-with-active-session teardown).
     disconnect_clients: bool = False
+    disconnect_reason: str | None = None  # "idle" | "logout" | "access"
     # Hash of the workstation icon; the agent re-fetches /api/agent/icon on change.
     icon_etag: str = ""
     # {"version": ...} when the agent should self-update now.

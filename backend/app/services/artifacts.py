@@ -7,6 +7,7 @@ Two kinds of artifacts:
   manylinux build env). Never downloaded here.
 """
 import asyncio
+import hashlib
 from pathlib import Path
 
 import httpx
@@ -22,6 +23,19 @@ ARTIFACTS: dict[str, str | None] = {
     # nwg-drawer (app grid) + nwg-dock binaries — built on the server because
     # they are absent from some distro repos (e.g. Ubuntu 24.04).
     "nwg-shell-x86_64.tar.gz": None,
+    # selkies 2.3.0 Rust engine (upstream release, sha256 pinned below).
+    "selkies-2.3.0-x86_64-linux-gnu.tar.gz":
+        "https://github.com/selkies-project/selkies/releases/download/2.3.0/"
+        "selkies-2.3.0-x86_64-linux-gnu.tar.gz",
+    # Upstream 2.3.0 web client + PR #694; scripts/build_selkies_web.sh.
+    # Remove once a selkies release contains #694.
+    "selkies-web-2.3.0-styx1.tar.gz": None,
+}
+
+# name -> sha256 for URL-backed artifacts (from the release's SHA256SUMS)
+ARTIFACT_SHA256: dict[str, str] = {
+    "selkies-2.3.0-x86_64-linux-gnu.tar.gz":
+        "ff9a276e0396d4630eb2d54311bfda35bba62ca0bdb717cba520e755d1a42530",
 }
 
 
@@ -56,6 +70,9 @@ async def ensure_artifact(name: str) -> Path:
         tmp = dest.with_suffix(".part")
         try:
             await _download(url, tmp)
+            want = ARTIFACT_SHA256.get(name)
+            if want and hashlib.sha256(tmp.read_bytes()).hexdigest() != want:
+                raise ArtifactMissing(f"{name}: sha256 mismatch, download discarded")
             tmp.rename(dest)
         finally:
             tmp.unlink(missing_ok=True)

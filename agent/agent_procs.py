@@ -5,6 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import engine_rs
 from health import gw_state_path, read_stream_mode, stream_mode_path  # noqa: F401
 
 
@@ -49,6 +50,7 @@ def build_gateway_cmd(cfg: dict, upstream_port: int,
         "STYX_GW_WEBRTC_OFF": "1" if ss.get("turn_budget_paused") else "",
         "STYX_GW_SEAT_DIR": seat_dir,
         "STYX_GW_ICON_DIR": str(install),
+        "STYX_GW_ENGINE": engine_rs.effective_engine(cfg, install),
     }
     cmd = [str(install / "venv/bin/python"), str(install / "gateway.py"),
            str(cfg["port"]), str(upstream_port)]
@@ -111,6 +113,12 @@ def sleep_or_kill(state_path, seconds: float, step: float = 0.5, stop=None) -> N
     while (time.monotonic() < end and not kill_requested(state_path)
            and not (stop and stop())):
         time.sleep(min(step, max(0.0, end - time.monotonic())))
+
+
+def disconnect_msg(hb: dict) -> str:
+    r = hb.get("disconnect_reason")
+    r = r if r in ("idle", "logout", "access") else "unspecified"
+    return f"server requested client disconnect ({r}); restarting gateway"
 
 
 def drop_clients(procs: dict) -> None:

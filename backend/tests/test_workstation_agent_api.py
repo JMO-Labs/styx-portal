@@ -160,3 +160,20 @@ async def test_heartbeat_v1_agent_gets_no_seat_keys(client, session):
                           json={"status": "online", "health": {"agent_version": "0.4.11"}},
                           headers=_auth())
     assert "seat_shell" not in r.json()["stream_settings"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["idle", "logout", "access"])
+async def test_heartbeat_returns_disconnect_reason_and_clears(client, session, reason):
+    ws = await _make_ws(session, status="online")
+    ws.disconnect_pending = True
+    ws.disconnect_reason = reason
+    session.add(ws)
+    await session.commit()
+    r = await client.post("/api/agent/heartbeat", json={"status": "online"}, headers=_auth())
+    assert r.json()["disconnect_clients"] is True
+    assert r.json()["disconnect_reason"] == reason
+    await session.refresh(ws)
+    assert ws.disconnect_reason is None
+    r2 = await client.post("/api/agent/heartbeat", json={"status": "online"}, headers=_auth())
+    assert r2.json()["disconnect_reason"] is None

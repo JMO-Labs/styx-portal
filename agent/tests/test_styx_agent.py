@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pytest  # noqa: E402
 import styx_agent  # noqa: E402
 
 
@@ -237,6 +238,7 @@ def _doctor_env(monkeypatch, tmp_path, mode, gnome, token):
                         lambda *a, **k: type("R", (), {"stdout": "active\n"})())
     monkeypatch.setattr(styx_agent.socket.socket, "connect_ex", lambda s, a: 0)
     monkeypatch.setattr(styx_agent.seat_gnome, "gnome_available", lambda: gnome)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: i / "rs")
     inst = tmp_path / "inst"
     (inst / "venv/bin").mkdir(parents=True)
     (inst / "venv/bin/python").write_text("")
@@ -502,3 +504,114 @@ def test_sleep_or_kill_honours_stop(tmp_path):
     t = time.monotonic()
     sleep_or_kill(tmp_path / "gw.json", 5, step=0.01, stop=lambda: True)
     assert time.monotonic() - t < 1
+
+
+def test_engine_only_change_relaunches_selkies_not_seat():
+    old = {"video_crf": 25, "engine": "rs"}
+    keys = styx_agent.settings_restart_keys(old, {**old, "engine": "py"})
+    assert "selkies" in keys
+    assert "seat" not in keys and "portal" not in keys
+
+
+def test_health_engine_reports_rs_when_binary_ok(tmp_path, monkeypatch):
+    _, cfg = _cfg(tmp_path)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: Path("/x"))
+    assert styx_agent.health_payload(cfg, True, True)["engine"] == "selkies-rs 2.3.0"
+    cfg["stream_settings"]["engine"] = "py"
+    assert styx_agent.health_payload(cfg, True, True)["engine"] == "pixelflux"
+
+
+def test_doctor_checks_rs_binary(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: None)
+    assert styx_agent.doctor(cfg) == 1
+    assert "selkies 2.3.0 binary" in capsys.readouterr().out
+    cfg["stream_settings"] = {"engine": "py"}
+    assert styx_agent.doctor(cfg) == 0
+
+
+def test_gateway_env_engine(monkeypatch, tmp_path):
+    _, cfg = _cfg(tmp_path)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: i / "rs")
+    assert styx_agent.build_gateway_cmd(cfg, 1)[1]["STYX_GW_ENGINE"] == "rs"
+    cfg["stream_settings"] = {"engine": "py"}
+    assert styx_agent.build_gateway_cmd(cfg, 1)[1]["STYX_GW_ENGINE"] == "py"
+
+
+def test_gateway_env_engine_falls_back_when_binary_missing(monkeypatch, tmp_path):
+    _, cfg = _cfg(tmp_path)           # setting absent -> rs, but no binary
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: None)
+    assert styx_agent.build_gateway_cmd(cfg, 1)[1]["STYX_GW_ENGINE"] == "py"
+
+
+def test_doctor_rs_detail_only_on_fail(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    assert styx_agent.doctor(cfg) == 0
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "2.3.0 binary" in ln)
+    assert "[OK]" in line and "—" not in line
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: None)
+    assert styx_agent.doctor(cfg) == 1
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "2.3.0 binary" in ln)
+    assert "[FAIL]" in line and "running 2.2.1" in line
+
+
+def test_doctor_web_carrier_line(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    assert styx_agent.doctor(cfg) == 0          # advisory: missing never fails
+    out = capsys.readouterr().out
+    assert "selkies web carrier 2.3.0-styx1" in out and "built-in 2.3.0 client" in out
+    web = Path(cfg["install_dir"]) / styx_agent.engine_rs.WEB
+    web.mkdir(parents=True)
+    (web / "index.html").write_text("<html>")
+    styx_agent.doctor(cfg)
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "web carrier" in ln)
+    assert "[OK]" in line and "built-in" not in line
+    cfg["stream_settings"] = {"engine": "py"}
+    styx_agent.doctor(cfg)
+    assert "web carrier" not in capsys.readouterr().out
+
+
+def _x11_line(capsys):
+    return [ln for ln in capsys.readouterr().out.splitlines() if "seat X11 off" in ln]
+
+
+def test_doctor_seat_x11_marker_matches(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 46.0")
+    (Path(cfg["install_dir"]) / "seat-no-x11").write_text("GNOME Shell 46.0|eager\n")
+    assert styx_agent.doctor(cfg) == 0           # advisory: never gates
+    (line,) = _x11_line(capsys)
+    assert "[FAIL]" in line and "no clipboard on the 2.3 engine" in line
+    assert "seat-no-x11" in line
+
+
+def test_doctor_seat_x11_marker_other_version_or_py(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 48.0")
+    (Path(cfg["install_dir"]) / "seat-no-x11").write_text("GNOME Shell 46.0|eager\n")
+    styx_agent.doctor(cfg)
+    assert _x11_line(capsys) == []
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 46.0")
+    cfg["stream_settings"] = {"engine": "py"}
+    styx_agent.doctor(cfg)
+    assert _x11_line(capsys) == []
+
+
+def test_doctor_seat_x11_setting_off(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 46.0")
+    cfg["stream_settings"] = {"seat_x11": "off"}
+    styx_agent.doctor(cfg)
+    (line,) = _x11_line(capsys)
+    assert "seat_x11" in line
+
+
+@pytest.mark.parametrize("hb_reason,shown", [
+    ("idle", "idle"), ("logout", "logout"), ("access", "access"),
+    (None, "unspecified"), ("rm -rf", "unspecified"), (7, "unspecified")])
+def test_disconnect_msg_reason(hb_reason, shown):
+    hb = {"disconnect_clients": True}
+    if hb_reason is not None:
+        hb["disconnect_reason"] = hb_reason
+    assert styx_agent.disconnect_msg(hb) == (
+        f"server requested client disconnect ({shown}); restarting gateway")

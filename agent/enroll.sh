@@ -261,8 +261,8 @@ if [[ "$UPGRADE" == 1 ]]; then
   [[ -f "$INSTALL_DIR.prev/seat-size" ]] && cp -a "$INSTALL_DIR.prev/seat-size" "$INSTALL_DIR/seat-size"
 fi
 mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$UNIT_DIR" "$INSTALL_DIR/logs"
-for pair in "agent.py styx_agent.py" "engine.py engine.py" \
-            "gateway.py gateway.py" "gateway_html.py gateway_html.py" "gamemode.py gamemode.py" "gateway_ws.py gateway_ws.py" "gateway_webrtc.py gateway_webrtc.py" "agent_procs.py agent_procs.py" "seat_systemd.py seat_systemd.py" "seat_gnome.py seat_gnome.py" "xwl_eager.py xwl_eager.py" "codecpref.py codecpref.py" \
+for pair in "agent.py styx_agent.py" "engine.py engine.py" "engine_rs.py engine_rs.py" "stream_override.py stream_override.py" \
+            "gateway.py gateway.py" "gateway_html.py gateway_html.py" "gamemode.py gamemode.py" "gateway_ws.py gateway_ws.py" "gateway_webrtc.py gateway_webrtc.py" "agent_procs.py agent_procs.py" "seat_systemd.py seat_systemd.py" "seat_gnome.py seat_gnome.py" "xwl_eager.py xwl_eager.py" "codecpref.py codecpref.py" "xgeom.py xgeom.py" \
             "seat_labwc.py seat_labwc.py" "health.py health.py" \
             "refit.py refit.py" "seat_scale.py seat_scale.py" "shallow_pipe.py shallow_pipe.py" "viewers.py viewers.py" "seat_portal.py seat_portal.py" "seat_clipboard.py seat_clipboard.py" "portal_api.py portal_api.py" \
             "clipboard_bridge.py clipboard_bridge.py" "favicon.py favicon.py" "seat_thumb.py seat_thumb.py" "seat_thumb_grab.py seat_thumb_grab.py" "seat_scopes.py seat_scopes.py" "seat_hold.py seat_hold.py" "seat_input.py seat_input.py" "seat_monitor.py seat_monitor.py" \
@@ -272,6 +272,23 @@ for pair in "agent.py styx_agent.py" "engine.py engine.py" \
     || fail E05 "Could not download $remote from $SERVER/api/enroll/. Server may be mid-restart or missing its ./agent mount (AGENT_DIR) — retry, then check server logs."
 done
 chmod +x "$INSTALL_DIR/uninstall.sh"
+
+SELKIES_RS=2.3.0
+SELKIES_WEB=2.3.0-styx1
+note "downloading selkies $SELKIES_RS engine (cached on server)…"
+ENG="$INSTALL_DIR/engines"; mkdir -p "$ENG/selkies-$SELKIES_RS"
+fetch "$SERVER/api/enroll/artifacts/selkies-$SELKIES_RS-x86_64-linux-gnu.tar.gz" -o "$INSTALL_DIR/selkies-rs.tar.gz" \
+  && tar -xzf "$INSTALL_DIR/selkies-rs.tar.gz" -C "$ENG/selkies-$SELKIES_RS" --strip-components=1 \
+  && [[ -x "$ENG/selkies-$SELKIES_RS/bin/selkies" ]] \
+  || fail E05 "selkies $SELKIES_RS engine unavailable or corrupt. Server mid-restart? Retry; see docs/WORKSTATIONS.md."
+mkdir -p "$ENG/selkies-web-$SELKIES_WEB"
+if fetch "$SERVER/api/enroll/artifacts/selkies-web-$SELKIES_WEB.tar.gz" -o "$INSTALL_DIR/selkies-web.tar.gz" \
+   && tar -xzf "$INSTALL_DIR/selkies-web.tar.gz" -C "$ENG/selkies-web-$SELKIES_WEB" --strip-components=1; then
+  :
+else
+  rm -rf "$ENG/selkies-web-$SELKIES_WEB"
+  note "WARNING: selkies web client artifact missing — run scripts/build_selkies_web.sh on the server."
+fi
 
 note "downloading wheels (cached on server)…"
 for art in wheelhouse-x86_64.tar.gz; do

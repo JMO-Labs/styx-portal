@@ -104,7 +104,8 @@ def create_app(user: str, password: str,
                idle_lead_s: int = 60, idle_enabled: bool = False,
                seat_dir: str = "", icon_dir: str = "",
                transport: str = "", max_session_s: int = 0,
-               webrtc_off: bool = False) -> web.Application:
+               webrtc_off: bool = False,
+               engine: str = "") -> web.Application:
     # The supervisor can promote a warm standby selkies on a refit: the live
     # port is then in <seat_dir>/selkies-port, re-read per request.
     port_file = os.path.join(seat_dir, "selkies-port") if seat_dir else ""
@@ -570,7 +571,7 @@ def create_app(user: str, password: str,
             html = inject_favicon(html, icon[2])
         html = inject_idle_watchdog(html, idle_timeout_s, idle_lead_s, idle_enabled)
         html = inject_webrtc(html, True)   # sidebar may pick WebRTC: shim arms on signaling open
-        html = inject_gamemode(html)
+        html = inject_gamemode(html, lockcursor=engine != "rs")
         html = inject_codecpref(html)
         html = inject_cursor_hide(html, bool(seat_dir))
         html = inject_touch_scroll(html)
@@ -725,12 +726,13 @@ def main() -> None:
     transport = os.environ.get("STYX_GW_TRANSPORT", "")
     max_session_s = int(os.environ.get("STYX_GW_MAX_SESSION_S", "0") or "0")
     webrtc_off = os.environ.get("STYX_GW_WEBRTC_OFF", "") == "1"
+    engine = os.environ.get("STYX_GW_ENGINE", "")   # "rs" = selkies 2.3 (no lockcursor shim)
     web.run_app(create_app(user, password, upstream_port, files_dir,
                            state_file=state_file, idle_timeout_s=idle_timeout_s,
                            idle_lead_s=idle_lead_s, idle_enabled=idle_enabled,
                            seat_dir=seat_dir, icon_dir=icon_dir,
                            transport=transport, max_session_s=max_session_s,
-                           webrtc_off=webrtc_off),
+                           webrtc_off=webrtc_off, engine=engine),
                 host="0.0.0.0", port=listen_port)
 
 

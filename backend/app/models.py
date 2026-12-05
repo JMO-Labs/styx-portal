@@ -325,6 +325,8 @@ class Workstation(SQLModel, table=True):
     # One-shot flag: set when a user logs out with an active session; the next
     # agent heartbeat returns disconnect_clients=True and consumes the flag.
     disconnect_pending: bool = False
+    # Why: "idle" | "logout" | "access"; consumed with the flag.
+    disconnect_reason: str | None = None
     # Latch so an idle force-disconnect fires once per session, not every
     # heartbeat. Without it, an idle browser that auto-reconnects keeps
     # active_connections > 0 while idle, so the backend re-issues a disconnect

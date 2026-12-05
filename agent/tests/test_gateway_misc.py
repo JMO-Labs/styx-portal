@@ -174,3 +174,9 @@ async def test_switch_remembers_mode(tmp_path, status, body, expect):
     finally:
         await client.close()
         await up.close()
+
+
+def test_gamemode_rs_has_no_lockcursor():
+    html = gateway.inject_gamemode("<head></head>", lockcursor=False)
+    assert "styx-gamemode" in html and "styx-lockcursor" not in html
+    assert "styx-lockcursor" in gateway.inject_gamemode("<head></head>")

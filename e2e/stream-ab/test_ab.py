@@ -38,3 +38,12 @@ def test_recovery_run_needs_steady_motion():
     assert ab.motion_ok("drop10", {"frames": 2000, "marks": [["page", 1], ["end", 91]]})
     assert not ab.motion_ok("drop10", {"frames": 193, "marks": [["page", 1], ["end", 91]]})
     assert ab.motion_ok("hotel", {"frames": 0})            # only outage runs need motion
+
+
+def test_settings_lines_both_engines():
+    """Real 'Stream settings' lines: 2.2.1 (py) and 2.3.0 (rs, harness timestamp prefix), GAME-01 2026-12-05."""
+    py = "11:21:48 [Wayland] Stream settings active -> Res: 2556x1290 | FPS: 60.0 | Stripes: 1 | Mode: AV1 (NVENC) | CBR 30000 | PaintOver CRF: 12"
+    rs = "11:55:29 [Wayland] Stream settings active -> Res: 2556x1290 | FPS: 60.0 | Stripes: 1 | Mode: H264 (NVENC) | CBR 4000 | PaintOver CRF: 12"
+    assert ab.SETTINGS.search(py).groups() == ("AV1", "NVENC", "CBR 30000")
+    assert ab.SETTINGS.search(rs).groups() == ("H264", "NVENC", "CBR 4000")
+    assert float(ab.FPS_SET.search(rs)[1]) == 60.0

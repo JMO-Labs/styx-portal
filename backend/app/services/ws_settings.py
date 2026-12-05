@@ -9,6 +9,7 @@ _VIDEO_ALIASES = {"h264_crf": "video_crf",
                   "h264_paintover_crf": "video_paintover_crf"}
 _SEAT_SHELLS = ("gnome", "labwc")
 _SEAT_X11 = ("auto", "off")
+_ENGINES = ("rs", "py")
 
 
 def is_v2_agent(agent_version: str | None) -> bool:
@@ -30,7 +31,7 @@ def supports_webrtc(agent_version: str | None) -> bool:
 STREAM_SYS_KEYS = (
     "WORKSTATION_IDLE_TIMEOUT_S", "WORKSTATION_IDLE_WARN_LEAD_S",
     "WORKSTATION_IDLE_TIMEOUT_ENABLED", "WORKSTATION_SEAT_WIDTH", "WORKSTATION_SEAT_HEIGHT",
-    "WORKSTATION_TRANSPORT", "WEBRTC_TURN_PROVIDER", "WEBRTC_MAX_SESSION_H",
+    "WORKSTATION_TRANSPORT", "WORKSTATION_ENGINE", "WEBRTC_TURN_PROVIDER", "WEBRTC_MAX_SESSION_H",
     "CLOUDFLARE_TURN_TOKEN_ID", "CLOUDFLARE_TURN_API_TOKEN", "TURN_HOST", "TURN_PORT",
     "TURN_PROTOCOL", "TURN_TLS",
     "WORKSTATION_DEFAULT_ENCODER", "WORKSTATION_DEFAULT_FRAMERATE", "WORKSTATION_DEFAULT_BITRATE_KBPS",
@@ -114,6 +115,9 @@ def resolve_stream_settings(ws_ss: dict | None, sys: Mapping[str, Any],
     for old, new in _VIDEO_ALIASES.items():
         if new not in eff and old in eff:
             eff[new] = eff[old]
+    want = ss.get("engine")
+    sysv = sys.get("WORKSTATION_ENGINE")
+    eff["engine"] = want if want in _ENGINES else sysv if sysv in _ENGINES else "rs"
     shell = ss.get("seat_shell")
     eff["seat_shell"] = shell if shell in _SEAT_SHELLS else "gnome"
     eff["seat_x11"] = ss["seat_x11"] if ss.get("seat_x11") in _SEAT_X11 else "auto"

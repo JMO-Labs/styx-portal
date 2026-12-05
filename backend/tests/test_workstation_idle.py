@@ -51,6 +51,7 @@ async def test_idle_past_timeout_triggers_disconnect(client, session):
                           headers=_auth())
     assert r.status_code == 200
     assert r.json()["disconnect_clients"] is True
+    assert r.json()["disconnect_reason"] == "idle"
 
     # Verify disconnect_pending was set (and consumed)
     await session.refresh(ws)

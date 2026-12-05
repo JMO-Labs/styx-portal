@@ -78,6 +78,13 @@ Agent 0.10.0 moved to Selkies 2.2. **Rebuild the wheelhouse before upgrading age
 
 Rerun this after portal upgrades to sync agent versions.
 
+Agent 1.0.0 adds the selkies 2.3.0 engine. Two more artifacts:
+
+- `selkies-2.3.0-x86_64-linux-gnu.tar.gz`: the upstream release binary. The server downloads it from GitHub (sha256-pinned) on the first enroll or update request, so it **needs GitHub egress**. On an egress-restricted server, pre-seed it: download the release tarball, check it against the release's `SHA256SUMS`, and place it in `ARTIFACT_CACHE_DIR`. Without it enrollment fails with E05.
+- `selkies-web-2.3.0-styx1.tar.gz`: the web client carrier. **Build it before each release**: `scripts/build_selkies_web.sh <selkies checkout with PR #694>` writes it to `ARTIFACT_CACHE_DIR` (default `./data/artifacts`); copy it into the server's cache (for k3s, the artifact volume). It is optional: until it is there, agents use selkies' built-in client (no reconnect cursor relock) and the update manifest does not ask for it.
+
+On the GNOME seat, the 2.3 engine syncs the clipboard only while seat X11 is on (see [Agent: selkies 2.3 engine](../build/agent.md)).
+
 ## Configuration
 
 All settings are environment variables or `.env` file entries on the **server**. Adjust them before enrolling workstations:
