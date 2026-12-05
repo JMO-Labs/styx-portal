@@ -221,7 +221,7 @@ def test_rs_gnome_seat_gets_private_runtime_without_foreign_sockets(tmp_path, mo
     priv = Path(env["XDG_RUNTIME_DIR"])
     assert priv.parent == rt / "styx-rs" and stat.S_IMODE(priv.stat().st_mode) == 0o700
     names = sorted(p.name for p in priv.iterdir())
-    assert names == ["bus", "pipewire-0", "pulse"]           # nothing named wayland-*
+    assert names == ["bus", "pipewire-0"]      # no wayland-*; no pulse (libpulse O_NOFOLLOW)
     assert all((priv / n).resolve() == rt / n for n in names)
     assert f"--wayland-host-display={rt}/wayland-70" in cmd   # absolute: outside priv
     assert not any(a.startswith("--app-wayland-display") for a in cmd)   # keeps X11 route
@@ -275,3 +275,26 @@ def test_private_runtime_prunes_only_dead_old_dirs(tmp_path):
     finally:
         srv.close()
     assert not dead.exists() and live.exists() and young.exists()
+
+
+def test_rs_gnome_seat_reaches_pulse_by_server_path(tmp_path, monkeypatch):
+    rt = _shared_runtime(tmp_path, monkeypatch)
+    monkeypatch.delenv("PULSE_SERVER", raising=False)
+    cfg, _ = _setup(tmp_path, monkeypatch, mode="seat", display="")
+    _, env = engine.build_selkies_cmd(cfg, 18444, SEAT)
+    assert env["PULSE_SERVER"] == f"unix:{rt}/pulse/native"
+    monkeypatch.setenv("PULSE_SERVER", "tcp:10.0.0.5")       # operator's own wins
+    _, env = engine.build_selkies_cmd(cfg, 18445, SEAT)
+    assert env["PULSE_SERVER"] == "tcp:10.0.0.5"
+
+
+def test_live_probe_has_timeout(monkeypatch):
+    seen = []
+
+    class S:
+        def __init__(self, *a): pass
+        def settimeout(self, t): seen.append(t)
+        def connect(self, p): raise OSError
+        def close(self): pass
+    monkeypatch.setattr(engine_rs.socket, "socket", S)
+    assert engine_rs._live(Path("/x")) is False and seen and seen[0] <= 1

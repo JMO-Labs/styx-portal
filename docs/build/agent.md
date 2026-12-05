@@ -165,7 +165,7 @@ launcher, the gateway (`STYX_GW_ENGINE`), health and `doctor` all use it.
 * **App compositor pinning**: selkies 2.3 adopts the single other live
   `wayland-*` socket in `XDG_RUNTIME_DIR` as the "app compositor" and sends input
   and clipboard there. The GNOME seat therefore runs rs with a private runtime dir
-  (`$XDG_RUNTIME_DIR/styx-rs/<random>`, links to `bus`, PipeWire and Pulse only,
+  (`$XDG_RUNTIME_DIR/styx-rs/<random>`, links to `bus` and PipeWire only, Pulse via `PULSE_SERVER`,
   the seat socket passed as an absolute `--wayland-host-display`); dead dirs are
   pruned at the next launch. The labwc seat pins `--app-wayland-display` to
   selkies' own socket. Mirror mode has no Wayland compositor.

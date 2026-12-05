@@ -1,5 +1,6 @@
 """selkies 2.3 (Rust) launcher branch: turns the 2.2.1 argv/env that
 engine.build_selkies_cmd built into one for the prebuilt 2.3 binary."""
+import os
 import shutil
 import socket
 import subprocess
@@ -14,7 +15,9 @@ VERSION = "selkies 2.3.0"
 BIN = "engines/selkies-2.3.0/bin/selkies"
 WEB = "engines/selkies-web-2.3.0-styx1"      # upstream client + PR #694; drop once released
 _CACHE: dict = {}                            # (path, mtime_ns) -> bool
-RUNTIME_LINKS = ("bus", "pipewire-0", "pipewire-0-manager", "pulse")
+# No "pulse": libpulse opens $XDG_RUNTIME_DIR/pulse with O_NOFOLLOW (ELOOP on a
+# link); rs reaches it through PULSE_SERVER instead.
+RUNTIME_LINKS = ("bus", "pipewire-0", "pipewire-0-manager")
 
 
 def rs_binary(install: Path) -> Path | None:
@@ -83,6 +86,7 @@ def _wait_xwayland(seat: dict, wait_s: float, sleep) -> tuple[str, str] | None:
 def _live(sock: Path) -> bool:
     s = socket.socket(socket.AF_UNIX)
     try:
+        s.settimeout(0.5)                       # a wedged compositor must not stall launch
         s.connect(str(sock))
         return True
     except OSError:
@@ -106,7 +110,7 @@ def prune_runtimes(base: Path, min_age_s: float = 60) -> None:
 
 
 def private_runtime(shared: str) -> str:
-    """A per-process XDG_RUNTIME_DIR holding only bus/PipeWire/Pulse links.
+    """A per-process XDG_RUNTIME_DIR holding only bus/PipeWire links.
     selkies 2.3 adopts the single other live wayland-* socket in its runtime
     dir as the "app compositor" (input + clipboard go there, X11 clipboard
     route off): the shared dir would hand it the user's local session or the
@@ -146,6 +150,8 @@ def rs_cmd(cmd: list, env: dict, install: Path,
     if seat is not None:
         shared = env["XDG_RUNTIME_DIR"]
         env["XDG_RUNTIME_DIR"] = private_runtime(shared)
+        env["PULSE_SERVER"] = (os.environ.get("PULSE_SERVER")
+                               or f"unix:{shared}/pulse/native")
         cmd = [f"--wayland-host-display={shared}/{seat['socket']}"
                if a.startswith("--wayland-host-display=") else a for a in cmd]
         # Mutter has no data-control: 2.3 syncs the clipboard through X11
