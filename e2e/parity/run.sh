@@ -2,7 +2,7 @@
 # run.sh --engine rs|py --case <name>|all [--host user@ip] [--key ssh-key] [--out dir]
 # One isolated seat per case. Writes <out>/parity-<engine>-<host>-<case>.json
 # ({case, pass, metrics}) and logs under <out>/logs/. Exit 0 only if every case passed.
-# Cases: connect resize busy viewer idle files kill rtc clip. Local runs use this machine;
+# Cases: connect resize busy viewer idle files kill rtc clip, perf (stream-ab latency.mjs; h264 60 fps pinned). Local runs use this machine;
 # --host runs the harness there (client stays here, through an ssh -L tunnel: plain http over
 # the LAN is not a secure context).
 # env: PARITY_RS (dir|tgz of selkies 2.3.0), PARITY_WEB (web carrier tgz),
@@ -18,6 +18,7 @@ ENGINE=rs CASE=all HOST= KEY=$HOME/.ssh/id_gen_key OUT=$HERE/out
 while [ $# -gt 0 ]; do case $1 in
   --engine) ENGINE=$2; shift 2;; --case) CASE=$2; shift 2;; --host) HOST=$2; shift 2;;
   --key) KEY=$2; shift 2;; --out) OUT=$2; shift 2;; *) echo "bad arg $1" >&2; exit 2;; esac; done
+OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd)
 ALL="connect resize busy viewer idle files kill rtc clip"
 if [ "$CASE" = all ]; then
   rc=0 CH=
@@ -40,7 +41,7 @@ if [ -n "$HOST" ]; then
   # verify/create the work dir BEFORE anything is copied into it
   { cat "$HERE/common.sh"; echo "secure_dir '$PD' && mkdir -p '$PD/src'"; } | "${SSH[@]}" bash -s || exit 1
   "${SSH[@]}" "rm -rf $PD/src/agent $PD/src/e2e"
-  (cd "$ROOT" && tar c agent/*.py e2e/parity/harness.py e2e/parity/common.sh e2e/parity/serve.sh e2e/parity/stop.sh) | "${SSH[@]}" "tar x -C $PD/src"
+  (cd "$ROOT" && tar c agent/*.py e2e/parity/harness.py e2e/parity/common.sh e2e/parity/serve.sh e2e/parity/stop.sh e2e/stream-ab/workload.html) | "${SSH[@]}" "tar x -C $PD/src"
   scp -q -i "$KEY" "$PARITY_WEB" "$HOST:$PD/web.tgz"; WEB=$PD/web.tgz
   RS=${PARITY_REMOTE_RS:-'$HOME/.local/share/styx-engines/selkies-2.3.0-x86_64-linux-gnu'}
   CTL="[\"ssh\",\"-i\",\"$KEY\",\"$HOST\",\"python3\",\"-I\",\"$SRC/e2e/parity/harness.py\",\"ctl\",\"$PD/inst-$RUN\"]"
@@ -53,8 +54,8 @@ fi
 collect() {   # logs of the finished run (also after a failed start)
   L=$PD/inst-$ENGINE-$CASE
   if [ -n "$HOST" ]; then
-    scp -q -i "$KEY" "$HOST:$L/sup.out" "$HOST:$L/gateway.log" "$HOST:$L/seat.log" "$HOST:$L/selkies-*.log" "$OUT/logs/$LABEL-$RUN/" 2>/dev/null
-  else cp "$L"/{sup.out,gateway.log,seat.log} "$L"/selkies-*.log "$OUT/logs/$LABEL-$RUN/" 2>/dev/null; fi
+    scp -q -i "$KEY" "$HOST:$L/sup.out" "$HOST:$L/perf.jsonl" "$HOST:$L/gateway.log" "$HOST:$L/seat.log" "$HOST:$L/selkies-*.log" "$OUT/logs/$LABEL-$RUN/" 2>/dev/null
+  else cp "$L"/{sup.out,perf.jsonl,gateway.log,seat.log} "$L"/selkies-*.log "$OUT/logs/$LABEL-$RUN/" 2>/dev/null; fi
 }
 STARTED= TUN= NODE=
 finish() {   # EXIT/INT/TERM: client, tunnel, then the harness; runs once
@@ -76,9 +77,20 @@ if ! printf %s "$PW" | H "bash $SRC/e2e/parity/serve.sh $ENGINE $CASE $PD $SRC $
 fi
 if [ -n "$HOST" ]; then ssh -i "$KEY" -N -L "127.0.0.1:$LP:127.0.0.1:$PORT" "$HOST" & TUN=$!; sleep 2; else LP=$PORT; fi
 CD=$PD/client; mkdir -p "$CD"; cp "$HERE/client.mjs" "$CD/"; ln -sfn "${PARITY_NODE_MODULES:-$ROOT/e2e/node_modules}" "$CD/node_modules"
+if [ "$CASE" = perf ]; then   # latency.mjs on the workload page in the seat; raw JSON -> perf-raw, RES = marker
+  cp "$HERE/../stream-ab/latency.mjs" "$CD/"
+  ctl() { H "python3 -I $SRC/e2e/parity/harness.py ctl $PD/inst-$RUN mark $(printf '{"name":"%s"}' "$1" | base64 -w0)" >/dev/null; }
+  RAW=$OUT/perf-$ENGINE-$LABEL-raw.json; rm -f "$RAW"
+  ( ctl lat_start; cd "$CD" && STYX_USER=t STYX_PASS=$PW timeout 400 node latency.mjs --url="http://127.0.0.1:$LP/" --n="${PARITY_N:-100}" --fullscreen \
+      > "$RAW.tmp" 2> "$OUT/logs/$LABEL-$RUN/client.txt"; rc=$?; ctl lat_end
+    [ $rc -eq 0 ] && tail -n1 "$RAW.tmp" > "$RAW" && echo "{\"case\":\"perf\",\"pass\": true, \"metrics\": {}}" > "$RES"
+    exit $rc ) & NODE=$!
+else
 PARITY_PW=$PW PARITY_CTL=$CTL timeout 400 node "$CD/client.mjs" "http://127.0.0.1:$LP/" "$CASE" "$RES" \
   > "$OUT/logs/$LABEL-$RUN/client.txt" 2>&1 & NODE=$!
+fi
 wait "$NODE"; NRC=$?; NODE=
+[ "$CASE" = perf ] && H "python3 -I $SRC/e2e/parity/harness.py ctl $PD/inst-$RUN state" > "$OUT/perf-$ENGINE-$LABEL-state.json"
 grep -E 'RESULT|Error' "$OUT/logs/$LABEL-$RUN/client.txt"
 if [ "$NRC" -ne 0 ] || [ ! -s "$RES" ]; then
   echo "client failed (rc=$NRC) or wrote no result" >&2

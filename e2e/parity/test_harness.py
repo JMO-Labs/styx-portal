@@ -103,3 +103,10 @@ def test_secure_dir_creates_700_and_rejects_loose_or_symlink(tmp_path):
     link = tmp_path / "ln"
     link.symlink_to(tmp_path)
     assert _secure(link).returncode != 0
+
+
+def test_group_usage_counts_own_group_without_bash():
+    import os
+    u = harness.group_usage(os.getpgrp())
+    assert u["n"] >= 1 and u["rss_kb"] > 0 and u["ticks"] >= 0
+    assert harness.group_usage(2 ** 22 + 12345) == {"ticks": 0, "rss_kb": 0, "n": 0}

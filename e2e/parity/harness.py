@@ -14,8 +14,10 @@ import base64
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -156,9 +158,55 @@ def read_password(inst: Path) -> str:
     return pw
 
 
+def group_usage(pg: int, proc: Path = Path("/proc")) -> dict:
+    """CPU ticks (utime+stime), summed RSS (kB) and process count of group pg, minus the bash
+    wrapper that timestamps the log (it is not selkies)."""
+    ticks = rss = n = 0
+    for d in proc.iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            st = (d / "stat").read_text()
+            comm = st[st.index("(") + 1:st.rindex(")")]
+            f = st[st.rindex(")") + 2:].split()
+            if int(f[2]) != pg or f[0] == "Z" or comm == "bash":
+                continue
+            ticks += int(f[11]) + int(f[12])
+            rss += int(f[21]) * (os.sysconf("SC_PAGE_SIZE") // 1024)
+            n += 1
+        except (OSError, ValueError, IndexError):
+            continue
+    return {"ticks": ticks, "rss_kb": rss, "n": n}
+
+
+def sample_loop(path: Path, state: dict, stop: threading.Event, every: float = 0.5) -> None:
+    """Append {t, pg, ticks, rss_kb, n} for the active selkies group to path (JSONL); `mark`
+    rows come from the ctl `mark` op. Clock = this host's time.time()."""
+    with open(path, "a", buffering=1) as fh:
+        while not stop.wait(every):
+            pg = state.get("active_pid")
+            if pg:
+                fh.write(json.dumps({"t": round(time.time(), 3), "pg": pg, **group_usage(pg)}) + "\n")
+        fh.write(json.dumps({"t": round(time.time(), 3), "end": True}) + "\n")
+
+
+def watch_listen(port: int, rec: dict, t0: float, limit: float = 60.0) -> None:
+    """rec['listen_s'] = seconds from spawn (t0, monotonic) until `port` accepts a connection."""
+    while time.monotonic() - t0 < limit:
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                rec["listen_s"] = round(time.monotonic() - t0, 3)
+                return
+        time.sleep(0.01)
+
+
 def make_cfg(inst: Path, engine: str, transport: str = "websockets", idle: int = 0, port: int = 0,
-             password: str = "") -> dict:
+             password: str = "", encoder: str = "", fps: int = 0) -> dict:
     ss = {"engine": engine, "transport": transport}
+    if encoder:
+        ss["encoder"] = encoder
+    if fps:
+        ss["framerate"] = fps
     if idle:
         ss.update(idle_timeout_enabled=True, idle_timeout_s=idle, idle_warn_lead_s=5)
     return {"install_dir": str(inst), "stream_settings": ss, "mode": "seat", "port": port,
@@ -184,8 +232,9 @@ def run(a) -> int:
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
     g = None
+    sampler_stop = threading.Event()
     try:
-        cfg = make_cfg(inst, a.engine, a.transport, a.idle, a.gw_port, read_password(inst))
+        cfg = make_cfg(inst, a.engine, a.transport, a.idle, a.gw_port, read_password(inst), a.encoder, a.fps)
         state["engine_effective"] = engine_rs.effective_engine(cfg, inst)
         say("engine requested", a.engine, "effective", state["engine_effective"])
         if state["engine_effective"] != a.engine:
@@ -219,17 +268,21 @@ def run(a) -> int:
             cmd, env = engine.build_selkies_cmd(cfg, port, g.info())
             env["FILE_MANAGER_PATH"] = str(files)
             lg = open(inst / f"selkies-{port}.log", "ab", buffering=0)
+            t_spawn = time.monotonic()
             p = subprocess.Popen(
                 ["bash", "-c", 'exec "$@" 2>&1 | while IFS= read -r l; do printf "%(%T)T %s\\n" -1 "$l"; done',
                  "_", *cmd], env=env, stdout=lg, stderr=lg, cwd=inst, start_new_session=True)
             p.styx_port = port
             pgs.add(p.pid)
-            state["spawns"].append({"port": port, "t": round(time.monotonic() - T0, 2),
-                                    "DISPLAY": env.get("DISPLAY"), "XAUTHORITY": bool(env.get("XAUTHORITY"))})
+            rec = {"port": port, "t": round(time.monotonic() - T0, 2),
+                   "DISPLAY": env.get("DISPLAY"), "XAUTHORITY": bool(env.get("XAUTHORITY"))}
+            state["spawns"].append(rec)
+            threading.Thread(target=watch_listen, args=(port, rec, t_spawn), daemon=True).start()
             say(f"selkies :{port} DISPLAY={env.get('DISPLAY')} XAUTHORITY={'set' if env.get('XAUTHORITY') else 'unset'}")
             return p
 
         def publish(p):
+            state["active_pid"] = p.pid
             tmp = inst / "selkies-port.tmp"
             tmp.write_text(str(p.styx_port))
             os.replace(tmp, inst / "selkies-port")
@@ -242,13 +295,23 @@ def run(a) -> int:
                               stdout=open(inst / "gateway.log", "ab", buffering=0), stderr=subprocess.STDOUT)
         pgs.add(gw.pid)
         say(f"gateway :{a.gw_port} selkies :{active.styx_port} standby :{standby.styx_port} gw_engine={genv['STYX_GW_ENGINE']}")
-        import socket
         for _ in range(100):
             with socket.socket() as s:
                 if s.connect_ex(("127.0.0.1", a.gw_port)) == 0:
                     break
             time.sleep(0.2)
         time.sleep(3)
+        if a.workload:   # perf runs: a kiosk Chrome on the seat shows the latency workload page
+            env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "XAUTHORITY")}
+            env.update(WAYLAND_DISPLAY=seat_gnome.SOCKET, XDG_RUNTIME_DIR=rt, DBUS_SESSION_BUS_ADDRESS=g.bus or "")
+            br = subprocess.Popen(
+                ["/usr/bin/google-chrome", "--ozone-platform=wayland", "--password-store=basic", "--no-first-run",
+                 "--no-default-browser-check", "--start-maximized", f"--user-data-dir={inst}/chrome",
+                 f"--app={Path(a.workload).as_uri()}"],   # F11 (latency.mjs --fullscreen): --kiosk renders stale here
+                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            pgs.add(br.pid)
+            time.sleep(5)
+        threading.Thread(target=sample_loop, args=(inst / "perf.jsonl", state, sampler_stop), daemon=True).start()
         say("READY")
         req_file = inst / "refit-request"
         refit.clear_request(req_file)
@@ -280,6 +343,7 @@ def run(a) -> int:
         say("SUMMARY", json.dumps(stats))
         return 0
     finally:
+        sampler_stop.set()
         if g is not None:
             try:
                 g.stop()
@@ -307,6 +371,10 @@ def handle_ctl(inst, g, rt, pgs, state, get_active, seat_gnome) -> None:
             out = dict(state, size=g.size, x11=g.info()["x11"],
                        xwayland=seat_gnome.seat_xwayland(seat_gnome.SOCKET),
                        active=get_active().styx_port)
+        elif op == "mark":
+            with open(inst / "perf.jsonl", "a") as fh:
+                fh.write(json.dumps({"t": round(time.time(), 3), "mark": args.get("name")}) + "\n")
+            out["ok"] = True
         elif op == "sh":
             env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "XAUTHORITY")}
             env.update(WAYLAND_DISPLAY=seat_gnome.SOCKET, XDG_RUNTIME_DIR=rt,
@@ -343,6 +411,9 @@ def main() -> int:
     r.add_argument("--x11", choices=("off", "on"), default="off")
     r.add_argument("--transport", choices=("websockets", "webrtc"), default="websockets")
     r.add_argument("--idle", type=int, default=0)
+    r.add_argument("--encoder", default="", help="pin the codec: av1|hevc|h264 (default: agent's auto order)")
+    r.add_argument("--fps", type=int, default=0)
+    r.add_argument("--workload", default="", help="html page to show in a kiosk Chrome on the seat (perf runs)")
     c = sub.add_parser("ctl")
     c.add_argument("install"); c.add_argument("op"); c.add_argument("b64", nargs="?", default="")   # noqa: E702
     lo = sub.add_parser("leftover")

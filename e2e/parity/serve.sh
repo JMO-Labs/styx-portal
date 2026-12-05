@@ -7,8 +7,10 @@ set -e
 . "$(dirname "$0")/common.sh"
 E=$1 CASE=$2 PD=$3 SRC=$4 RS=$5 WEB=$6 PORT=$7
 I=$PD/inst-$E-$CASE RT=$PD/rt-$E-$CASE
-X11=off IDLE=0 TR=websockets
-case $CASE in clip) X11=on;; idle) IDLE=20;; rtc) TR=webrtc;; esac
+X11=off IDLE=0 TR=websockets PIN=
+# perf: codec/fps pinned the same for both engines, workload page shown in a kiosk Chrome on the seat
+case $CASE in clip) X11=on;; idle) IDLE=20;; rtc) TR=webrtc;;
+  perf) PIN="--encoder h264 --fps 60 --workload $SRC/e2e/stream-ab/workload.html";; esac
 secure_dir "$PD"
 if grep -q " $RT" /proc/mounts; then echo "stale mounts under $RT" >&2; exit 1; fi
 rm -rf "$I" "$RT"; mkdir -p -m 700 "$I" "$I/engines"; mkdir -m 700 "$RT"
@@ -20,7 +22,7 @@ if [ -d "$RS" ]; then ln -s "$RS" "$I/engines/selkies-2.3.0"
 else mkdir "$I/engines/selkies-2.3.0"; tar xzf "$RS" -C "$I/engines/selkies-2.3.0" --strip-components=1; fi
 mkdir "$I/engines/selkies-web-2.3.0-styx1"; tar xzf "$WEB" -C "$I/engines/selkies-web-2.3.0-styx1" --strip-components=1
 setsid nohup python3 -I "$SRC/e2e/parity/harness.py" run "$I" "$RT" "$PORT" "${PARITY_SECS:-600}" \
-  --engine "$E" --x11 $X11 --idle $IDLE --transport $TR > "$I/sup.out" 2>&1 < /dev/null &
+  --engine "$E" --x11 $X11 --idle $IDLE --transport $TR $PIN > "$I/sup.out" 2>&1 < /dev/null &
 echo $! > "$I/harness.pid"
 for _ in $(seq 150); do
   grep -q '^.* \[sup .*\] READY' "$I/sup.out" && { echo READY; exit 0; }

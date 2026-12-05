@@ -33,6 +33,7 @@ logs in `out/logs/` (both gitignored).
 | files | 5 MB `api/upload` then `api/files/<name>`: byte-identical |
 | kill | SIGKILL of the active selkies: frames back <= 20 s |
 | rtc | harness runs `transport=webrtc`: peer connected and frames decoded |
+| perf | not a gate: `../stream-ab/parity_ab.sh` (latency.mjs through the gateway, H.264 60 fps pinned, workload page in a Chrome app window on the seat, process-group CPU/RSS sampled by the harness, spawn -> port listening); summary `python3 ../stream-ab/parity_ab.py <out>` |
 | clip | seat runs with x11 ON from a cold start: selkies got DISPLAY/XAUTHORITY, `wl-copy`/`xclip` text reaches the client, client text reaches the seat's X11 clipboard |
 
 ## Needs

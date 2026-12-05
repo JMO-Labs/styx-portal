@@ -9,11 +9,12 @@ import statistics
 TICK = re.compile(r"STYX-CC \S+ q=(\d+) floor=(\d+) dlv=(\d+) rate=(\d+)")
 CUT = re.compile(r"Congestion control\[.*?video bitrate (\d+) -> (\d+) kbps")
 LOST = re.compile(r"frame \d+ lost by a client")
+START = re.compile(r"Congestion control\[.*?\]: starting at (\d+) kbps")   # selkies 2.3 (rs) ramp start
 TICK_S = 0.5    # selkies' backpressure loop; the log carries no timestamps
 
 
 def summarize(lines) -> dict:
-    ratios, dlv, cuts, lost = [], [], 0, 0
+    ratios, dlv, cuts, lost, start = [], [], 0, 0, []
     for line in lines:
         if m := TICK.search(line):
             q, floor, d = int(m[1]), int(m[2]), int(m[3])
@@ -23,9 +24,13 @@ def summarize(lines) -> dict:
             cuts += int(m[2]) < 0.7 * int(m[1])
         elif LOST.search(line):
             lost += 1
+        elif m := START.search(line):
+            start.append(int(m[1]))
     per5m = 300 / (len(ratios) * TICK_S) if ratios else 0.0
     q = statistics.quantiles(ratios, n=10) if len(ratios) > 1 else ratios or [0.0]
+    # STYX-CC ticks exist only on selkies 2.2.1 (py): on 2.3 (rs) ticks == 0 and the tick stats mean "no data"
     return {
+        "cc_start_kbps": start[-1] if start else None,
         "ticks": len(ratios),
         "q_floor_p50": statistics.median(ratios) if ratios else 0.0,
         "q_floor_p90": q[-1],
