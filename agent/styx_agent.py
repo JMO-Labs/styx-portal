@@ -58,8 +58,9 @@ def health_payload(cfg: dict, selkies_alive: bool, gateway_alive: bool,
                    degraded: bool = False, seat_x11: str = "") -> dict:
     return {
         "mode": cfg.get("mode", "mirror"),
-        "engine": ("selkies-rs 2.3.0" if cfg.get("stream_settings", {}).get("engine", "rs") == "rs"
-                   and engine_rs.rs_binary(Path(cfg["install_dir"])) else "pixelflux"),
+        "engine": ("selkies-rs 2.3.0"
+                   if engine_rs.effective_engine(cfg, Path(cfg["install_dir"])) == "rs"
+                   else "pixelflux"),
         "agent_version": AGENT_VERSION,
         "dri_node": engine.pick_dri_node(),
         "selkies_alive": selkies_alive,
@@ -120,6 +121,14 @@ def run(cfg: dict) -> int:
     last_error: str | None = None
     internal_port = engine.pick_free_port()
     port_file = INSTALL_DIR / "selkies-port"   # gateway reads it per request
+    # Engine of the running selkies + gateway. A pushed flip waits for the
+    # deferred full restart, so crash restarts, the standby and refit
+    # promotions never mix engines under one gateway/page.
+    live_engine = engine_rs.selected(cfg)
+
+    def run_cfg() -> dict:
+        return {**cfg, "stream_settings": {**(cfg.get("stream_settings") or {}),
+                                           "engine": live_engine}}
 
     def publish_port(why: str = "") -> None:
         """<install>/selkies-port = the port of the live selkies. Re-published
@@ -147,7 +156,7 @@ def run(cfg: dict) -> int:
             return None
         port = engine.pick_free_port()
         try:
-            cmd, env = engine.build_selkies_cmd(cfg, port, gseat.info())
+            cmd, env = engine.build_selkies_cmd(run_cfg(), port, gseat.info())
         except Exception as e:
             print(f"standby selkies not started: {e}", flush=True)
             return None
@@ -214,7 +223,7 @@ def run(cfg: dict) -> int:
             return None
         try:
             cmd, env = engine.build_selkies_cmd(
-                cfg, internal_port, gseat.info() if gseat else None)
+                run_cfg(), internal_port, gseat.info() if gseat else None)
         except Exception as e:
             last_error = f"engine setup failed: {e}"
             return None
@@ -273,6 +282,8 @@ def run(cfg: dict) -> int:
                 break
             keys_now, pending = restart_plan(
                 pending, apply_now, viewers_connected(gw_state_path(cfg)))
+            if "selkies" in keys_now:          # full restart: engine may flip now
+                live_engine = engine_rs.selected(cfg)
             for key in keys_now:
                 if key in procs:
                     _terminate(procs[key])
@@ -310,7 +321,7 @@ def run(cfg: dict) -> int:
             procs["standby"] = spawn_standby()
         if procs["gateway"] is None or procs["gateway"].poll() is not None:
             cmd, env = build_gateway_cmd(
-                cfg, internal_port, str(INSTALL_DIR) if gseat else "")
+                run_cfg(), internal_port, str(INSTALL_DIR) if gseat else "")
             procs["gateway"] = subprocess.Popen(cmd, env=env,
                                                 stdout=gateway_log,
                                                 stderr=gateway_log)
@@ -367,7 +378,7 @@ def run(cfg: dict) -> int:
                 "status": "online" if selkies_ok and gateway_ok else "error",
                 "last_error": last_error,
                 "health": health_payload(
-                    cfg, selkies_ok, gateway_ok, shell_kind,
+                    run_cfg(), selkies_ok, gateway_ok, shell_kind,
                     gseat.restarts if gseat else 0, degraded,
                     gseat.info()["x11"] if gseat else ""),
             })

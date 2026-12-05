@@ -114,6 +114,8 @@ class Harness:
                             ([str(tmp_path / "venv/bin/selkies")], {}))
         monkeypatch.setattr(styx_agent.seat_scopes, "protect_agent", lambda: None)
         monkeypatch.setattr(styx_agent.seat_scopes, "sweep", lambda: None)
+        # Never the live install: run() writes selkies-port / refit-request there.
+        monkeypatch.setattr(styx_agent, "INSTALL_DIR", tmp_path)
         monkeypatch.setattr(styx_agent, "LOG_DIR", tmp_path / "logs")
         monkeypatch.setattr(styx_agent, "CONFIG_PATH", tmp_path / "config.json")
         monkeypatch.setattr(styx_agent, "STATE_PATH", tmp_path / "state.json")
@@ -232,3 +234,49 @@ def test_slow_probe_without_fallback_keeps_seat(tmp_path, monkeypatch):
     h = Harness(tmp_path, monkeypatch, lambda h, i: "revoke" if i >= 2 else None)
     assert h.run() == 0
     assert h.count("seat_start") == 1
+
+
+def test_deferred_engine_flip_never_reaches_selkies_while_viewed(tmp_path, monkeypatch):
+    """I2: an engine push with a viewer connected is deferred; crash restarts,
+    the standby and a refit promotion must stay on the gateway's engine until
+    the last viewer leaves, then everything moves together."""
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: Path("/x"))
+    gw = tmp_path / "gw_state.json"
+    gw.write_text(json.dumps({"active_connections": 1}))
+    procs = []
+
+    def script(h, i):
+        ss = h.cfg["stream_settings"]
+        if i == 1:
+            return {**ss, "engine": "py"}
+        if i == 2:
+            for p in procs:                      # active + standby crash
+                if p.kind == "selkies":
+                    p.alive = False
+        if i == 4:
+            gw.write_text(json.dumps({"active_connections": 0}))
+        return "revoke" if i >= 6 else None
+    h = Harness(tmp_path, monkeypatch, script,
+                settings={"engine": "rs", "seat_width": 2560, "seat_height": 1440})
+    real_popen = styx_agent.subprocess.Popen
+    monkeypatch.setattr(styx_agent.subprocess, "Popen",
+                        lambda cmd, **k: procs.append(real_popen(cmd, **k)) or procs[-1])
+    monkeypatch.setattr(styx_agent.engine, "build_selkies_cmd", lambda cfg, port, seat=None: (
+        h.events.append(("build", cfg["stream_settings"]["engine"]))
+        or ([str(tmp_path / "venv/bin/selkies")], {})))
+    real_gw = styx_agent.build_gateway_cmd
+    monkeypatch.setattr(styx_agent, "build_gateway_cmd", lambda cfg, *a: (
+        lambda out: h.events.append(("gw", out[1]["STYX_GW_ENGINE"])) or out)(
+            real_gw(cfg, *a)))
+    refits = iter([None, None, (1920, 1080)])
+    monkeypatch.setattr(styx_agent.refit, "wait_for_request",
+                        lambda path, timeout, **k: h.sleep(timeout) or next(refits, None))
+    monkeypatch.setattr(FakeSeat, "resize_live", lambda self, w, hh: True, raising=False)
+    assert h.run() == 0
+    ev = [e for e in h.live() if e[0] in ("build", "gw")]
+    flip = ev.index(("build", "py"))
+    assert ev[:flip] and set(ev[:flip]) == {("build", "rs"), ("gw", "rs")}
+    assert ev[:flip].count(("build", "rs")) >= 4     # boot pair + crash restarts
+    assert ("gw", "py") in ev[flip:] and ("gw", "rs") not in ev[flip:]
+    assert ("build", "rs") not in ev[flip:]
+    assert h.payloads[-1]["health"]["engine"] == "pixelflux"
