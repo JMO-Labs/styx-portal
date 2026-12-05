@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ConnectingPage } from "../ConnectingPage";
+import { ConnectingPage, SHOW_AFTER_MS } from "../ConnectingPage";
 
 const replace = vi.fn();
 function at(hash: string) {
@@ -51,4 +51,13 @@ test("a tab that never gets a url gives up after 30s with a Close button", () =>
   expect(screen.getByText("This connection didn't start.")).toBeInTheDocument();
   screen.getByRole("button", { name: "Close" }).click();
   expect(close).toHaveBeenCalled();
+});
+
+test("fast connects never flash the steps; slow ones show them after SHOW_AFTER_MS", () => {
+  vi.useFakeTimers();
+  at(enc({ label: "Connecting to Box…" }));
+  render(<ConnectingPage />);
+  expect(screen.queryByText("Reserving a seat")).toBeNull();
+  act(() => { vi.advanceTimersByTime(SHOW_AFTER_MS); });
+  expect(screen.getByText("Reserving a seat")).toBeInTheDocument();
 });
