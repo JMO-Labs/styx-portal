@@ -5,7 +5,7 @@ import { api, withRetry } from "@/api/client";
 import { useAuth } from "@/hooks/use-auth";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
-import { AuthShell } from "@/components/auth/auth-shell";
+import { LoginShell } from "@/components/auth/login-shell";
 import { Button } from "@/components/ui/button";
 import { friendlyLoginError } from "@/lib/auth-errors";
 import { safeNext } from "@/lib/safe-next";
@@ -136,7 +136,7 @@ export function LoginPage() {
   }
 
   return (
-    <AuthShell>
+    <LoginShell>
           <div className="space-y-1">
             <h1 className="text-[28px] font-semibold tracking-[-0.03em]">Sign in</h1>
             <p className="text-sm text-muted-foreground">Welcome back.</p>
@@ -232,6 +232,6 @@ export function LoginPage() {
               {submitting ? <><Loader2 className="h-4 w-4 animate-spin" />Signing in…</> : challenge ? "Verify" : "Sign in"}
             </Button>
           </form>
-    </AuthShell>
+    </LoginShell>
   );
 }

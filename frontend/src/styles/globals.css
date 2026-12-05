@@ -13,6 +13,7 @@
   --popover-foreground: #0C0C0B;
   --primary: #1F5F8B;
   --primary-foreground: #FFFFFF;
+  --sea-line: #1F5F8B; --sea-dot: rgba(31,95,139,.4); --sea-sun: rgba(31,95,139,.44); /* login sea */
   --secondary: #F1F0EC;
   --secondary-foreground: #0C0C0B;
   --muted: #F1F0EC;
@@ -45,6 +46,7 @@
   --popover-foreground: #ECECE7;
   --primary: #6AA3D3;
   --primary-foreground: #0C0C0B;
+  --sea-line: #6AA3D3; --sea-dot: rgba(106,163,211,.42); --sea-sun: rgba(106,163,211,.5);
   --secondary: #1E1E1C;
   --secondary-foreground: #ECECE7;
   --muted: #1E1E1C;
@@ -122,6 +124,9 @@
 /* Flat panel: card fill + hairline, no glow. Depth is reserved for live screens (.styx-screen). */
 .styx-card { background: var(--card); border: 1px solid var(--border); }
 .styx-screen { background: #17191C; box-shadow: 0 1px 0 #0000000a, 0 24px 48px -24px #0C0C0B40; }
+/* Login card floats over the live sea, so it carries overlay depth. */
+.login-card { box-shadow: 0 1px 0 #0000000a, 0 30px 60px -30px #0C0C0B59; }
+.dark .login-card { box-shadow: 0 0 0 1px #ffffff0d, 0 30px 70px -20px #000; }
 .dark .styx-screen { background: #050505; box-shadow: 0 0 0 1px #ffffff12, 0 24px 60px -20px #000; }
 
 /* Measured values (uptime, idle, counts, specs) read as instrument output. */

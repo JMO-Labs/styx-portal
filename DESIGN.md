@@ -144,7 +144,9 @@ Styx is one thing to return to and everything else a quiet ruled list. Home lead
 
 Density is calm, not sparse: 52px rows, generous section rhythm, no boxes around lists. Depth exists only where something is live (the thumbnail screen). The river survives as language and motion only: the Waves mark flows while a connection is in progress, and nowhere else.
 
-Retired and not to return: teal/gold palette, glyph beams, wave fields, glass buttons, gold rules, header hatch.
+Retired and not to return: teal/gold palette, glyph beams, glass buttons, gold rules, header hatch.
+
+**The login sea (the one exception).** The sign-in page is the identity moment: a perspective sea of river-blue lines under a Bayer-dithered sky (soft sun top-left, slow dithered clouds), `lib/login-sea.ts`, colours `--sea-line/--sea-dot/--sea-sun`. Each line is a depth slice of one height field and the focal length follows the page height, so a wider page shows more sea, never a stretched one. Still under reduced motion. The centred sign-in card floats over it and carries overlay depth (`.login-card`). Nowhere else in the app.
 
 **Key Characteristics:**
 - Warm neutral ground, hairline rules, one blue accent.
@@ -258,6 +260,6 @@ Centered 360px column on the page ground, mark top-left, a mono footer readout b
 ### Don't:
 - **Don't** add shadows to panels or cards; depth belongs to live screens and overlays.
 - **Don't** animate the Waves mark anywhere but an in-progress connection.
-- **Don't** bring back teal/gold, glyph beams, wave fields, glass buttons, gold rules or the header hatch.
+- **Don't** bring back teal/gold, glyph beams, glass buttons, gold rules or the header hatch, or use the login sea outside the sign-in page.
 - **Don't** use the deep river blue as text on the dark ground.
 - **Don't** use uppercase tracked kicker labels above headings or fields.
