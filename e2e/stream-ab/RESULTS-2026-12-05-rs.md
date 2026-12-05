@@ -1,6 +1,6 @@
 # selkies 2.3.0 (rs) vs 2.2.1 (py) performance, 2026-12-05
 
-Host: GAME-01 only (RTX 4090, NVENC). **The mini (Intel VAAPI) was skipped at the owner's request** (no seat,
+Host: GAME-01 only (RTX 4090, NVENC). **The mini (AMD Radeon 780M, VA-API) was skipped at the owner's request** (no seat,
 selkies or gateway may run there; it only hosted the browser client). Branch `feat/agent-1.0-rs`, this repo's
 `agent/*.py` copied into a throwaway install per run by the `e2e/parity` harness: own seat (GNOME, wayland-9<port>),
 runtime dir, dbus, ports; the live agent seat (wayland-70) was not touched. Each run: seat + real gateway + selkies
@@ -127,7 +127,7 @@ Gate rule: rs >= py on every metric, or the gap is listed. Each item below is a 
 | 3 | rs key p95 is higher in slow-mode runs | 617 vs 533 ms (+84 ms); mouse 587 vs 624, motion 651 vs 578 ms (mixed) | slow-mode table; heavy-tailed, 3 vs 4 runs |
 | 4 | rs fast-mode mouse/motion p50 are ~3 ms lower, key p50 ~1 ms lower | within noise, not a claimed advantage | same table |
 | 5 | rs had 1 frame-pacing stall (>50 ms gap) in 1 of 6 runs; py 0 of 5 | 1 stall of 50.1 ms max gap | pacing table |
-| 6 | Mini (Intel VAAPI) not measured | whole box | skipped at the owner's request |
+| 6 | Mini (AMD Radeon 780M, VA-API) not measured | whole box | skipped at the owner's request |
 
 Metrics where rs measured better or equal (not gaps): selkies CPU (anim) 3.4-3.6 % vs 4.1-4.4 % and RSS 368-372 vs 437-442 MB, **measured
 after rs reached the 30000 kbps target** (see ramp); cold start spawn -> port listening 0.56 s vs 0.77 s (not spawn -> first frame);
@@ -153,7 +153,7 @@ Standby stays in 1.0.0 regardless (removal is a later release).
    closed`, rc=124 after the 400 s timeout). Not retried for that rep (reps 4-6 added instead). Its resize run is included.
 6. `run.sh` printed `FAILED` for rs/py perf rep 1: the harness wrote the result marker as `"pass":true` while its
    final `grep` wants `"pass": true` (fixed afterwards); both runs completed and their data is valid.
-7. Mini (Intel VAAPI) not measured: the brief asked for both boxes, skipped per the owner's ruling. Single GPU class only.
+7. Mini (AMD Radeon 780M, VA-API) not measured: the brief asked for both boxes, skipped per the owner's ruling. Single GPU class only.
 8. Step 0 (log regexes): `ab.py`/`soak.py` regexes use `search`, so the 2.3 `LEVEL:target:msg` prefix and the harness
    timestamp do not matter; the real 2.3 `Stream settings active` line parses (test added). `cc_report.py` gained the 2.3
    `Congestion control[..]: starting at N kbps` line (`cc_start_kbps`); the 2.3 bitrate-cut and `lost by a client` line formats

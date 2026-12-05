@@ -135,7 +135,7 @@ Prototype: scratchpad `harness2.py` / `client.mjs` / `run.sh` (reproduced the 20
 - Move to `e2e/parity/` with an `--engine={py,rs}` switch; one Playwright spec per §3 test.
 - Output: `parity-<engine>-<host>.json` (row id → pass/fail/metric). Gate = all rows PASS on 2.3
   where they PASS on 2.2.1.
-- Runs: mini (Intel VAAPI) and GAME-01 (RTX 4090 NVENC; no node there → client runs on mini over LAN).
+- Runs: mini (AMD Radeon 780M, VA-API) and GAME-01 (RTX 4090 NVENC; no node there → client runs on mini over LAN).
 
 ## 6. Phases
 
