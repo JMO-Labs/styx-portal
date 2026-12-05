@@ -1,6 +1,9 @@
 """selkies 2.3 (Rust) launcher branch: turns the 2.2.1 argv/env that
 engine.build_selkies_cmd built into one for the prebuilt 2.3 binary."""
+import shutil
+import socket
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -10,6 +13,7 @@ VERSION = "selkies 2.3.0"
 BIN = "engines/selkies-2.3.0/bin/selkies"
 WEB = "engines/selkies-web-2.3.0-styx1"      # upstream client + PR #694; drop once released
 _CACHE: dict = {}                            # (path, mtime_ns) -> bool
+RUNTIME_LINKS = ("bus", "pipewire-0", "pipewire-0-manager", "pulse")
 
 
 def rs_binary(install: Path) -> Path | None:
@@ -52,6 +56,47 @@ def _wait_xwayland(seat: dict, wait_s: float, sleep) -> tuple[str, str] | None:
         waited += 0.2
 
 
+def _live(sock: Path) -> bool:
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(str(sock))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def prune_runtimes(base: Path, min_age_s: float = 60) -> None:
+    """Drop private runtimes left by dead selkies (refits SIGKILL them): no
+    live wayland socket inside and older than min_age_s (startup grace)."""
+    now = time.time()
+    for d in Path(base).glob("*"):
+        try:
+            if (d.is_dir() and now - d.stat().st_mtime > min_age_s
+                    and not any(_live(s) for s in d.glob("wayland-*")
+                                if not s.name.endswith(".lock"))):
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def private_runtime(shared: str) -> str:
+    """A per-process XDG_RUNTIME_DIR holding only bus/PipeWire/Pulse links.
+    selkies 2.3 adopts the single other live wayland-* socket in its runtime
+    dir as the "app compositor" (input + clipboard go there, X11 clipboard
+    route off): the shared dir would hand it the user's local session or the
+    seat itself. Per process: active and standby each bind their own socket."""
+    base = Path(shared) / "styx-rs"
+    base.mkdir(mode=0o700, exist_ok=True)
+    prune_runtimes(base)
+    d = Path(tempfile.mkdtemp(dir=base))        # 0700
+    for n in RUNTIME_LINKS:
+        if (Path(shared) / n).exists():
+            (d / n).symlink_to(Path(shared) / n)
+    return str(d)
+
+
 def rs_cmd(cmd: list, env: dict, install: Path,
            seat: dict | None, wait_s: float = 2.0, sleep=time.sleep) -> tuple[list, dict] | None:
     """(argv, env) for the 2.3 binary, or None to fall back to 2.2.1.
@@ -70,7 +115,18 @@ def rs_cmd(cmd: list, env: dict, install: Path,
     if (web / "index.html").is_file():
         cmd.append(f"--web-root={web}")
     env = dict(env)
+    env.pop("WAYLAND_DISPLAY", None)
+    idx = next((a.split("=", 1)[1] for a in cmd
+                if a.startswith("--wayland-socket-index=")), None)
+    if seat is None and idx is not None:
+        # labwc seat: pin the app compositor to selkies' own socket (2.2.1
+        # behaviour; clipboard_bridge syncs labwc's) so no socket is adopted.
+        cmd.append(f"--app-wayland-display=wayland-{idx}")
     if seat is not None:
+        shared = env["XDG_RUNTIME_DIR"]
+        env["XDG_RUNTIME_DIR"] = private_runtime(shared)
+        cmd = [f"--wayland-host-display={shared}/{seat['socket']}"
+               if a.startswith("--wayland-host-display=") else a for a in cmd]
         # Mutter has no data-control: 2.3 syncs the clipboard through X11
         # selections on the seat's own Xwayland.
         on = seat.get("x11") == "on"

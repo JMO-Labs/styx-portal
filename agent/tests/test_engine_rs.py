@@ -27,6 +27,8 @@ def _setup(tmp_path, monkeypatch, binary=True, **kw):
     if binary:
         _fake_binary(install)
     engine_rs._CACHE.clear()
+    (tmp_path / "run").mkdir(exist_ok=True)       # never the real /run/user/UID
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setattr(engine, "pick_dri_node", lambda: "/dev/dri/renderD128")
     monkeypatch.setattr(engine, "hw_encoders", lambda n: ("h264enc",))
     monkeypatch.setattr(engine, "resolve_monitor_source", lambda: "x.monitor")
@@ -44,7 +46,7 @@ def test_rs_argv_swaps_python_launcher(tmp_path, monkeypatch):
     cmd, _ = engine.build_selkies_cmd(cfg, 18444, SEAT)
     binary = str(install / "engines/selkies-2.3.0/bin/selkies")
     assert cmd[0] == binary and not any(a.endswith("engine.py") for a in cmd)
-    keep = {a for a in py_cmd[2:] if not a.startswith("--encoder")}
+    keep = {a for a in py_cmd[2:] if not a.startswith(("--encoder", "--wayland-host"))}
     assert keep <= set(cmd[1:])      # same flags, launcher swapped
 
 
@@ -76,7 +78,7 @@ def test_rs_seat_env_display(tmp_path, monkeypatch):
     cmd, env = engine.build_selkies_cmd(cfg, 18444, SEAT)
     assert env["DISPLAY"] == ":0" and env["XAUTHORITY"] == "/run/xauth"
     assert not any(a.startswith("--app-wayland-display") for a in cmd)
-    assert "--wayland-host-display=wayland-70" in cmd
+    assert f"--wayland-host-display={tmp_path}/run/wayland-70" in cmd
 
 
 def test_rs_labwc_keeps_compositor_flags(tmp_path, monkeypatch):
@@ -180,11 +182,11 @@ def test_rs_polls_for_xwayland_when_x11_on(tmp_path, monkeypatch, capsys):
         calls.append(1)
         return (":1", "/x") if len(calls) == 3 else None
     monkeypatch.setattr(seat_gnome, "seat_xwayland", fake)
-    _, env = engine_rs.rs_cmd(["v/python", "e.py"], {}, install, SEAT, sleep=sleeps.append)
+    _, env = engine_rs.rs_cmd(["v/python", "e.py"], {"XDG_RUNTIME_DIR": str(tmp_path / "run")}, install, SEAT, sleep=sleeps.append)
     assert env["DISPLAY"] == ":1" and len(sleeps) == 2
     # never appears: gives up after ~2 s and logs
     monkeypatch.setattr(seat_gnome, "seat_xwayland", lambda *a, **k: None)
-    _, env = engine_rs.rs_cmd(["v/python", "e.py"], {}, install, SEAT, sleep=lambda s: None)
+    _, env = engine_rs.rs_cmd(["v/python", "e.py"], {"XDG_RUNTIME_DIR": str(tmp_path / "run")}, install, SEAT, sleep=lambda s: None)
     assert "DISPLAY" not in env
     assert "clipboard sync off" in capsys.readouterr().out
 
@@ -194,7 +196,82 @@ def test_rs_x11_off_does_not_scan_or_wait(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(seat_gnome, "seat_xwayland",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("scanned")))
     for mode in ("off", "fallback"):
-        _, env = engine_rs.rs_cmd(["v/python", "e.py"], {}, install,
+        _, env = engine_rs.rs_cmd(["v/python", "e.py"], {"XDG_RUNTIME_DIR": str(tmp_path / "run")}, install,
                                   {**SEAT, "x11": mode}, sleep=lambda s: 1 / 0)
         assert "DISPLAY" not in env
     assert "clipboard" not in capsys.readouterr().out
+
+
+# --- C1: selkies 2.3 adopts the single other live wayland-* socket in
+# XDG_RUNTIME_DIR as the app compositor (handler.rs detect_app_compositor_in).
+
+def _shared_runtime(tmp_path, monkeypatch):
+    rt = tmp_path / "run"
+    (rt / "pulse").mkdir(parents=True, exist_ok=True)
+    for n in ("bus", "pipewire-0", "wayland-0", "wayland-70", "wayland-0.lock"):
+        (rt / n).write_text("")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(rt))
+    return rt
+
+
+def test_rs_gnome_seat_gets_private_runtime_without_foreign_sockets(tmp_path, monkeypatch):
+    rt = _shared_runtime(tmp_path, monkeypatch)
+    cfg, _ = _setup(tmp_path, monkeypatch, mode="seat", display="")
+    cmd, env = engine.build_selkies_cmd(cfg, 18444, {**SEAT, "runtime": str(rt)})
+    priv = Path(env["XDG_RUNTIME_DIR"])
+    assert priv.parent == rt / "styx-rs" and stat.S_IMODE(priv.stat().st_mode) == 0o700
+    names = sorted(p.name for p in priv.iterdir())
+    assert names == ["bus", "pipewire-0", "pulse"]           # nothing named wayland-*
+    assert all((priv / n).resolve() == rt / n for n in names)
+    assert f"--wayland-host-display={rt}/wayland-70" in cmd   # absolute: outside priv
+    assert not any(a.startswith("--app-wayland-display") for a in cmd)   # keeps X11 route
+    assert env["DISPLAY"] == ":0"
+
+
+def test_rs_gnome_seat_private_runtime_per_process(tmp_path, monkeypatch):
+    rt = _shared_runtime(tmp_path, monkeypatch)
+    cfg, _ = _setup(tmp_path, monkeypatch, mode="seat", display="")
+    _, a = engine.build_selkies_cmd(cfg, 18444, SEAT)
+    _, b = engine.build_selkies_cmd(cfg, 18445, SEAT)   # standby: own compositor socket
+    assert a["XDG_RUNTIME_DIR"] != b["XDG_RUNTIME_DIR"]
+    assert rt.joinpath("styx-rs").is_dir()
+
+
+def test_rs_labwc_pins_app_compositor_to_capture_socket(tmp_path, monkeypatch):
+    rt = _shared_runtime(tmp_path, monkeypatch)
+    cfg, _ = _setup(tmp_path, monkeypatch, mode="seat", display="", seat_socket_index=3)
+    cmd, env = engine.build_selkies_cmd(cfg, 18444)
+    assert "--wayland-socket-index=3" in cmd
+    assert cmd.count("--app-wayland-display=wayland-3") == 1
+    assert env["XDG_RUNTIME_DIR"] == str(rt)      # labwc + host apps share it
+
+
+def test_rs_mirror_has_no_wayland_app_compositor(tmp_path, monkeypatch):
+    rt = _shared_runtime(tmp_path, monkeypatch)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    cfg, _ = _setup(tmp_path, monkeypatch)
+    cmd, env = engine.build_selkies_cmd(cfg, 18444)
+    assert not any(a.startswith(("--app-wayland-display", "--wayland")) for a in cmd)
+    assert "WAYLAND_DISPLAY" not in env and env["XDG_RUNTIME_DIR"] == str(rt)
+
+
+def test_private_runtime_prunes_only_dead_old_dirs(tmp_path):
+    import os
+    import socket
+    base = tmp_path / "styx-rs"
+    dead, live, young = base / "dead", base / "live", base / "young"
+    for d in (dead, live, young):
+        d.mkdir(parents=True)
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(str(dead / "wayland-1"))
+    s.close()                                     # stale socket file: refuses
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(str(live / "wayland-1"))
+    srv.listen(1)
+    for d in (dead, live):
+        os.utime(d, (1, 1))
+    try:
+        engine_rs.prune_runtimes(base)
+    finally:
+        srv.close()
+    assert not dead.exists() and live.exists() and young.exists()
