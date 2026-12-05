@@ -201,8 +201,9 @@ def watch_listen(port: int, rec: dict, t0: float, limit: float = 60.0) -> None:
 
 
 def make_cfg(inst: Path, engine: str, transport: str = "websockets", idle: int = 0, port: int = 0,
-             password: str = "", encoder: str = "", fps: int = 0) -> dict:
+             password: str = "", encoder: str = "", fps: int = 0, env: dict | None = None) -> dict:
     ss = {"engine": engine, "transport": transport}
+    ss["_env"] = env or {}   # harness-only: extra selkies env (e.g. SELKIES_DEBUG)
     if encoder:
         ss["encoder"] = encoder
     if fps:
@@ -234,7 +235,8 @@ def run(a) -> int:
     g = None
     sampler_stop = threading.Event()
     try:
-        cfg = make_cfg(inst, a.engine, a.transport, a.idle, a.gw_port, read_password(inst), a.encoder, a.fps)
+        cfg = make_cfg(inst, a.engine, a.transport, a.idle, a.gw_port, read_password(inst), a.encoder, a.fps,
+                       dict(kv.split("=", 1) for kv in a.env))
         state["engine_effective"] = engine_rs.effective_engine(cfg, inst)
         say("engine requested", a.engine, "effective", state["engine_effective"])
         if state["engine_effective"] != a.engine:
@@ -267,6 +269,7 @@ def run(a) -> int:
             port = engine.pick_free_port()
             cmd, env = engine.build_selkies_cmd(cfg, port, g.info())
             env["FILE_MANAGER_PATH"] = str(files)
+            env.update(cfg["stream_settings"]["_env"])
             lg = open(inst / f"selkies-{port}.log", "ab", buffering=0)
             t_spawn = time.monotonic()
             p = subprocess.Popen(
@@ -301,7 +304,7 @@ def run(a) -> int:
                     break
             time.sleep(0.2)
         time.sleep(3)
-        if a.workload:   # perf runs: a kiosk Chrome on the seat shows the latency workload page
+        if a.workload:   # perf runs: a Chrome app window (F11 by the client) on the seat shows the latency workload page
             env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "XAUTHORITY")}
             env.update(WAYLAND_DISPLAY=seat_gnome.SOCKET, XDG_RUNTIME_DIR=rt, DBUS_SESSION_BUS_ADDRESS=g.bus or "")
             br = subprocess.Popen(
@@ -413,7 +416,8 @@ def main() -> int:
     r.add_argument("--idle", type=int, default=0)
     r.add_argument("--encoder", default="", help="pin the codec: av1|hevc|h264 (default: agent's auto order)")
     r.add_argument("--fps", type=int, default=0)
-    r.add_argument("--workload", default="", help="html page to show in a kiosk Chrome on the seat (perf runs)")
+    r.add_argument("--env", action="append", default=[], metavar="K=V", help="extra env for selkies")
+    r.add_argument("--workload", default="", help="html page to show in a Chrome app window on the seat (perf runs)")
     c = sub.add_parser("ctl")
     c.add_argument("install"); c.add_argument("op"); c.add_argument("b64", nargs="?", default="")   # noqa: E702
     lo = sub.add_parser("leftover")

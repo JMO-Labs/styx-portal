@@ -57,10 +57,10 @@ collect() {   # logs of the finished run (also after a failed start)
     scp -q -i "$KEY" "$HOST:$L/sup.out" "$HOST:$L/perf.jsonl" "$HOST:$L/gateway.log" "$HOST:$L/seat.log" "$HOST:$L/selkies-*.log" "$OUT/logs/$LABEL-$RUN/" 2>/dev/null
   else cp "$L"/{sup.out,perf.jsonl,gateway.log,seat.log} "$L"/selkies-*.log "$OUT/logs/$LABEL-$RUN/" 2>/dev/null; fi
 }
-STARTED= TUN= NODE=
+STARTED= TUN= NODE= NODEPG=
 finish() {   # EXIT/INT/TERM: client, tunnel, then the harness; runs once
   trap - EXIT INT TERM
-  [ -n "$NODE" ] && kill "$NODE" 2>/dev/null
+  [ -n "$NODE" ] && { [ -n "$NODEPG" ] && kill -TERM -- "-$NODE" 2>/dev/null; kill "$NODE" 2>/dev/null; }   # perf: whole group (subshell, timeout, node, chromium)
   [ -n "$TUN" ] && kill "$TUN" 2>/dev/null
   if [ -n "$STARTED" ]; then
     H "bash $SRC/e2e/parity/stop.sh $ENGINE $CASE $PD $SRC" | tee "$OUT/logs/$LABEL-$RUN/stop.txt"
@@ -77,20 +77,21 @@ if ! printf %s "$PW" | H "bash $SRC/e2e/parity/serve.sh $ENGINE $CASE $PD $SRC $
 fi
 if [ -n "$HOST" ]; then ssh -i "$KEY" -N -L "127.0.0.1:$LP:127.0.0.1:$PORT" "$HOST" & TUN=$!; sleep 2; else LP=$PORT; fi
 CD=$PD/client; mkdir -p "$CD"; cp "$HERE/client.mjs" "$CD/"; ln -sfn "${PARITY_NODE_MODULES:-$ROOT/e2e/node_modules}" "$CD/node_modules"
-if [ "$CASE" = perf ]; then   # latency.mjs on the workload page in the seat; raw JSON -> perf-raw, RES = marker
+if [ "$CASE" = perf ] || [ "$CASE" = ramp ]; then   # latency.mjs on the workload page in the seat; raw JSON -> perf-raw, RES = marker
   cp "$HERE/../stream-ab/latency.mjs" "$CD/"
   ctl() { H "python3 -I $SRC/e2e/parity/harness.py ctl $PD/inst-$RUN mark $(printf '{"name":"%s"}' "$1" | base64 -w0)" >/dev/null; }
+  set -m; NODEPG=1   # job control: the client subshell gets its own process group
   RAW=$OUT/perf-$ENGINE-$LABEL-raw.json; rm -f "$RAW"
-  ( ctl lat_start; cd "$CD" && STYX_USER=t STYX_PASS=$PW timeout 400 node latency.mjs --url="http://127.0.0.1:$LP/" --n="${PARITY_N:-100}" --fullscreen \
+  ( ctl lat_start; cd "$CD" && STYX_USER=t STYX_PASS=$PW timeout --foreground 400 node latency.mjs --url="http://127.0.0.1:$LP/" --n="${PARITY_N:-100}" --fullscreen \
       > "$RAW.tmp" 2> "$OUT/logs/$LABEL-$RUN/client.txt"; rc=$?; ctl lat_end
-    [ $rc -eq 0 ] && tail -n1 "$RAW.tmp" > "$RAW" && echo "{\"case\":\"perf\",\"pass\": true, \"metrics\": {}}" > "$RES"
-    exit $rc ) & NODE=$!
+    [ $rc -eq 0 ] && tail -n1 "$RAW.tmp" > "$RAW" && echo "{\"case\":\"$CASE\",\"pass\": true, \"metrics\": {}}" > "$RES"
+    exit $rc ) & NODE=$!; set +m
 else
 PARITY_PW=$PW PARITY_CTL=$CTL timeout 400 node "$CD/client.mjs" "http://127.0.0.1:$LP/" "$CASE" "$RES" \
   > "$OUT/logs/$LABEL-$RUN/client.txt" 2>&1 & NODE=$!
 fi
 wait "$NODE"; NRC=$?; NODE=
-[ "$CASE" = perf ] && H "python3 -I $SRC/e2e/parity/harness.py ctl $PD/inst-$RUN state" > "$OUT/perf-$ENGINE-$LABEL-state.json"
+{ [ "$CASE" = perf ] || [ "$CASE" = ramp ]; } && H "python3 -I $SRC/e2e/parity/harness.py ctl $PD/inst-$RUN state" > "$OUT/perf-$ENGINE-$LABEL-state.json"
 grep -E 'RESULT|Error' "$OUT/logs/$LABEL-$RUN/client.txt"
 if [ "$NRC" -ne 0 ] || [ ! -s "$RES" ]; then
   echo "client failed (rc=$NRC) or wrote no result" >&2

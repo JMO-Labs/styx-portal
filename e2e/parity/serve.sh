@@ -8,8 +8,10 @@ set -e
 E=$1 CASE=$2 PD=$3 SRC=$4 RS=$5 WEB=$6 PORT=$7
 I=$PD/inst-$E-$CASE RT=$PD/rt-$E-$CASE
 X11=off IDLE=0 TR=websockets PIN=
-# perf: codec/fps pinned the same for both engines, workload page shown in a kiosk Chrome on the seat
+# perf|ramp|resize: codec/fps pinned (h264 60 fps) the same for both engines; perf/ramp show the workload page in a Chrome app window on the seat
 case $CASE in clip) X11=on;; idle) IDLE=20;; rtc) TR=webrtc;;
+  resize) PIN="--encoder h264 --fps 60";;
+  ramp) PIN="--encoder h264 --fps 60 --env SELKIES_DEBUG=true --workload $SRC/e2e/stream-ab/workload.html";;
   perf) PIN="--encoder h264 --fps 60 --workload $SRC/e2e/stream-ab/workload.html";; esac
 secure_dir "$PD"
 if grep -q " $RT" /proc/mounts; then echo "stale mounts under $RT" >&2; exit 1; fi

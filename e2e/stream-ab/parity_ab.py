@@ -9,11 +9,12 @@ Per rep and engine it reads (written by parity/run.sh --case perf):
   parity-<e>-<host>-resize.json     resize case: first frame after each reconnect
 """
 import json
+import re
 import statistics
 import sys
 from pathlib import Path
 
-import latstats
+import latstats  # sibling module: needs this script's dir on sys.path (plain `python3 parity_ab.py`, not -I)
 
 HZ = 100                 # SC_CLK_TCK on Linux x86-64 (harness reads /proc ticks on the remote)
 SETTLE_S = 10            # after lat_start: page load, connect, first refit
@@ -61,6 +62,19 @@ def resize_run(d: Path, engine: str, host: str) -> list:
     return json.loads(p.read_text())["metrics"].get("detail", []) if p.exists() else []
 
 
+RAMP_START = re.compile(r"(\d\d):(\d\d):(\d\d) INFO:ws:Congestion control\[\S+\]: starting at (\d+) kbps")
+RAMP_UP = re.compile(r"(\d\d):(\d\d):(\d\d) DEBUG:ws:Congestion control\[\S+\]: video bitrate (\d+) -> (\d+) kbps")
+
+
+def ramp_seconds(text: str, target: int = 30000) -> int | None:
+    """Seconds (1 s log resolution) from the first 'starting at' line to the first bitrate step to `target`
+    in one rs selkies log (needs SELKIES_DEBUG: the step is a DEBUG line)."""
+    hms = lambda m: int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])   # noqa: E731
+    st = RAMP_START.search(text)
+    up = next((m for m in RAMP_UP.finditer(text) if int(m[5]) == target), None)
+    return (hms(up) - hms(st)) % 86400 if st and up else None
+
+
 def f(v, nd=1) -> str:
     return "-" if v is None else f"{v:.{nd}f}"
 
@@ -70,7 +84,21 @@ def med(vals: list) -> float | None:
     return statistics.median(vals) if vals else None
 
 
+def ramp_main(dirs: list) -> None:
+    """python3 parity_ab.py ramp <ramp-out-dir>...: rs bitrate ramp (4000 -> target kbps) per `ramp` case run."""
+    print("| run | start -> 30000 kbps (s, +-1) | CPU % after target | RSS MB after target |\n|---|---|---|---|")
+    for d in map(Path, dirs):
+        for lg in d.glob("logs/*/"):
+            rows = read_jsonl(lg / "perf.jsonl")
+            marks = {r["mark"]: r["t"] for r in rows if "mark" in r}
+            secs = [x for p in lg.glob("selkies-*.log") if (x := ramp_seconds(p.read_text(errors="replace"))) is not None]
+            post = window_stats(rows, marks["lat_start"] + SETTLE_S, marks["lat_end"])
+            print(f"| {d.name} | {secs[0] if secs else 'no step'} | {f(post['cpu_mean'])} | {f(post['rss_mean'], 0)} |")
+
+
 def main() -> None:
+    if sys.argv[1] == "ramp":
+        return ramp_main(sys.argv[2:])
     out, host = Path(sys.argv[1]), (sys.argv[2] if len(sys.argv) > 2 else "192.168.1.64")
     reps = sorted(p for p in out.glob("r*") if p.is_dir())
     data = {e: [perf_run(r, e, host) for r in reps] for e in ("rs", "py")}
