@@ -8,10 +8,10 @@ runtime dir, dbus, ports; the live agent seat (wayland-70) was not touched. Each
 (headless Chromium on the mini through an `ssh -L` tunnel, key/mouse/pointer-motion -> first presented frame
 showing the change, then a 15 s 60 fps animation for frame pacing).
 
-## Settings (identical for both engines)
+## Settings (identical for both engines: `perf`, `ramp` and the final `resize` runs are pinned to h264 / 60 fps / 30000 kbps)
 
 H.264 via NVENC (`encoder: h264`), 60 fps, 30000 kbps configured (admin default, CBR), seat 2556x1290 -> 2556x1440
-after the client connects, `transport=websockets`, input samples n=100 per kind, 6 repetitions per engine (rs 1-6, py 1-6;
+after the client connects, `transport=websockets`, input samples n=100 per kind, 6 repetitions per engine for latency/CPU/RSS (rs 1-6, py 1-6;
 py rep 3 died client-side, see below, so py has 5 valid latency runs). Reps alternate engines (rs, py, rs, py ...).
 rs flags: the agent's (`--enable-sharing=false`, `--raw-pointer-motion=false`, web carrier 2.3.0-styx1).
 
@@ -24,12 +24,12 @@ rs flags: the agent's (`--enable-sharing=false`, `--raw-pointer-motion=false`, w
   `lat_end` (input phases + animation), "anim" = the animation phase.
 - cold start: harness polls `connect()` every 10 ms from `Popen` until the selkies port accepts. "first" = the two
   selkies started with the seat (active + standby), "later" = the standby respawned after a refit.
-- resize recovery: the parity `resize` case (7 rounds x 3 sizes, 21 first-frame-after-reconnect times per run, 3 runs per engine).
-- Raw data: `e2e/parity/out/{ab,ab2}/r*/` (gitignored); aggregate: `python3 parity_ab.py <dir>`; drivers `parity_ab.sh`.
+- resize recovery: the parity `resize` case pinned to H.264 60 fps (7 rounds x 3 sizes, 21 first-frame-after-reconnect times per run, 3 runs per engine, `ab3`).
+- Raw data: `e2e/parity/out/{ab,ab2,ab3,ramp1-4}/` (gitignored); aggregate: `python3 parity_ab.py <dir>`; drivers `parity_ab.sh`.
 
 ## Results
 
-reps: 6  host: 192.168.1.64
+reps: 9  host: 192.168.1.64
 
 | engine | rep | input | p50 ms | p95 ms | jitter (sd) ms | miss |
 |---|---|---|---|---|---|---|
@@ -101,24 +101,39 @@ Runs split by mode (the runs fall in two groups: key p95 < 100 ms = fast, else s
 
 | engine | cold start first spawns s (n) | median | later spawns s (n) | median | resize recovery s (n) | median | p95 | max |
 |---|---|---|---|---|---|---|---|---|
-| rs | 0.58, 0.58, 0.56, 0.54, 0.57, 0.57, 0.55, 0.55, 0.55, 0.56, 0.57, 0.56 (12) | 0.56 | 0.43, 0.43, 0.45, 0.43, 0.42, 0.43 (6) | 0.43 | 63 | 0.28 | 0.34 | 0.57 |
-| py | 0.78, 0.78, 0.76, 0.72, 0.77, 0.77, 0.75, 0.71, 0.78, 0.78 (10) | 0.77 | 0.60, 0.60, 0.61, 0.60, 0.60 (5) | 0.60 | 63 | 0.29 | 0.33 | 0.53 |
+| rs | 0.58, 0.58, 0.56, 0.54, 0.57, 0.57, 0.55, 0.55, 0.55, 0.56, 0.57, 0.56 (12) | 0.56 | 0.43, 0.43, 0.45, 0.43, 0.42, 0.43 (6) | 0.43 | 63 | 0.28 | 0.33 | 0.57 |
+| py | 0.78, 0.78, 0.76, 0.72, 0.77, 0.77, 0.75, 0.71, 0.78, 0.78 (10) | 0.77 | 0.60, 0.60, 0.61, 0.60, 0.60 (5) | 0.60 | 63 | 0.28 | 0.35 | 0.56 |
 
-## Gate: rs >= py on every metric
+### rs bitrate ramp (case `ramp`: same pinned settings, rs with SELKIES_DEBUG so the 2.3 congestion-control steps are logged)
 
-| metric | rs vs py | verdict |
-|---|---|---|
-| input latency p50 (key / mouse / motion) | fast runs: 20.3 / 32.0 / 32.7 vs 21.4 / 35.0 / 33.1 ms; slow runs: 42.4 / 58.7 / 57.6 vs 42.5 / 58.3 / 56.5 ms | equal within noise |
-| input latency p95 | fast runs 32.5 / 41.9 / 40.5 vs 29.3 / 66.2 / 41.6; slow runs 617 / 587 / 651 vs 533 / 624 / 578 ms | equal within noise (rs key p95 +84 ms in slow runs, mouse/motion mixed; see concerns) |
-| jitter (latency sd, frame-interval sd) | interval sd rs 0.06-2.5 ms (mean 1.0) vs py 0.6-2.9 ms (mean 2.3); latency sd tracks the run mode, not the engine | rs equal or better |
-| selkies CPU | animation 3.4-3.6 % vs 4.1-4.4 % (rs ~ 16 % lower); load mean 1.3 vs 1.5 % | rs better |
-| selkies RSS | 368-372 MB vs 437-442 MB (rs ~ 16 % lower) | rs better |
-| cold start (spawn -> port listening) | median 0.56 s (n=12) vs 0.77 s (n=10); respawn 0.43 vs 0.60 s | rs better |
-| resize recovery (first frame after reconnect) | median 0.28 s, p95 0.34, max 0.57 (n=63) vs 0.29 / 0.33 / 0.53 | equal |
+rs starts at 4000 kbps (log `starting at 4000 kbps, climbing to its target`; its `Stream settings active` line says `CBR 4000`),
+probes the path while the screen is still, and steps **4000 -> 30000 kbps in one step 4-5 s after the client connects** (log
+resolution 1 s; 4 runs: 5, 5, 4, 4 s). There is no intermediate 50 % / 90 % level: the step is 4000 -> 30000, so t(50 %) = t(90 %) = t(100 %).
+py has no such line and runs CBR 30000 from the first frame. Time to target equals about 5 s of the 40-60 s a perf run lasts, and
+the CPU/RSS windows above ("load" starts 10 s after the run's start, "anim" in the last 17 s) are entirely after the step; re-sampled
+from the step on in the 4 ramp runs (debug logging on, so slightly pessimistic): CPU 2.3 % (load window), RSS 365-369 MB, animation-phase CPU 3.3-3.4 %,
+the same as the non-debug runs. So the CPU/RSS rows compare at the same configured bitrate. Caveat: 30000 is a CBR cap; a mostly static
+workload page does not emit 30 Mbps, so "equal bitrate" means equal rate-control setting, not equal bytes on the wire (not measured).
+Image quality during the first ~5 s on rs (4 Mbps) was not compared. Reproduce: `parity_ab.sh` (case `ramp` via run.sh), `python3 parity_ab.py ramp <dirs>`.
 
-No metric where rs is clearly worse was measured. Gaps for owner acceptance: none that exceed the run-to-run noise, but
-the noise is large (see below), so "equal" on latency means "no difference detectable with 5-6 runs of this setup",
-not a tight bound. Standby stays in 1.0.0 regardless (removal is a later release).
+## Gaps for the owner to accept or reject (no acceptance is claimed here)
+
+Gate rule: rs >= py on every metric, or the gap is listed. Each item below is a gap or an unproven parity:
+
+| # | gap | size | evidence |
+|---|---|---|---|
+| 1 | rs starts every session at 4000 kbps and takes 4-5 s to reach the 30000 kbps target; py is at 30000 immediately | first ~5 s of every connect at ~13 % of py's rate; effect on sharpness/first-paint not measured | `ramp` runs (4), rs congestion-control log lines; py logs show `CBR 30000` from the first settings line |
+| 2 | Latency is bimodal in both engines; the engine comparison is **inconclusive at this n** | fast runs: py n=1 (rs n=3); slow runs: rs 3, py 4. p50 differences <= 3 ms but unsupported statistically | per-run table; pooled numbers (rs key p50 32.5 vs py 40.6 ms) are confounded by the mode mix |
+| 3 | rs key p95 is higher in slow-mode runs | 617 vs 533 ms (+84 ms); mouse 587 vs 624, motion 651 vs 578 ms (mixed) | slow-mode table; heavy-tailed, 3 vs 4 runs |
+| 4 | rs fast-mode mouse/motion p50 are ~3 ms lower, key p50 ~1 ms lower | within noise, not a claimed advantage | same table |
+| 5 | rs had 1 frame-pacing stall (>50 ms gap) in 1 of 6 runs; py 0 of 5 | 1 stall of 50.1 ms max gap | pacing table |
+| 6 | Mini (Intel VAAPI) not measured | whole box | skipped at the owner's request |
+
+Metrics where rs measured better or equal (not gaps): selkies CPU (anim) 3.4-3.6 % vs 4.1-4.4 % and RSS 368-372 vs 437-442 MB, **measured
+after rs reached the 30000 kbps target** (see ramp); cold start spawn -> port listening 0.56 s vs 0.77 s (not spawn -> first frame);
+resize recovery pinned to H.264 60 fps (3 runs x 21 per engine): median 0.28 vs 0.28 s, p95 0.33 vs 0.35, max 0.57 vs 0.56.
+(The first resize runs used the agent's auto codec order, which picked AV1 on both engines here; they are superseded and not in the tables.)
+Standby stays in 1.0.0 regardless (removal is a later release).
 
 ## Caveats and concerns
 
@@ -128,10 +143,7 @@ not a tight bound. Standby stays in 1.0.0 regardless (removal is a later release
    live seat shares the GPU; the GPU idles at 210-450 MHz; `gpu-*.txt` snapshots before each run in ab2 show 0 encoder
    sessions and 3-6 % GPU). The cause was not isolated. Because py happened to draw fewer fast runs, the pooled numbers
    (rs p50 key 32.5 vs py 40.6 ms) overstate rs; compare within a mode (table above) instead.
-2. **rs bitrate ramp.** rs logs `Congestion control[primary]: starting at 4000 kbps, climbing to its target` and its
-   `Stream settings active` line says `CBR 4000` while the client applied 30000 kbps; py runs at CBR 30000 from the first
-   frame (it has no such line). Whether and how fast rs reaches 30000 was not measured here (no bitrate probe in the
-   harness); image quality / sharpness after connect is therefore not compared.
+2. rs bitrate ramp: see gap 1 and the ramp section.
 3. **Frame-interval metric is vsync-quantised** (rVFC `expectedDisplayTime`), so sd of 0.06 ms = perfect 60 Hz lock; it
    shows stalls (>50 ms gaps: rs 1 in 6 runs, py 0 in 5) but not sub-frame pacing. No server-side pacing was available on rs
    (STYX-CC ticks exist only on py), so the cc_report tick stats are 0 for rs.
