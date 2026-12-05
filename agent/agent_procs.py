@@ -5,6 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
+import engine_rs
 from health import gw_state_path, read_stream_mode, stream_mode_path  # noqa: F401
 
 
@@ -49,6 +50,7 @@ def build_gateway_cmd(cfg: dict, upstream_port: int,
         "STYX_GW_WEBRTC_OFF": "1" if ss.get("turn_budget_paused") else "",
         "STYX_GW_SEAT_DIR": seat_dir,
         "STYX_GW_ICON_DIR": str(install),
+        "STYX_GW_ENGINE": engine_rs.effective_engine(cfg, install),
     }
     cmd = [str(install / "venv/bin/python"), str(install / "gateway.py"),
            str(cfg["port"]), str(upstream_port)]

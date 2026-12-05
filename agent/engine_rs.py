@@ -28,6 +28,13 @@ def rs_binary(install: Path) -> Path | None:
     return b if _CACHE[key] else None
 
 
+def effective_engine(cfg: dict, install: Path) -> str:
+    """"rs" only when selected AND the 2.3 binary is usable (what
+    build_selkies_cmd will actually run); else "py" (2.2.1)."""
+    want = (cfg.get("stream_settings") or {}).get("engine", "rs") == "rs"
+    return "rs" if want and rs_binary(install) else "py"
+
+
 def _dedupe_encoders(cmd: list) -> list:
     return ["--encoder=" + ",".join(dict.fromkeys(a[10:].split(",")))
             if a.startswith("--encoder=") else a for a in cmd]

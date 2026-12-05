@@ -237,6 +237,7 @@ def _doctor_env(monkeypatch, tmp_path, mode, gnome, token):
                         lambda *a, **k: type("R", (), {"stdout": "active\n"})())
     monkeypatch.setattr(styx_agent.socket.socket, "connect_ex", lambda s, a: 0)
     monkeypatch.setattr(styx_agent.seat_gnome, "gnome_available", lambda: gnome)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: i / "rs")
     inst = tmp_path / "inst"
     (inst / "venv/bin").mkdir(parents=True)
     (inst / "venv/bin/python").write_text("")
@@ -517,3 +518,26 @@ def test_health_engine_reports_rs_when_binary_ok(tmp_path, monkeypatch):
     assert styx_agent.health_payload(cfg, True, True)["engine"] == "selkies-rs 2.3.0"
     cfg["stream_settings"]["engine"] = "py"
     assert styx_agent.health_payload(cfg, True, True)["engine"] == "pixelflux"
+
+
+def test_doctor_checks_rs_binary(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: None)
+    assert styx_agent.doctor(cfg) == 1
+    assert "selkies 2.3.0 binary" in capsys.readouterr().out
+    cfg["stream_settings"] = {"engine": "py"}
+    assert styx_agent.doctor(cfg) == 0
+
+
+def test_gateway_env_engine(monkeypatch, tmp_path):
+    _, cfg = _cfg(tmp_path)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: i / "rs")
+    assert styx_agent.build_gateway_cmd(cfg, 1)[1]["STYX_GW_ENGINE"] == "rs"
+    cfg["stream_settings"] = {"engine": "py"}
+    assert styx_agent.build_gateway_cmd(cfg, 1)[1]["STYX_GW_ENGINE"] == "py"
+
+
+def test_gateway_env_engine_falls_back_when_binary_missing(monkeypatch, tmp_path):
+    _, cfg = _cfg(tmp_path)           # setting absent -> rs, but no binary
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: None)
+    assert styx_agent.build_gateway_cmd(cfg, 1)[1]["STYX_GW_ENGINE"] == "py"

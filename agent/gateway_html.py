@@ -221,12 +221,13 @@ setInterval(function(){try{draw()}catch(z){}},100);
 })();</script>"""
 
 
-def inject_gamemode(html: str) -> str:
-    """Both transports: game-mode seat pin + auto-fullscreen (GAMEMODE_JS) and the
-    pointer-locked cursor overlay (LOCKCURSOR_JS)."""
+def inject_gamemode(html: str, lockcursor: bool = True) -> str:
+    """Both transports: game-mode seat pin + auto-fullscreen (GAMEMODE_JS) and,
+    unless the engine is selkies 2.3 (lockcursor=False), the pointer-locked
+    cursor overlay (LOCKCURSOR_JS)."""
     if "</head>" not in html:
         return html
-    return html.replace("</head>", GAMEMODE_JS + LOCKCURSOR_JS + "</head>", 1)
+    return html.replace("</head>", GAMEMODE_JS + (LOCKCURSOR_JS if lockcursor else "") + "</head>", 1)
 
 
 def inject_favicon(html: str, etag: str) -> str:
