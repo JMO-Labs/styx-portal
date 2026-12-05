@@ -9,7 +9,6 @@ import { applyReducedMotion } from "@/lib/motion";
 import { AuthProvider } from "@/auth/AuthContext";
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
 import { ThemeProvider } from "@/theme/ThemeProvider";
-import { WaveTransitionProvider } from "@/components/effects/transition-provider";
 import { OpenPrefProvider } from "@/components/open-prompt";
 import { LoginPage } from "@/pages/LoginPage";
 import { ChangePasswordPage } from "@/pages/ChangePasswordPage";
@@ -17,11 +16,9 @@ import { SetupWizard } from "@/pages/SetupWizard";
 import { AcceptInvitePage } from "@/pages/AcceptInvitePage";
 import { ConnectingPage } from "@/pages/ConnectingPage";
 import { DesktopPage } from "@/pages/DesktopPage";
-import "@fontsource-variable/commissioner/flar.css";
-import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "./styles/globals.css";
-import "./styles/glass.css";
-import "./styles/login-glance.css";
 
 applyReducedMotion();
 
@@ -41,7 +38,6 @@ createRoot(document.getElementById("root")!).render(
       <BrowserRouter>
         <ThemeProvider>
         <AuthProvider>
-          <WaveTransitionProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
@@ -51,7 +47,6 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/desktop/:sub" element={<ProtectedRoute><DesktopPage /></ProtectedRoute>} />
             <Route path="/*" element={<ProtectedRoute><OpenPrefProvider><App /></OpenPrefProvider></ProtectedRoute>} />
           </Routes>
-          </WaveTransitionProvider>
         </AuthProvider>
         </ThemeProvider>
       </BrowserRouter>

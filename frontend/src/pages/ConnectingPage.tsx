@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { WaveTransition } from "@/components/effects/wave-transition";
 
 /** Decode the {url,label} payload from the hash. Resolve the target against our
  *  own origin and accept ONLY same-origin destinations — session URLs are always
@@ -26,16 +26,38 @@ function parseHash(): { url: string | null; label: string } | null {
 
 const PENDING_MS = 30_000;
 
+/** The Waves mark, flowing: shown only while a connection is actually in progress. */
+function FlowingMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="styx-flow size-8 text-primary" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
+      <path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+      <path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+      <path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1" />
+    </svg>
+  );
+}
+
+/** One real connect step: done when its event has happened, now while it is happening. */
+function Step({ state, children }: { state: "done" | "now" | "todo"; children: string }) {
+  return (
+    <li className={state === "todo" ? "flex h-6 items-center gap-2.5 text-muted-foreground" : "flex h-6 items-center gap-2.5"}>
+      <span className="grid w-3 place-items-center" aria-hidden>
+        {state === "done" ? <Check className="size-3.5 text-success-foreground" strokeWidth={2.5} />
+          : state === "now" ? <span className="size-[7px] rounded-full bg-primary motion-safe:animate-pulse" />
+          : <span className="size-[7px] rounded-full border border-muted-foreground" />}
+      </span>
+      {children}
+    </li>
+  );
+}
+
 /**
- * New-tab interstitial: plays the wave wipe, then replaces itself with the
- * real session URL so the animation covers the connect/load instead of a
- * blank tab. Reached via {@link openPending}.
+ * New-tab interstitial: a quiet "Connecting…" screen that replaces itself with
+ * the real session URL as soon as it is known, so the tab is never blank.
+ * Reached via {@link openPending}.
  */
 export function ConnectingPage() {
   const [target, setTarget] = useState(parseHash);
-  const waveDone = useRef(false);
-  const url = useRef<string | null>(null);
-  url.current = target?.url ?? null;
 
   // A pending tab (opened before the connect call returned) gets its url via a hash change.
   useEffect(() => {
@@ -44,7 +66,7 @@ export function ConnectingPage() {
     return () => window.removeEventListener("hashchange", on);
   }, []);
 
-  // A pending tab whose opener never delivers a url would wave forever.
+  // A pending tab whose opener never delivers a url would wait forever.
   const [stale, setStale] = useState(false);
   const pending = !!target && !target.url;
   useEffect(() => {
@@ -53,32 +75,25 @@ export function ConnectingPage() {
     return () => window.clearTimeout(t);
   }, [pending]);
 
-  useEffect(() => {
-    const u = target?.url;
-    if (!u) return;
-    if (waveDone.current) { window.location.replace(u); return; }
-    // Hard fallback in case the animation's onDone never fires.
-    const t = window.setTimeout(() => window.location.replace(u), 2000);
-    return () => window.clearTimeout(t);
-  }, [target]);
-
-  function done() {
-    waveDone.current = true;
-    if (url.current) window.location.replace(url.current);
-  }
+  useEffect(() => { if (target?.url) window.location.replace(target.url); }, [target]);
 
   return (
-    <div className="fixed inset-0" style={{ background: "#0c1730" }}>
-      <WaveTransition show label={target?.label || "Connecting…"} onDone={done} />
-      {!target && (
-        <div className="flex h-full items-center justify-center text-sm text-white/70">
-          Invalid connection link.
-        </div>
-      )}
-      {stale && pending && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#0c1730] text-sm text-white/80">
+    <div className="fixed inset-0 grid place-items-center bg-background text-foreground">
+      {!target ? (
+        <p className="text-sm text-muted-foreground">Invalid connection link.</p>
+      ) : stale && pending ? (
+        <div className="flex flex-col items-center gap-3 text-sm">
           <p>This connection didn&apos;t start.</p>
           <Button variant="outline" onClick={() => window.close()}>Close</Button>
+        </div>
+      ) : (
+        <div role="status" className="grid w-[300px] gap-6">
+          <FlowingMark />
+          <p className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">{target.label || "Connecting…"}</p>
+          <ol className="grid gap-1 font-mono text-[13px]">
+            <Step state={target.url ? "done" : "now"}>Reserving a seat</Step>
+            <Step state={target.url ? "now" : "todo"}>Opening the stream</Step>
+          </ol>
         </div>
       )}
     </div>

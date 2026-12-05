@@ -1,3 +1,4 @@
+import { timeAgo } from "@/lib/utils";
 import { useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Trash2, HardDrive, AlertTriangle } from "lucide-react";
@@ -10,15 +11,6 @@ function formatSize(mb: number | null) {
   if (mb === null) return "—";
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
   return `${mb} MB`;
-}
-
-function timeAgo(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
 }
 
 export function ImageManager() {

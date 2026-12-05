@@ -85,7 +85,7 @@ export function Dock({ open, onOpenChange, tiles, current, focusSlug, side, tabR
                           return (
                             <m.li key={t.id} custom={i} variants={item}>
                               <a href={shellHref(t)} target="_top" aria-current={active ? "page" : undefined}
-                                className={`flex min-h-12 items-center gap-3 rounded-md border px-3 hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-obol-foreground dark:border-obol" : "border-transparent"}`}>
+                                className={`flex min-h-12 items-center gap-3 rounded-md border px-3 hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-primary" : "border-transparent"}`}>
                                 <ServiceIcon s={t} />
                                 <span className="flex-1 truncate">{t.name}</span>
                                 <span className={`size-2.5 rounded-full ${h.dot}`} aria-hidden />

@@ -10,7 +10,6 @@ const m = vi.hoisted(() => ({
   createTemplate: vi.fn(), createInstance: vi.fn(), updateTemplate: vi.fn(), listInstances: vi.fn(), getRuntime: vi.fn(),
 }));
 vi.mock("@/api/client", () => ({ api: m }));
-vi.mock("@/components/effects/transition-provider", () => ({ useWaveTransition: () => ({ play: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 const img = (name: string, category: string) => ({

@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TemplateBuilder } from "@/components/templates/builder/template-builder";
 import { useIsK8s } from "@/hooks/use-gpu";
-import { useWaveTransition } from "@/components/effects/transition-provider";
 import { useAuth } from "@/hooks/use-auth";
 import { useCreateInstance } from "@/hooks/use-instances";
 import { useCreateTemplate, useSizePresets } from "@/hooks/use-templates";
@@ -26,7 +25,6 @@ export function LaunchStep({ target, onClose }: { target: LaunchTarget; onClose:
   const { data: presets = [] } = useSizePresets();
   const createInstance = useCreateInstance();
   const createTemplate = useCreateTemplate();
-  const wave = useWaveTransition();
   const k8s = useIsK8s();
   const [presetId, setPresetId] = useState("standard");
   const [keepProfile, setKeepProfile] = useState(true);
@@ -71,7 +69,6 @@ export function LaunchStep({ target, onClose }: { target: LaunchTarget; onClose:
           .catch((e) => toast.error(`Setup not saved: ${(e as Error).message}`));
       }
       onClose();
-      wave.play(`Launching ${cfg.name}…`);
       toast.success(`Instance "${cfg.name}" launched!`);
     } catch (e) {
       toast.error(`Launch failed: ${(e as Error).message}`);
@@ -97,7 +94,7 @@ export function LaunchStep({ target, onClose }: { target: LaunchTarget; onClose:
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {presets.map((p) => (
                   <button key={p.id} type="button" aria-pressed={p.id === presetId} onClick={() => setPresetId(p.id)}
-                    className="rounded-[10px] border border-border bg-card p-2.5 text-left text-[13px] text-muted-foreground aria-pressed:border-transparent aria-pressed:shadow-[0_0_0_1.5px_#C9A04E]">
+                    className="rounded-[10px] border border-border bg-card p-2.5 text-left text-[13px] text-muted-foreground aria-pressed:border-primary aria-pressed:text-foreground">
                     <strong className="block text-sm text-foreground">{p.label}</strong>{p.cpus} cores, {p.memory_gb} GB{p.gpu ? ", GPU" : ""}
                   </button>
                 ))}
@@ -135,7 +132,7 @@ export function LaunchStep({ target, onClose }: { target: LaunchTarget; onClose:
       </div>
       <div className="flex justify-end gap-2.5 border-t border-border px-4 py-3 md:px-6 md:py-3.5">
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <button type="button" className="btn-gold" onClick={launch} disabled={busy}>{busy ? "Launching…" : "Launch"}</button>
+        <button type="button" className="btn-primary" onClick={launch} disabled={busy}>{busy ? "Launching…" : "Launch"}</button>
       </div>
     </>
   );

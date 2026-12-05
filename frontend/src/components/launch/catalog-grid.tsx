@@ -39,7 +39,7 @@ export function CatalogGrid({ setups, searchRef, isAdmin, onPickImage, onLaunchS
 
   return (
     <div className="space-y-5">
-      <label className="sticky -top-4 z-10 flex items-center gap-2.5 rounded-[10px] shadow-[0_8px_8px_-6px_var(--background)] md:static md:shadow-none border border-border bg-card px-3.5 py-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+      <label className="sticky -top-4 z-10 flex items-center gap-2.5 rounded-[10px] md:static border border-border bg-card px-3.5 py-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
         <Search className="size-4" aria-hidden />
         <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search LinuxServer images" aria-label="Search LinuxServer images" className="flex-1 bg-transparent text-foreground outline-none" />
       </label>
@@ -61,7 +61,7 @@ export function CatalogGrid({ setups, searchRef, isAdmin, onPickImage, onLaunchS
             <button key={i.name} type="button" onClick={() => onPickImage(i)} className="grid grid-cols-[minmax(0,1fr)] content-start gap-2.5 min-w-0 rounded-xl border border-transparent bg-card p-3 text-left sm:p-3.5 hover:border-border hover:bg-muted">
               <span className="flex items-center gap-3"><Glyph name={i.name} icon={i.project_logo} size={38} /><span className="min-w-0"><strong className="block truncate font-semibold">{i.name}</strong><span className="block truncate text-[12.5px] text-muted-foreground">{splitCats(i.category).join(", ")}</span></span></span>
               <p className="line-clamp-2 text-[13.5px] text-muted-foreground">{i.description}</p>
-              {saved(i) && <span className="text-xs text-[var(--gold-text)]">You have a saved setup</span>}
+              {saved(i) && <span className="text-xs text-primary">You have a saved setup</span>}
             </button>
           ))}
         </div>

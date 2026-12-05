@@ -3,15 +3,13 @@ import { useNavigate, Navigate } from "react-router";
 import { toast } from "sonner";
 import { api, withRetry } from "@/api/client";
 import { useAuth } from "@/hooks/use-auth";
-import { GlassButton } from "@/components/ui/glass-button";
-import { useCanvasEffect } from "@/hooks/use-canvas-effect";
-import { createGlyphBeams } from "@/lib/effects/glyph-beams";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
-import { LoginBrandPanel } from "@/components/auth/LoginBrandPanel";
+import { AuthShell } from "@/components/auth/auth-shell";
+import { Button } from "@/components/ui/button";
 import { friendlyLoginError } from "@/lib/auth-errors";
 import { safeNext } from "@/lib/safe-next";
-import { KeyRound, Loader2, Waves } from "lucide-react";
+import { KeyRound, Loader2 } from "lucide-react";
 
 export function LoginPage() {
   const [username, setU] = useState("");
@@ -21,12 +19,6 @@ export function LoginPage() {
   const [challenge, setChallenge] = useState<string[] | null>(null);
   const [answers, setAnswers] = useState<string[]>([]);
   const [providers, setProviders] = useState<{ name: string; display_label: string; icon_url: string | null }[]>([]);
-  const formCv = useRef<HTMLCanvasElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const logoRef = useRef<HTMLDivElement>(null);
-  useCanvasEffect(formCv, (c) => createGlyphBeams(c, {
-    calmRects: () => [cardRef.current, logoRef.current].filter((e): e is HTMLDivElement => !!e).map((e) => e.getBoundingClientRect()),
-  }), []);
   const nav = useNavigate();
   const { refresh, setupRequired, loading, user } = useAuth();
 
@@ -144,14 +136,9 @@ export function LoginPage() {
   }
 
   return (
-    <div className="login-split">
-      <LoginBrandPanel />
-      <section className="styx-auth-form login-form" data-testid="login-form-panel">
-        <canvas ref={formCv} aria-hidden="true" />
-        <div ref={logoRef} className="login-logo" data-testid="login-logo"><Waves className="h-6 w-6" aria-hidden />STYX PORTAL</div>
-        <div ref={cardRef} className="login-card space-y-6">
-          <div className="space-y-1 text-center">
-            <h1 className="text-2xl font-semibold">Sign in</h1>
+    <AuthShell>
+          <div className="space-y-1">
+            <h1 className="text-[28px] font-semibold tracking-[-0.03em]">Sign in</h1>
             <p className="text-sm text-muted-foreground">Welcome back.</p>
           </div>
 
@@ -241,12 +228,10 @@ export function LoginPage() {
                 </button>
               </div>
             )}
-            <GlassButton type="submit" tone="teal" disabled={submitting}>
-              {submitting ? <><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Signing in…</> : challenge ? "Verify" : "Sign in"}
-            </GlassButton>
+            <Button type="submit" size="lg" className="w-full" disabled={submitting}>
+              {submitting ? <><Loader2 className="h-4 w-4 animate-spin" />Signing in…</> : challenge ? "Verify" : "Sign in"}
+            </Button>
           </form>
-        </div>
-      </section>
-    </div>
+    </AuthShell>
   );
 }

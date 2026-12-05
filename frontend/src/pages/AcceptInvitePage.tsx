@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Loader2 } from "lucide-react";
-import { LoginBrandPanel } from "@/components/auth/LoginBrandPanel";
+import { AuthShell } from "@/components/auth/auth-shell";
 
 const STRENGTH_LABELS = ["Very weak", "Weak", "Fair", "Good", "Strong"];
 const STRENGTH_COLORS = ["bg-destructive", "bg-warning", "bg-warning", "bg-success", "bg-success"];
@@ -39,12 +39,9 @@ export function AcceptInvitePage() {
   }
 
   return (
-    <div className="grid min-h-screen md:grid-cols-2">
-      <LoginBrandPanel />
-      <div className="styx-auth-form flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-sm space-y-6">
-          <div className="space-y-1 text-center">
-            <h1 className="text-2xl font-bold">Accept invitation</h1>
+    <AuthShell>
+          <div className="space-y-1">
+            <h1 className="text-[28px] font-semibold tracking-[-0.03em]">Accept invitation</h1>
             <p className="text-sm text-muted-foreground">Create your user account to join Styx Portal.</p>
           </div>
 
@@ -101,8 +98,6 @@ export function AcceptInvitePage() {
               {submitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Joining…</> : "Join"}
             </Button>
           </form>
-        </div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

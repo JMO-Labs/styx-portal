@@ -12,7 +12,7 @@ export function SavePill({ count, onSave, onDiscard, saving }: Props) {
       <button type="button" className="save-pill-ghost" onClick={onDiscard} disabled={saving}>
         Discard
       </button>
-      <button type="button" className="btn-gold" onClick={onSave} disabled={saving}>
+      <button type="button" className="btn-primary" onClick={onSave} disabled={saving}>
         {saving ? "Saving..." : "Save changes"}
       </button>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { AlertTriangle } from "lucide-react";
 import { Header, type HeaderTab } from "@/components/layout/header";
@@ -8,8 +8,6 @@ import { NewContainerDrawer } from "@/components/launch/new-container-drawer";
 import { SettingsLayout } from "@/components/settings/settings-layout";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuth } from "@/hooks/use-auth";
-import { useCanvasEffect } from "@/hooks/use-canvas-effect";
-import { createGlyphBeams } from "@/lib/effects/glyph-beams";
 import { AdminActiveContext } from "@/hooks/use-admin-poll";
 
 export default function App() {
@@ -17,11 +15,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<HeaderTab>("home");
   const [launchOpen, setLaunchOpen] = useState(false);
   const [railPad, setRailPad] = useState(0);
-  const glyphCv = useRef<HTMLCanvasElement>(null);
-  // Login glyph shimmer in the gutters around the home content column; Home tab, md+ only (no gutters on phones).
-  useCanvasEffect(glyphCv, (c) => activeTab === "home" ? createGlyphBeams(c, {
-    keepOut: () => c.parentElement?.querySelector("[data-glyph-keepout]")?.getBoundingClientRect() ?? null,
-  }) : null, [activeTab]);
 
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -49,10 +42,9 @@ export default function App() {
 
   return (
     <TooltipProvider>
-    <div className="flex h-dvh flex-col bg-background styx-app-bg">
+    <div className="flex h-dvh flex-col bg-background">
       <Header activeTab={activeTab} onTabChange={setActiveTab} />
       <div className="relative min-h-0 flex-1">
-      <canvas ref={glyphCv} aria-hidden="true" className={`pointer-events-none absolute inset-0 hidden h-full w-full ${activeTab === "home" ? "md:block" : ""}`} />
       <main className="relative h-full overflow-y-auto p-6 md:pr-[var(--rail-pad)] transition-[padding] motion-reduce:transition-none" style={{ "--rail-pad": `${24 + railPad}px` } as CSSProperties}>
         <div className={activeTab === "home" ? "" : "hidden"}>
           <HomePage onNewContainer={() => setLaunchOpen(true)} onOpenSettings={() => setActiveTab("admin")} />

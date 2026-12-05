@@ -14,23 +14,20 @@ function setup() {
   render(<MemoryRouter><LoginPage /></MemoryRouter>);
 }
 
-describe("LoginPage Glance layout", () => {
+describe("LoginPage layout", () => {
   test("no subtitle copy", () => {
     setup();
     expect(screen.queryByText(/Secure remote desktops/)).toBeNull();
   });
-  test("headline has the reveal class", () => {
-    setup();
-    const h = screen.getByRole("heading", { name: "Cross over to your workspaces." });
-    expect(h.parentElement?.classList.contains("reveal")).toBe(true);
-  });
   test("logo sits inside the form panel", () => {
     setup();
     expect(screen.getByTestId("login-form-panel")).toContainElement(screen.getByTestId("login-logo"));
-    expect(screen.getByTestId("login-logo")).toHaveTextContent("STYX PORTAL");
+    expect(screen.getByTestId("login-logo")).toHaveTextContent("Styx");
   });
-  test("Sign in is a glass button", () => {
+  test("Sign in is a full-width submit button", () => {
     setup();
-    expect(screen.getByRole("button", { name: "Sign in" }).classList.contains("glass")).toBe(true);
+    const b = screen.getByRole("button", { name: "Sign in" });
+    expect(b).toHaveAttribute("type", "submit");
+    expect(b.classList.contains("w-full")).toBe(true);
   });
 });

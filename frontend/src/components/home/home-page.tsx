@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
-import { SectionHead } from "@/components/common/section-head";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useAuth } from "@/hooks/use-auth";
 import { useInstances, useStartInstance, useUnpauseInstance } from "@/hooks/use-instances";
 import { useTemplates } from "@/hooks/use-templates";
 import { useOpenInstance, useWorkstationConnect } from "@/hooks/use-open-actions";
@@ -11,18 +13,30 @@ import { AppsGrid } from "./apps-grid";
 import { ContainerRows } from "./container-rows";
 import { DesktopTiles } from "./desktop-tiles";
 import { DetailsSheet, type Detail } from "./details-sheet";
-import { RecentStrip } from "./recent-strip";
+import { HomeHero, type Fact } from "./home-hero";
+import { HomeSection } from "./home-section";
+import { Empty, LoadFailed, Skeleton } from "./section-state";
+import { timeAgo } from "@/lib/utils";
+import { useServiceTiles } from "@/hooks/use-service-tiles";
+
+/** Past this many desktops + containers, a name filter earns its place. */
+const FILTER_AT = 8;
 
 export function HomePage({ onNewContainer, onOpenSettings }: { onNewContainer: () => void; onOpenSettings?: () => void }) {
-  const { data: instances = [] } = useInstances();
+  const isAdmin = useAuth().user?.role === "admin";
+  const instQ = useInstances();
+  const wsQ = useQuery({ queryKey: ["my-workstations"], queryFn: api.myWorkstations, refetchInterval: 15000 });
+  const instances = useMemo(() => instQ.data ?? [], [instQ.data]);
+  const workstations = useMemo(() => wsQ.data ?? [], [wsQ.data]);
   const { data: templates } = useTemplates();
-  const { data: workstations = [] } = useQuery({ queryKey: ["my-workstations"], queryFn: api.myWorkstations, refetchInterval: 15000 });
+  const { data: apps } = useServiceTiles();
   const { connect, error, dialog } = useWorkstationConnect();
   const openInstance = useOpenInstance();
   const start = useStartInstance();
   const unpause = useUnpauseInstance();
   const [detail, setDetail] = useState<Detail | null>(null);
   const [opened, setOpened] = useState(readOpened);
+  const [filter, setFilter] = useState("");
 
   const icons = useMemo(() => Object.fromEntries((templates ?? []).map((t) => [t.id, t.icon ?? null])), [templates]);
   const recents = useMemo(() => recentItems(instances, workstations, opened), [instances, workstations, opened]);
@@ -31,6 +45,10 @@ export function HomePage({ onNewContainer, onOpenSettings }: { onNewContainer: (
     window.addEventListener(OPENED_EVENT, refresh);
     return () => window.removeEventListener(OPENED_EVENT, refresh);
   }, []);
+
+  const showFilter = workstations.length + instances.length > FILTER_AT;
+  const q = showFilter ? filter.trim().toLowerCase() : "";
+  const match = (name: string) => !q || name.toLowerCase().includes(q);
 
   function actOnRecent(r: RecentItem) {
     if (r.kind === "desktop") {
@@ -45,36 +63,76 @@ export function HomePage({ onNewContainer, onOpenSettings }: { onNewContainer: (
     }
   }
 
+  const lead = recents[0];
+  // R resumes what you last used, unless focus is in a field or a dialog is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "r" || e.metaKey || e.ctrlKey || e.altKey || e.repeat || !lead) return;
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable], [role=dialog]") || document.querySelector("[role=dialog]")) return;
+      e.preventDefault();
+      actOnRecent(lead);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function factsFor(r: RecentItem): Fact[] {
+    if (r.kind === "desktop") {
+      const ws = workstations.find((w) => w.id === r.id);
+      const os = (ws?.os_info ?? {}) as Record<string, string | number | undefined>;
+      const gpu = (ws?.gpu_info ?? {}) as Record<string, string | undefined>;
+      return [
+        { value: String(gpu.model || gpu.vendor || "—"), label: "GPU" },
+        { value: String(os.pretty_name || os.distro || "—").replace(/ LTS$/, "").replace(/^(\w+ \d+\.\d+)\.\d+/, "$1"), label: "System" },
+        { value: ws?.display_server || "—", label: "Session" },
+      ];
+    }
+    const i = instances.find((x) => x.id === r.id);
+    return [
+      { value: i?.started_at && r.action !== "Start" ? timeAgo(i.started_at).replace(/ ago$/, "") : "—", label: "Up" },
+      { value: i?.last_activity ? timeAgo(i.last_activity) : "—", label: "Last active" },
+      { value: i?.gpu ? "GPU" : "CPU", label: "Runs on" },
+    ];
+  }
+
   return (
-    <div data-glyph-keepout className="mx-auto max-w-[1200px] space-y-6 pb-16 md:space-y-9">
-      <section aria-label="Recent">
-        <SectionHead title="Recent" />
-        <RecentStrip items={recents} onAct={actOnRecent} />
-      </section>
-      <section aria-label="Desktops">
-        <SectionHead title="Desktops" />
+    <div className="mx-auto max-w-[1120px] pt-4 pb-16 md:pt-8">
+      {showFilter && (
+        <label className="relative mb-8 block max-w-sm">
+          <span className="sr-only">Filter desktops, apps and containers</span>
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by name" className="pl-9" />
+        </label>
+      )}
+      {instQ.isPending || wsQ.isPending
+        ? <div className="pb-12 md:pb-16"><h2 className="sr-only">Recent</h2><Skeleton rows={1} min={0} className="aspect-[16/10] max-w-[640px] rounded-xl" /></div>
+        : lead
+          ? <HomeHero lead={lead} rest={recents.slice(1)} facts={factsFor(lead)} onAct={actOnRecent} />
+          : <HomeSection title="Recent"><p className="text-sm text-muted-foreground">Nothing opened yet. Desktops and containers you open appear here for one-click return.</p></HomeSection>}
+      <HomeSection title="Desktops" count={wsQ.data ? workstations.length : undefined} note="Real computers you can stream.">
         {error && <p className="mb-2 text-xs text-destructive">{error}</p>}
-        <DesktopTiles workstations={workstations} onConnect={connect} onDetails={(ws) => setDetail({ kind: "desktop", ws })} />
-      </section>
-      <section>
-        <SectionHead title="Apps" />
-        <AppsGrid onOpenSettings={onOpenSettings} />
-      </section>
-      <section aria-label="Containers">
-        <SectionHead
-          title="Containers"
-          note={<span className="max-sm:hidden">stop on their own after 30 min idle</span>}
-          action={
-            <button type="button" onClick={onNewContainer}
-              className="inline-flex shrink-0 whitespace-nowrap max-sm:ml-auto max-sm:min-h-10 items-center gap-2 rounded-[9px] bg-[#2A767C] py-2 pr-3.5 pl-2.5 text-sm font-semibold text-[#F7F9F8] shadow-[inset_0_1px_0_rgba(255,255,255,.18),0_1px_2px_rgba(0,0,0,.25),0_0_0_1px_rgba(111,183,188,.35)] hover:bg-[#318890] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              <span aria-hidden="true" className="grid size-[22px] place-items-center rounded-md bg-white/15"><Plus className="size-4" /></span>
-              New container
-            </button>
-          }
-        />
-        <p className="-mt-2 mb-3 text-[13px] text-muted-foreground sm:hidden">Stop on their own after 30 min idle.</p>
-        <ContainerRows instances={instances} icons={icons} onOpen={openInstance} onDetails={(i) => setDetail({ kind: "container", id: i.id, name: i.name })} />
-      </section>
+        {wsQ.isPending ? <Skeleton rows={2} min={0} className="h-[52px] rounded-lg" />
+          : wsQ.isError && !wsQ.data ? <LoadFailed what="desktops" onRetry={() => void wsQ.refetch()} />
+          : workstations.length === 0
+            ? <Empty doc="workstations">{isAdmin ? "No desktops yet. Enroll a computer in Admin to stream it here." : "No desktops shared with you yet. Desktops are real computers; once one is shared with you, connect to it here."}</Empty>
+            : <DesktopTiles workstations={workstations.filter((w) => match(w.name))} onConnect={connect} onDetails={(ws) => setDetail({ kind: "desktop", ws })} />}
+      </HomeSection>
+      <HomeSection title="Apps" label="Apps section" count={apps?.length}>
+        <AppsGrid onOpenSettings={onOpenSettings} filter={q} />
+      </HomeSection>
+      <HomeSection
+        title="Containers"
+        count={instQ.data ? instances.length : undefined}
+        note="Linux desktops on this server. They stop on their own after 30 min idle."
+        action={<Button variant="outline" onClick={onNewContainer}><Plus aria-hidden />New container</Button>}
+      >
+        {instQ.isPending ? <Skeleton rows={2} min={0} className="h-[52px] rounded-lg" />
+          : instQ.isError && !instQ.data ? <LoadFailed what="containers" onRetry={() => void instQ.refetch()} />
+          : instances.length === 0
+            ? <Empty doc="desktops">No containers yet. A container is a Linux desktop that runs on this server; use New container to start one.</Empty>
+            : <ContainerRows instances={instances.filter((i) => match(i.name))} icons={icons} onOpen={openInstance} onDetails={(i) => setDetail({ kind: "container", id: i.id, name: i.name })} />}
+      </HomeSection>
       <DetailsSheet detail={detail} onClose={() => setDetail(null)} />
       {dialog}
     </div>
