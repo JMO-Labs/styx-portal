@@ -130,6 +130,18 @@ def test_missing_dep_selects_full_mode(env):
     assert up.deps_missing(inst, {"selkies": "2.1.0", "pixelflux": "2.2.1"}) == ["pixelflux"]
 
 
+def test_rs_engine_missing_selects_full(env):
+    inst, _, _ = env
+    deps = {"selkies-rs": "2.3.0", "selkies-web": "2.3.0-styx1"}
+    assert up.deps_missing(inst, deps) == ["selkies-rs", "selkies-web"]
+    (inst / "engines/selkies-2.3.0/bin").mkdir(parents=True)
+    (inst / "engines/selkies-2.3.0/bin/selkies").write_text("x")
+    assert up.deps_missing(inst, deps) == ["selkies-web"]
+    (inst / "engines/selkies-web-2.3.0-styx1").mkdir(parents=True)
+    (inst / "engines/selkies-web-2.3.0-styx1/index.html").write_text("x")
+    assert up.deps_missing(inst, deps) == []
+
+
 def test_patched_wheel_matches_only_its_own_local_label(env):
     """pip names a patched wheel's dist-info with its local label: the pin must
     carry it, or every update fell back to a full reinstall (found 2026-12-05)."""
