@@ -1,12 +1,13 @@
 import type { Workstation } from "@/api/client";
 
-export type Field = "transport" | "encoder" | "framerate" | "bitrate_kbps";
+export type Field = "transport" | "engine" | "encoder" | "framerate" | "bitrate_kbps";
 /** wsId -> field -> staged value ("" = inherit the default). */
 export type WsEdits = Record<string, Partial<Record<Field, string>>>;
 
 export const FPS_CHOICES = [30, 60, 120];
 export const CODECS: readonly (readonly [string, string])[] = [["av1", "AV1"], ["hevc", "HEVC"], ["h264", "H.264"]];
 export const CODEC_LABEL: Record<string, string> = { auto: "Auto", av1: "AV1", hevc: "HEVC", h264: "H.264" };
+export const ENGINE_LABEL: Record<string, string> = { rs: "Selkies 2.3", py: "Selkies 2.2 (legacy)" };
 export const TRANSPORT_LABEL: Record<string, string> = { websockets: "WebSockets", webrtc: "WebRTC" };
 
 /** Saved value as a string; "" = inherited from the system default. */
@@ -15,6 +16,7 @@ export function saved(ws: Workstation, f: Field): string {
   if (v == null || v === "") return "";
   if (f === "encoder" && v === "auto") return "";  // auto = inherit
   if (f === "transport" && v !== "websockets" && v !== "webrtc") return "";
+  if (f === "engine" && v !== "rs" && v !== "py") return "";
   return String(v);
 }
 
