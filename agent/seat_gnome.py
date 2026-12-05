@@ -393,7 +393,8 @@ class GnomeSeat:
         x11 = ("off" if self.x11_mode == "off"
                else "fallback" if self._fell_back or not self._x11 and self._started
                else "on")
-        return {"socket": SOCKET, "bus": self.bus, "x11": x11}
+        return {"socket": SOCKET, "bus": self.bus, "x11": x11,
+                "runtime": self.runtime_dir}
 
     def stop(self) -> None:
         self._stop_helper()
@@ -437,9 +438,23 @@ def _proc_ppid(p: Path) -> int | None:
         return None
 
 
-def seat_xwayland(socket: str, proc: Path = Path("/proc")) -> tuple[str, str] | None:
+def _proc_runtime_dir(p: Path) -> str | None:
+    try:
+        raw = (p / "environ").read_bytes()
+    except OSError:
+        return None
+    for kv in raw.split(b"\0"):
+        if kv.startswith(b"XDG_RUNTIME_DIR="):
+            return kv[16:].decode(errors="replace")
+    return None
+
+
+def seat_xwayland(socket: str, proc: Path = Path("/proc"),
+                  runtime: str | None = None) -> tuple[str, str] | None:
     """(DISPLAY, auth file) of the Xwayland that gnome-shell on `socket` spawned.
-    Ignores user-session Xwaylands (other gnome-shells / Xorg-era sessions)."""
+    Ignores user-session Xwaylands (other gnome-shells / Xorg-era sessions).
+    `runtime`: the seat's XDG_RUNTIME_DIR; the socket name is the same for every
+    seat, so the shell's environ must match it too (unreadable -> skipped)."""
     needle = f"--wayland-display={socket}"
     for d in proc.iterdir():
         if not d.name.isdigit():
@@ -450,6 +465,8 @@ def seat_xwayland(socket: str, proc: Path = Path("/proc")) -> tuple[str, str] | 
         ppid = _proc_ppid(d)
         parent = _proc_argv(proc / str(ppid)) if ppid is not None else None
         if not parent or needle not in parent:
+            continue
+        if runtime is not None and _proc_runtime_dir(proc / str(ppid)) != runtime:
             continue
         display = next((a for a in argv[1:] if a.startswith(":")), None)
         if display is None or "-auth" not in argv[:-1]:

@@ -51,7 +51,8 @@ def test_ready_needs_socket_and_bus(tmp_path, monkeypatch):
     monkeypatch.setattr(seat, "_start_helper", lambda w, h: True)
     seat.size = (2560, 1440)
     assert seat.ready(timeout=0.2) is True
-    assert seat.info() == {"socket": "wayland-70", "bus": "unix:path=/x", "x11": "on"}
+    assert seat.info() == {"socket": "wayland-70", "bus": "unix:path=/x", "x11": "on",
+                           "runtime": str(tmp_path)}
 
 
 class _Dead:
@@ -467,7 +468,8 @@ def test_launch_script_preload_path_is_quoted():
     assert "LD_PRELOAD" not in seat_gnome.build_launch_script("s", "/b", "/p", x11=False)
 
 
-def _make_proc(root: Path, procs: dict[int, tuple[list[str], int]]) -> Path:
+def _make_proc(root: Path, procs: dict[int, tuple[list[str], int]],
+               runtime: dict[int, str] | None = None) -> Path:
     """Fake /proc: pid -> (argv, ppid). comm is written with a space and parens
     to exercise the parse-after-last-')' rule."""
     for pid, (argv, ppid) in procs.items():
@@ -475,6 +477,9 @@ def _make_proc(root: Path, procs: dict[int, tuple[list[str], int]]) -> Path:
         d.mkdir()
         (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
         (d / "stat").write_text(f"{pid} (x (y) z) S {ppid} {pid} {pid} 0 -1\n")
+        if runtime and pid in runtime:
+            (d / "environ").write_bytes(
+                f"HOME=/h\0XDG_RUNTIME_DIR={runtime[pid]}\0".encode())
     return root
 
 
@@ -521,3 +526,21 @@ def test_malformed_stat_file_is_skipped(tmp_path):
     proc = _make_proc(tmp_path, {65298: (_SEAT_SHELL, 1), 65340: (_XWL, 65298)})
     (proc / "65340" / "stat").write_text("65340 (Xwayland) S notanumber 1\n")
     assert seat_gnome.seat_xwayland("wayland-70", proc) is None
+
+
+def test_two_seats_same_socket_each_get_their_own(tmp_path):
+    xwl2 = ["/usr/bin/Xwayland", ":5", "-auth", "/run/user/2/auth2"]
+    proc = _make_proc(tmp_path, {
+        100: (_SEAT_SHELL, 1), 101: (_XWL, 100),
+        200: (_SEAT_SHELL, 1), 201: (xwl2, 200),
+    }, runtime={100: "/run/user/1", 200: "/run/user/2"})
+    assert seat_gnome.seat_xwayland("wayland-70", proc, "/run/user/1") == (
+        ":0", "/run/user/1000/.mutter-Xwaylandauth.ABC")
+    assert seat_gnome.seat_xwayland("wayland-70", proc, "/run/user/2") == (
+        ":5", "/run/user/2/auth2")
+
+
+def test_missing_environ_is_skipped_when_runtime_given(tmp_path):
+    proc = _make_proc(tmp_path, {100: (_SEAT_SHELL, 1), 101: (_XWL, 100)})
+    assert seat_gnome.seat_xwayland("wayland-70", proc, "/run/user/1") is None
+    assert seat_gnome.seat_xwayland("wayland-70", proc) is not None

@@ -9,7 +9,8 @@ import engine_rs  # noqa: E402
 import seat_gnome  # noqa: E402
 from tests.test_engine import _cfg  # noqa: E402
 
-SEAT = {"socket": "wayland-70", "bus": "unix:path=/tmp/bus"}
+SEAT = {"socket": "wayland-70", "bus": "unix:path=/tmp/bus", "x11": "on",
+        "runtime": "/run/user/1000"}
 
 
 def _fake_binary(install: Path, version="selkies 2.3.0") -> Path:
@@ -32,7 +33,7 @@ def _setup(tmp_path, monkeypatch, binary=True, **kw):
     monkeypatch.setattr(engine, "query_display_geometry", lambda d, x: (1920, 1080))
     monkeypatch.setattr(engine, "STREAM_OVERRIDE", tmp_path / "none.json")
     monkeypatch.setattr(seat_gnome, "seat_xwayland",
-                        lambda sock, proc=Path("/proc"): (":0", "/run/xauth"))
+                        lambda sock, proc=Path("/proc"), runtime=None: (":0", "/run/xauth"))
     return cfg, install
 
 
@@ -159,3 +160,41 @@ def test_engine_py_unchanged(tmp_path, monkeypatch):
     assert cmd[0].endswith("venv/bin/selkies")
     assert "--enable-sharing=false" not in cmd
     assert env.get("DISPLAY") == ":1"
+
+
+def test_rs_seat_passes_runtime_dir(tmp_path, monkeypatch):
+    cfg, _ = _setup(tmp_path, monkeypatch, mode="seat", display="")
+    seen = []
+    monkeypatch.setattr(seat_gnome, "seat_xwayland",
+                        lambda sock, proc=Path("/proc"), runtime=None:
+                        seen.append(runtime) or (":0", "/a"))
+    engine.build_selkies_cmd(cfg, 18444, SEAT)
+    assert seen == ["/run/user/1000"]
+
+
+def test_rs_polls_for_xwayland_when_x11_on(tmp_path, monkeypatch, capsys):
+    _, install = _setup(tmp_path, monkeypatch)
+    calls, sleeps = [], []
+
+    def fake(sock, proc=Path("/proc"), runtime=None):
+        calls.append(1)
+        return (":1", "/x") if len(calls) == 3 else None
+    monkeypatch.setattr(seat_gnome, "seat_xwayland", fake)
+    _, env = engine_rs.rs_cmd(["v/python", "e.py"], {}, install, SEAT, sleep=sleeps.append)
+    assert env["DISPLAY"] == ":1" and len(sleeps) == 2
+    # never appears: gives up after ~2 s and logs
+    monkeypatch.setattr(seat_gnome, "seat_xwayland", lambda *a, **k: None)
+    _, env = engine_rs.rs_cmd(["v/python", "e.py"], {}, install, SEAT, sleep=lambda s: None)
+    assert "DISPLAY" not in env
+    assert "clipboard sync off" in capsys.readouterr().out
+
+
+def test_rs_x11_off_does_not_scan_or_wait(tmp_path, monkeypatch, capsys):
+    _, install = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(seat_gnome, "seat_xwayland",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("scanned")))
+    for mode in ("off", "fallback"):
+        _, env = engine_rs.rs_cmd(["v/python", "e.py"], {}, install,
+                                  {**SEAT, "x11": mode}, sleep=lambda s: 1 / 0)
+        assert "DISPLAY" not in env
+    assert "clipboard" not in capsys.readouterr().out

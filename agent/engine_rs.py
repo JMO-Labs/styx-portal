@@ -1,6 +1,7 @@
 """selkies 2.3 (Rust) launcher branch: turns the 2.2.1 argv/env that
 engine.build_selkies_cmd built into one for the prebuilt 2.3 binary."""
 import subprocess
+import time
 from pathlib import Path
 
 import seat_gnome
@@ -40,8 +41,19 @@ def _dedupe_encoders(cmd: list) -> list:
             if a.startswith("--encoder=") else a for a in cmd]
 
 
+def _wait_xwayland(seat: dict, wait_s: float, sleep) -> tuple[str, str] | None:
+    """Poll for the seat's Xwayland (eager start can lag the shell) up to wait_s."""
+    waited = 0.0
+    while True:
+        xwl = seat_gnome.seat_xwayland(seat["socket"], runtime=seat.get("runtime"))
+        if xwl or waited >= wait_s:
+            return xwl
+        sleep(0.2)
+        waited += 0.2
+
+
 def rs_cmd(cmd: list, env: dict, install: Path,
-           seat: dict | None) -> tuple[list, dict] | None:
+           seat: dict | None, wait_s: float = 2.0, sleep=time.sleep) -> tuple[list, dict] | None:
     """(argv, env) for the 2.3 binary, or None to fall back to 2.2.1.
     seat: GNOME seat info (socket, bus); None = labwc seat or X11 mirror."""
     import engine   # late: engine imports this module
@@ -61,9 +73,10 @@ def rs_cmd(cmd: list, env: dict, install: Path,
     if seat is not None:
         # Mutter has no data-control: 2.3 syncs the clipboard through X11
         # selections on the seat's own Xwayland.
-        xwl = seat_gnome.seat_xwayland(seat["socket"])
+        on = seat.get("x11") == "on"
+        xwl = _wait_xwayland(seat, wait_s, sleep) if on else None
         if xwl:
             env["DISPLAY"], env["XAUTHORITY"] = xwl
-        else:
+        elif on:
             print("rs engine: seat Xwayland not found; clipboard sync off", flush=True)
     return engine.apply_stream_override(cmd, engine.STREAM_OVERRIDE), env
