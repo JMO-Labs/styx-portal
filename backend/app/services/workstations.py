@@ -272,7 +272,7 @@ def build_update_manifest() -> dict:
     deps: dict[str, str] = {}
     enroll = d / "enroll.sh"
     if enroll.is_file():
-        deps = dict(re.findall(r"\b(selkies|pixelflux|pcmflux)==([\w.]+)", enroll.read_text()))
+        deps = dict(re.findall(r"\b(selkies|pixelflux|pcmflux)==([\w.+]+)", enroll.read_text()))
     return {"version": get_latest_agent_version(), "files": files, "deps": deps}
 
 

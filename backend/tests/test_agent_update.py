@@ -156,13 +156,14 @@ def test_manifest_hashes_and_deps(tmp_path, monkeypatch):
     import app.services.workstations as sw
     (tmp_path / "styx_agent.py").write_text('AGENT_VERSION = "0.9.31"\n')
     (tmp_path / "uninstall.sh").write_text("bye")
-    (tmp_path / "enroll.sh").write_text("pip install selkies==2.1.0 pixelflux==2.2.1 pcmflux==2.2.0\n")
+    (tmp_path / "enroll.sh").write_text("pip install selkies==2.1.0 pixelflux==2.2.1+styx8 pcmflux==2.2.0 aiohttp\n")
     monkeypatch.setattr(sw, "agent_dir", lambda: tmp_path)
     sw._version_cache.clear()
     monkeypatch.setattr(sw, "get_latest_agent_version", lambda *a: "0.9.31")
     m = sw.build_update_manifest()
     assert m["version"] == "0.9.31"
-    assert m["deps"] == {"selkies": "2.1.0", "pixelflux": "2.2.1", "pcmflux": "2.2.0"}
+    # the local label stays: agent_updater matches the installed dist-info exactly
+    assert m["deps"] == {"selkies": "2.1.0", "pixelflux": "2.2.1+styx8", "pcmflux": "2.2.0"}
     f = {x["remote"]: x for x in m["files"]}
     body = b'AGENT_VERSION = "0.9.31"\n'
     assert f["agent.py"] == {"remote": "agent.py", "local": "styx_agent.py",

@@ -2,9 +2,9 @@
 # Build the prebuilt agent artifacts into the portal's artifact cache.
 # Run on the portal server host (needs docker + curl). Re-run to refresh.
 # Usage: scripts/build_agent_artifacts.sh [output-dir]   (default ./data/artifacts)
-# EXTRA_WHEELS=<dir>: wheels preferred over PyPI's, e.g. the patched pixelflux
-# 2.2.1+styxN from JMO-Labs/pixelflux@styx/2.2.1 (a local version still matches
-# enroll's `pixelflux==2.2.1` pin, and pip takes it over the plain release).
+# EXTRA_WHEELS=<dir>: wheels preferred over PyPI's. Required while enroll pins a
+# patched pixelflux (`pixelflux==2.2.3+styx8`, JMO-Labs/pixelflux@styx/multi-display):
+# the pin carries the local label so agent_updater's dist-info check matches it exactly.
 set -euo pipefail
 
 OUT="${1:-./data/artifacts}"
@@ -28,7 +28,7 @@ docker run --rm -v "$WORK:/out" -v "$(realpath "$EXTRA"):/extra:ro" "$MANYLINUX_
   for PY in cp310-cp310 cp311-cp311 cp312-cp312 cp313-cp313 cp314-cp314; do
     PIP="/opt/python/$PY/bin/pip"
     "$PIP" -q wheel --wheel-dir /out/wheelhouse --find-links /extra \
-      selkies==2.2.1 pixelflux==2.2.3 pcmflux==2.2.1 \
+      selkies==2.2.1 pixelflux==2.2.3+styx8 pcmflux==2.2.1 \
       setuptools=='"$SETUPTOOLS_VER"' aiohttp=='"$AIOHTTP_VER"' pulsectl=='"$PULSECTL_VER"'
   done
 '

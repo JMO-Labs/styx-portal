@@ -130,6 +130,17 @@ def test_missing_dep_selects_full_mode(env):
     assert up.deps_missing(inst, {"selkies": "2.1.0", "pixelflux": "2.2.1"}) == ["pixelflux"]
 
 
+def test_patched_wheel_matches_only_its_own_local_label(env):
+    """pip names a patched wheel's dist-info with its local label: the pin must
+    carry it, or every update fell back to a full reinstall (found 2026-12-05)."""
+    inst, _, _ = env
+    sp = inst / "venv/lib/python3.12/site-packages"
+    (sp / "pixelflux-2.2.3+styx8.dist-info").mkdir(parents=True)
+    assert up.deps_missing(inst, {"pixelflux": "2.2.3+styx8"}) == []
+    assert up.deps_missing(inst, {"pixelflux": "2.2.3+styx9"}) == ["pixelflux"]   # new patch: full
+    assert up.deps_missing(inst, {"pixelflux": "2.2.3"}) == ["pixelflux"]         # plain release: full
+
+
 def test_full_mode_failure_marks_failed(env, monkeypatch):
     inst, cfgp, calls = env
     _serve(monkeypatch, _manifest([], deps={"pixelflux": "9"}), {"script": b"#!/bin/bash\n"})
