@@ -154,6 +154,7 @@ AGENT_UPDATE_FILES = [
     ("seat_gnome.py", "seat_gnome.py"),
     ("xwl_eager.py", "xwl_eager.py"),
     ("codecpref.py", "codecpref.py"),
+    ("xgeom.py", "xgeom.py"),
     ("seat_labwc.py", "seat_labwc.py"),
     ("health.py", "health.py"),
     ("refit.py", "refit.py"),

@@ -19,6 +19,7 @@ import engine_rs
 import health
 import shallow_pipe
 from stream_override import apply_stream_override
+from xgeom import query_display_geometry  # noqa: F401  (re-export; tests patch engine.query_display_geometry)
 
 HOME = Path.home()
 DRI_DIR = "/dev/dri"
@@ -120,31 +121,6 @@ def hw_encoders(node: str) -> tuple:
             out = ""
         _HW_ENCODERS[node] = parse_vainfo_encoders(out) or _probe_nvenc()
     return _HW_ENCODERS[node]
-
-
-def query_display_geometry(display: str, xauthority: str | None) -> tuple[int, int]:
-    """Screen size of a live X display, via the venv's python-xlib.
-
-    Xlib reads XAUTHORITY from the process env at connect time; set it only
-    for the duration of the query so the supervisor's env stays clean.
-    """
-    from Xlib import display as xdisplay  # venv dep of selkies
-    saved = os.environ.get("XAUTHORITY")
-    if xauthority:
-        os.environ["XAUTHORITY"] = xauthority
-    try:
-        d = xdisplay.Display(display)
-        try:
-            s = d.screen()
-            return s.width_in_pixels, s.height_in_pixels
-        finally:
-            d.close()
-    finally:
-        if xauthority:
-            if saved is None:
-                os.environ.pop("XAUTHORITY", None)
-            else:
-                os.environ["XAUTHORITY"] = saved
 
 
 def resolve_monitor_source() -> str:
