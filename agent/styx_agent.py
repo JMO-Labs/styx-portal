@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -226,6 +227,8 @@ def run(cfg: dict) -> int:
                 run_cfg(), internal_port, gseat.info() if gseat else None)
         except Exception as e:
             last_error = f"engine setup failed: {e}"
+            print(f"selkies not started: {last_error}", flush=True)
+            traceback.print_exc(file=sys.stdout)
             return None
         if labwc:
             try:
@@ -312,7 +315,7 @@ def run(cfg: dict) -> int:
             procs["selkies"] = start_selkies()
             if procs["selkies"] is not None:
                 procs["selkies"].styx_port = internal_port
-            publish_port("selkies started")
+                publish_port("selkies started")
         elif gseat:
             publish_port("heal")
         stream_mode = sync_stream_mode(gw_state_path(cfg), procs, stream_mode)

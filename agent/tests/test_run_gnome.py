@@ -280,3 +280,17 @@ def test_deferred_engine_flip_never_reaches_selkies_while_viewed(tmp_path, monke
     assert ("gw", "py") in ev[flip:] and ("gw", "rs") not in ev[flip:]
     assert ("build", "rs") not in ev[flip:]
     assert h.payloads[-1]["health"]["engine"] == "pixelflux"
+
+
+def test_launch_failure_is_logged_and_port_not_published(tmp_path, monkeypatch, capsys):
+    def boom(cfg, port, seat=None):
+        raise ModuleNotFoundError("No module named 'Xlib'")
+    h = Harness(tmp_path, monkeypatch, lambda h, i: "revoke" if i >= 2 else None)
+    monkeypatch.setattr(styx_agent.engine, "build_selkies_cmd", boom)
+    assert h.run() == 0
+    out = capsys.readouterr().out
+    assert "selkies not started: engine setup failed" in out
+    assert "Traceback" in out
+    assert "selkies started" not in out
+    assert not (tmp_path / "selkies-port").exists()
+    assert "engine setup failed" in str(h.payloads[0]["last_error"])
