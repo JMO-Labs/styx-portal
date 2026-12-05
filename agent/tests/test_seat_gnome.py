@@ -465,3 +465,53 @@ def test_launch_script_preload_path_is_quoted():
     s = seat_gnome.build_launch_script("s", "/b", "/p", preload="/a b/x.so")
     assert "LD_PRELOAD='/a b/x.so' exec gnome-shell" in s
     assert "LD_PRELOAD" not in seat_gnome.build_launch_script("s", "/b", "/p", x11=False)
+
+
+def _make_proc(root: Path, procs: dict[int, tuple[list[str], int]]) -> Path:
+    """Fake /proc: pid -> (argv, ppid). comm is written with a space and parens
+    to exercise the parse-after-last-')' rule."""
+    for pid, (argv, ppid) in procs.items():
+        d = root / str(pid)
+        d.mkdir()
+        (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+        (d / "stat").write_text(f"{pid} (x (y) z) S {ppid} {pid} {pid} 0 -1\n")
+    return root
+
+
+_SEAT_SHELL = ["gnome-shell", "--headless", "--wayland",
+               "--wayland-display=wayland-70"]
+_XWL = ["/usr/bin/Xwayland", ":0", "-rootless", "-noreset", "-accessx", "-core",
+        "-auth", "/run/user/1000/.mutter-Xwaylandauth.ABC", "-listenfd", "4"]
+
+
+def test_picks_xwayland_child_of_seat_shell(tmp_path):
+    proc = _make_proc(tmp_path, {
+        65298: (_SEAT_SHELL, 1),
+        65340: (_XWL, 65298),
+        70001: (["/usr/bin/Xwayland", ":1", "-auth", "/run/user/1000/.other"], 999),
+        999: (["gnome-shell", "--wayland-display=wayland-1"], 1),
+    })
+    assert seat_gnome.seat_xwayland("wayland-70", proc) == (
+        ":0", "/run/user/1000/.mutter-Xwaylandauth.ABC")
+
+
+def test_ignores_user_session_xwayland(tmp_path):
+    proc = _make_proc(tmp_path, {
+        500: (["gnome-shell", "--wayland", "--wayland-display=wayland-0"], 1),
+        501: (_XWL, 500),
+    })
+    assert seat_gnome.seat_xwayland("wayland-70", proc) is None
+
+
+def test_no_auth_arg_returns_none(tmp_path):
+    proc = _make_proc(tmp_path, {
+        65298: (_SEAT_SHELL, 1),
+        65340: (["/usr/bin/Xwayland", ":0", "-rootless"], 65298),
+    })
+    assert seat_gnome.seat_xwayland("wayland-70", proc) is None
+
+
+def test_vanished_pid_is_skipped(tmp_path):
+    proc = _make_proc(tmp_path, {65298: (_SEAT_SHELL, 1), 65340: (_XWL, 65298)})
+    (proc / "65340" / "stat").unlink()   # exited between listdir and read
+    assert seat_gnome.seat_xwayland("wayland-70", proc) is None

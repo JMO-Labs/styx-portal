@@ -417,3 +417,42 @@ class GnomeSeat:
             except ProcessLookupError:
                 pass
         self._proc = None
+
+
+def _proc_argv(p: Path) -> list[str] | None:
+    try:
+        raw = (p / "cmdline").read_bytes()
+    except OSError:   # process exited mid-scan
+        return None
+    return [a.decode(errors="replace") for a in raw.split(b"\0") if a]
+
+
+def _proc_ppid(p: Path) -> int | None:
+    try:
+        stat = (p / "stat").read_text()
+    except OSError:
+        return None
+    # comm may hold spaces or parens: fields start after the LAST ')'
+    fields = stat[stat.rindex(")") + 2:].split()
+    return int(fields[1]) if len(fields) > 1 else None
+
+
+def seat_xwayland(socket: str, proc: Path = Path("/proc")) -> tuple[str, str] | None:
+    """(DISPLAY, auth file) of the Xwayland that gnome-shell on `socket` spawned.
+    Ignores user-session Xwaylands (other gnome-shells / Xorg-era sessions)."""
+    needle = f"--wayland-display={socket}"
+    for d in proc.iterdir():
+        if not d.name.isdigit():
+            continue
+        argv = _proc_argv(d)
+        if not argv or Path(argv[0]).name != "Xwayland":
+            continue
+        ppid = _proc_ppid(d)
+        parent = _proc_argv(proc / str(ppid)) if ppid is not None else None
+        if not parent or needle not in parent:
+            continue
+        display = next((a for a in argv[1:] if a.startswith(":")), None)
+        if display is None or "-auth" not in argv[:-1]:
+            continue
+        return display, argv[argv.index("-auth") + 1]
+    return None
