@@ -2,76 +2,71 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Runtime CSS variables — these change with .dark class */
+/* Runtime CSS variables — these change with .dark class.
+   World: warm neutrals, hairline rules, one river-blue accent (see DESIGN.md). */
 :root {
-  --obol: linear-gradient(135deg, #6E4C16 0%, #B8862F 22%, #F1DA9A 46%, #C9A04E 58%, #8A6420 80%, #D9B565 100%);
-  --obol-edge: linear-gradient(135deg, #8A6420, #F1DA9A 45%, #A9792C 70%, #E6C67A);
-  --background: #EDF1EF;
-  --foreground: #0F1C22;
-  --card: #F7F9F8;
-  --card-foreground: #0F1C22;
-  --popover: #F7F9F8;
-  --popover-foreground: #0F1C22;
-  --primary: #2A767C;
-  --primary-foreground: #F7F9F8;
-  --secondary: #DFE6E3;
-  --secondary-foreground: #0F1C22;
-  --muted: #DFE6E3;
-  --muted-foreground: #4A5A60;
-  --accent: #DFE6E3;
-  --accent-foreground: #0F1C22;
-  --destructive: #B8432A;
-  --border: #C9D3D0;
-  --input: #728286;
-  --ring: #2A767C;
-  --success: #4F9A6C;
-  --success-foreground: #3A7A53;
-  --obol-solid: #B88A3E;
-  --obol-foreground: #86601F;
-  --gold-text: #86601F;
-  --s0: #9AA6A9; --s1: #008E9C; --s2: #A87423; --s3: #6B58C9; --s4: #C2512F; --s5: #3A6FCC;
-  --warning: #A87A2A;
-  --warning-foreground: #86601F;
-  --idle: #A87A2A;
-  --chart-1: #2A767C;
-  --chart-2: #8F6A2E;
-  --chart-3: #6B8F5E;
-  --chart-4: #C4623F;
+  --background: #FAFAF9;
+  --foreground: #0C0C0B;
+  --card: #FFFFFF;
+  --card-foreground: #0C0C0B;
+  --popover: #FFFFFF;
+  --popover-foreground: #0C0C0B;
+  --primary: #1F5F8B;
+  --primary-foreground: #FFFFFF;
+  --sea-line: #1F5F8B; --sea-dot: rgba(31,95,139,.4); --sea-sun: rgba(31,95,139,.44); /* login sea */
+  --secondary: #F1F0EC;
+  --secondary-foreground: #0C0C0B;
+  --muted: #F1F0EC;
+  --muted-foreground: #6F6F6A;
+  --accent: #EFEEEA;
+  --accent-foreground: #0C0C0B;
+  --destructive: #B42318;
+  --border: #E7E6E1;
+  --input: #8C8C85;
+  --ring: #1F5F8B;
+  --success: #16A34A;
+  --success-foreground: #15803D;
+  --s0: #A3A39C; --s1: #1F5F8B; --s2: #B7791F; --s3: #6B58C9; --s4: #C2512F; --s5: #2F8F83;
+  --warning: #D97706;
+  --warning-foreground: #A15C07;
+  --idle: #D97706;
+  --chart-1: #1F5F8B;
+  --chart-2: #8A8A83;
+  --chart-3: #16A34A;
+  --chart-4: #D97706;
 }
 
 .dark {
   color-scheme: dark; /* native controls (select popups, scrollbars) follow the theme */
-  --background: #0F1C22;
-  --foreground: #EDF1EF;
-  --card: #15262D;
-  --card-foreground: #EDF1EF;
-  --popover: #15262D;
-  --popover-foreground: #EDF1EF;
-  --primary: #6FB7BC;
-  --primary-foreground: #0F1C22;
-  --secondary: #1D3139;
-  --secondary-foreground: #EDF1EF;
-  --muted: #1D3139;
-  --muted-foreground: #9FB0B4;
-  --accent: #1D3139;
-  --accent-foreground: #EDF1EF;
-  --destructive: #E07A5F;
-  --border: #2A4049;
-  --input: #627B82;
-  --ring: #6FB7BC;
-  --success: #4F9A6C;
-  --success-foreground: #7CC49A;
-  --obol-solid: #B88A3E;
-  --obol-foreground: #D2A657;
-  --gold-text: #DDB869;
-  --s0: #56676C; --s1: #0596A3; --s2: #B9852A; --s3: #8573DE; --s4: #D65B3C; --s5: #4F86E0;
-  --warning: #D2A657;
-  --warning-foreground: #D2A657;
-  --idle: #D2A657;
-  --chart-1: #6FB7BC;
-  --chart-2: #C9A25E;
-  --chart-3: #8DB87E;
-  --chart-4: #E07A5F;
+  --background: #0E0E0D;
+  --foreground: #ECECE7;
+  --card: #161615;
+  --card-foreground: #ECECE7;
+  --popover: #1A1A18;
+  --popover-foreground: #ECECE7;
+  --primary: #6AA3D3;
+  --primary-foreground: #0C0C0B;
+  --sea-line: #6AA3D3; --sea-dot: rgba(106,163,211,.42); --sea-sun: rgba(106,163,211,.5);
+  --secondary: #1E1E1C;
+  --secondary-foreground: #ECECE7;
+  --muted: #1E1E1C;
+  --muted-foreground: #9A9A92;
+  --accent: #232321;
+  --accent-foreground: #ECECE7;
+  --destructive: #F08A7E;
+  --border: #262624;
+  --input: #6A6A63;
+  --ring: #6AA3D3;
+  --success: #22C55E;
+  --success-foreground: #4ADE80;
+  --s0: #5E5E58; --s1: #6AA3D3; --s2: #D69E2E; --s3: #8573DE; --s4: #D65B3C; --s5: #4FB3A6;
+  --warning: #F59E0B;
+  --warning-foreground: #FBBF24;
+  --idle: #F59E0B;
+  --chart-1: #6AA3D3;
+  --chart-2: #7A7A73;
+  --chart-3: #4ADE80;
+  --chart-4: #FBBF24;
 }
 
 /* Wire Tailwind theme to runtime vars */
@@ -96,9 +91,8 @@
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
-  --color-obol: var(--obol-solid);
-  --color-obol-foreground: var(--obol-foreground);
-  --font-sans: "Commissioner Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-idle: var(--idle);
@@ -119,129 +113,24 @@
 @layer base {
   *, ::before, ::after, ::backdrop { border-color: var(--color-border); }
   html { font-size: 15px; }
-  body { line-height: 1.55; }
-  h1, h2, h3 { font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; font-variation-settings: "FLAR" 40; }
+  body { line-height: 1.5; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
 }
 
-/* ── Styx Portal dashboard theming (immersive depth) ───────────────── */
-:root {
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234A5A60' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  --surface-gradient: radial-gradient(120% 140% at 10% 0%, #F7F9F8 0%, #EDF1EF 60%);
-  --card-gradient: linear-gradient(160deg, #F7F9F8, #EDF1EF);
-  --card-border-color: #C9D3D0;
-  --card-glow: 0 1px 3px rgba(42, 118, 124, 0.08), 0 8px 20px -14px rgba(42, 118, 124, 0.35);
-  --brand-accent: #2A767C;
-  --motif-color: rgba(42, 118, 124, 0.06);
-  --header-gradient: linear-gradient(90deg, #EDF1EF, #F7F9F8);
-}
-.dark {
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239FB0B4' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  --surface-gradient: radial-gradient(120% 140% at 10% 0%, #15262D 0%, #0F1C22 60%);
-  --card-gradient: linear-gradient(160deg, #15262D, #0F1C22);
-  --card-border-color: #2A4049;
-  --card-glow: 0 1px 0 rgba(111, 183, 188, 0.08) inset, 0 6px 18px -10px rgba(42, 118, 124, 0.5);
-  --brand-accent: #6FB7BC;
-  --motif-color: rgba(111, 183, 188, 0.06);
-  --header-gradient: radial-gradient(120% 180% at 10% 50%, #1D3139 0%, #0F1C22 60%);
-}
+/* ── Surfaces ───────────────────────────────────────────────────── */
+:root { --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236F6F6A' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+.dark { --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239A9A92' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
 
-.styx-app-bg { background: var(--surface-gradient); }
+/* Flat panel: card fill + hairline, no glow. Depth is reserved for live screens (.styx-screen). */
+.styx-card { background: var(--card); border: 1px solid var(--border); }
+.styx-screen { background: #17191C; box-shadow: 0 1px 0 #0000000a, 0 24px 48px -24px #0C0C0B40; }
+/* Login card floats over the live sea, so it carries overlay depth. */
+.login-card { box-shadow: 0 1px 0 #0000000a, 0 30px 60px -30px #0C0C0B59; }
+.dark .login-card { box-shadow: 0 0 0 1px #ffffff0d, 0 30px 70px -20px #000; }
+.dark .styx-screen { background: #050505; box-shadow: 0 0 0 1px #ffffff12, 0 24px 60px -20px #000; }
 
-.styx-card {
-  background: var(--card-gradient);
-  border: 1px solid var(--card-border-color);
-  box-shadow: var(--card-glow);
-}
-
-.styx-header {
-  position: relative;
-  overflow: hidden;
-  background: var(--header-gradient);
-}
-
-/* Brushed-gold river lines: sheen masked into 1px diagonals (::after) over a 1px shadow line (::before). */
-.styx-header::before, .styx-header::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none;
-  --fade: radial-gradient(90% 220% at 0% 50%, #000 15%, transparent 70%);
-}
-.styx-header::before {
-  background: rgba(0,0,0,.6); opacity: .35;
-  -webkit-mask: repeating-linear-gradient(115deg, transparent 0 16px, #000 16px 17px), var(--fade);
-          mask: repeating-linear-gradient(115deg, transparent 0 16px, #000 16px 17px), var(--fade);
-  -webkit-mask-position: 1px 1px, 0 0; mask-position: 1px 1px, 0 0;
-}
-.styx-header::after {
-  opacity: .32;
-  background: linear-gradient(25deg, #6E4C16, #C9A04E 10%, #F1DA9A 17%, #A9792C 27%, #E6C67A 38%, #7A5518 49%, #D9B565 61%, #F6E4B0 69%, #8A6420 81%, #C9A04E 92%, #F1DA9A);
-  -webkit-mask: repeating-linear-gradient(115deg, transparent 0 16px, #000 16px 17px), var(--fade);
-          mask: repeating-linear-gradient(115deg, transparent 0 16px, #000 16px 17px), var(--fade);
-}
-/* after the mask shorthand, which resets it */
-.styx-header::before, .styx-header::after { -webkit-mask-composite: source-in; mask-composite: intersect; }
-:root:not(.dark) .styx-header::before { opacity: .12; }
-:root:not(.dark) .styx-header::after { opacity: .5; }
-/* Frosted patch behind logo + nav: blurs the gold lines under the labels, soft-edged */
-.styx-header > .styx-logo::before, .styx-header > .styx-tabs::before {
-  content: ""; position: absolute; inset: 4px -18px; z-index: -1; pointer-events: none;
-  backdrop-filter: blur(5px) saturate(.9); -webkit-backdrop-filter: blur(5px) saturate(.9);
-  background: color-mix(in srgb, var(--background) 35%, transparent);
-  -webkit-mask: radial-gradient(closest-side, #000 55%, transparent);
-          mask: radial-gradient(closest-side, #000 55%, transparent);
-}
-.styx-header > .styx-tabs::before { inset: 6px -22px; }
-.styx-header > * { position: relative; z-index: 1; }
-
-/* Auth form panel — FIXED light (off-white), theme-independent. Re-declares the
-   light design tokens locally so inputs/buttons using semantic tokens stay light
-   even when <html> carries the .dark class (e.g. a dark dashboard preference). */
-.styx-auth-form {
-  --background: #EDF1EF;
-  --foreground: #0F1C22;
-  --card: #F7F9F8;
-  --card-foreground: #0F1C22;
-  --popover: #F7F9F8;
-  --popover-foreground: #0F1C22;
-  --primary: #2A767C;
-  --primary-foreground: #F7F9F8;
-  --secondary: #DFE6E3;
-  --secondary-foreground: #0F1C22;
-  --muted: #DFE6E3;
-  --muted-foreground: #4A5A60;
-  --accent: #DFE6E3;
-  --accent-foreground: #0F1C22;
-  --destructive: #B8432A;
-  --border: #C9D3D0;
-  --input: #728286;
-  --ring: #2A767C;
-  --success-foreground: #3A7A53;
-  --obol-foreground: #86601F;
-  background: #F7F9F8;
-  color: var(--foreground);
-}
-/* Dark theme: form column follows dark mode (light tokens above are light-only) */
-.dark .styx-auth-form {
-  --background: #0F1C22;
-  --foreground: #EDF1EF;
-  --card: #15262D;
-  --card-foreground: #EDF1EF;
-  --popover: #15262D;
-  --popover-foreground: #EDF1EF;
-  --primary: #6FB7BC;
-  --primary-foreground: #0F1C22;
-  --secondary: #1D3139;
-  --secondary-foreground: #EDF1EF;
-  --muted: #1D3139;
-  --muted-foreground: #9FB0B4;
-  --accent: #1D3139;
-  --accent-foreground: #EDF1EF;
-  --destructive: #E07A5F;
-  --border: #2A4049;
-  --input: #627B82;
-  --ring: #6FB7BC;
-  --success-foreground: #7CC49A;
-  --obol-foreground: #D2A657;
-  background: #0F1C22;
-}
+/* Measured values (uptime, idle, counts, specs) read as instrument output. */
+.readout { font-family: var(--font-mono); font-size: 12.5px; letter-spacing: -0.01em; color: var(--muted-foreground); }
 
 /* Shell: keep the pointer on the shell document while the edge tab is dragged over the app frame. */
 body[data-ferry-drag] iframe { pointer-events: none; }
@@ -270,18 +159,19 @@ option {
   color: var(--foreground);
 }
 
-/* ── Glance gold utilities ─────────────────────────────────────────── */
-.btn-gold { border: 0; border-radius: 0.5rem; padding: 9px 16px; font-weight: 600; color: #2A1C05; background: var(--obol);
-  background-size: 200% 200%; background-position: 0% 50%; transition: background-position .5s ease;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), inset 0 -1px 0 rgba(80,50,10,.35), 0 1px 2px rgba(80,50,10,.3); }
-.btn-gold:hover { background-position: 100% 50%; }
-.gold-rule { flex: 1; height: 1px; align-self: center; border-radius: 1px;
-  background: linear-gradient(90deg, #8A6420 0%, #F1DA9A 14%, #B8862F 30%, #E6C67A 48%, #9C7228 66%, #D9B565 82%, #8A6420 100%);
-  /* Soft blurred shadow only: a crisp dark row blended into the gold (grey) on half-pixel positions. */
-  box-shadow: 0 1px 3px rgba(0,0,0,.35);
-  -webkit-mask: linear-gradient(90deg, #000 0%, #000 55%, transparent 100%); mask: linear-gradient(90deg, #000 0%, #000 55%, transparent 100%); }
-:root:not(.dark) .gold-rule { background: linear-gradient(90deg, #8A6420 0%, #D9B565 14%, #A9792C 30%, #C9A04E 48%, #8A6420 66%, #B8862F 82%, #7A5518 100%);
-  box-shadow: 0 1px 3px rgba(80,50,10,.18); }
-.gold-underline { position: relative; }
-.gold-underline::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--obol-edge); }
-@media (prefers-reduced-motion: reduce) { .btn-gold { transition: none; } }
+/* ── Actions ────────────────────────────────────────────────────── */
+.btn-primary { border: 0; border-radius: 6px; padding: 9px 16px; font-weight: 500; color: var(--primary-foreground); background: var(--primary); transition: background-color .15s ease; }
+.btn-primary:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
+.btn-primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.btn-primary:disabled { opacity: .5; }
+/* Active tab/nav item: a 2px ink bar, not a colour. */
+.tab-active { position: relative; }
+.tab-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--foreground); }
+
+/* Connecting: the Waves mark flows only while a connection is in progress. */
+.styx-flow path { stroke-dasharray: 4 3; animation: styx-flow 1.1s linear infinite; }
+.styx-flow path:nth-child(2) { animation-delay: -.35s; } .styx-flow path:nth-child(3) { animation-delay: -.7s; }
+@keyframes styx-flow { to { stroke-dashoffset: -14; } }
+@media (prefers-reduced-motion: reduce) { .styx-flow path { animation: none; stroke-dasharray: none; } }
+/* Pulsing status dots stop for users who ask for less motion (app-wide). */
+@media (prefers-reduced-motion: reduce) { .animate-pulse { animation: none; } }

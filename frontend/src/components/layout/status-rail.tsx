@@ -58,7 +58,7 @@ export function StatusRail(props: Props) {
 }
 
 function AdminRail({ forceCollapsed = false, onOpenAdmin, onWidthChange }: Props) {
-  const [closed, setClosed] = useState(() => localStorage.getItem(KEY) === "closed" || isMobile());
+  const [closed, setClosed] = useState(() => localStorage.getItem(KEY) !== "open" || isMobile()); // collapsed unless the admin opened it
   const collapsed = forceCollapsed || closed;
 
   const { data: m } = useSystemMetrics();
@@ -81,7 +81,7 @@ function AdminRail({ forceCollapsed = false, onOpenAdmin, onWidthChange }: Props
   return (
     <aside
       aria-label="Server status"
-      className="fixed max-md:hidden bottom-0 right-0 top-[58px] z-10 overflow-hidden border-l border-border bg-card transition-[width] duration-200 motion-reduce:transition-none"
+      className="fixed max-md:hidden bottom-0 right-0 top-16 z-10 overflow-hidden border-l border-border bg-card transition-[width] duration-200 motion-reduce:transition-none"
       style={{ width: collapsed ? RAIL_MIN : RAIL_W }}
     >
       <button
@@ -113,7 +113,7 @@ function AdminRail({ forceCollapsed = false, onOpenAdmin, onWidthChange }: Props
           <List rows={active} empty="Nothing running" ready={activeReady} error={activeError} retry={retry} />
           <h3 className="mb-3 mt-1 text-sm font-semibold">Needs a look</h3>
           <List rows={check} empty="All clear" ready={checkReady} error={checkError} retry={retry} />
-          <button type="button" onClick={onOpenAdmin} className="text-[13.5px] text-[var(--s1)] hover:underline">Open admin</button>
+          <button type="button" onClick={onOpenAdmin} className="text-[13.5px] text-foreground underline underline-offset-3 hover:no-underline">Open admin</button>
         </div>
       )}
     </aside>

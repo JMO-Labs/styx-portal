@@ -1,8 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-vi.mock("@/components/effects/wave-transition", () => ({
-  WaveTransition: ({ label }: { label: string }) => <p>{label}</p>,
-}));
 import { ConnectingPage } from "../ConnectingPage";
 
 const replace = vi.fn();

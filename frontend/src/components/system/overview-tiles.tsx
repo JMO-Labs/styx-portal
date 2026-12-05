@@ -69,7 +69,7 @@ export function OverviewTiles({ stats, metrics, diag }: { stats: OverviewStats |
       <Tile title="Memory" value={pct(t?.ram.now)} note={ramGb}>
         <Sparkline data={t?.ram.series ?? []} name="Memory" slot="s2" labels={lb} fmt={fmtPct} min={0} max={100} />
       </Tile>
-      <Tile title="Disk" value={pct(t?.disk.now)} note={metrics ? `${Math.round(metrics.disk_used_gb)} of ${Math.round(metrics.disk_total_gb)} GB used` : "Disk in use"}>
+      <Tile title="Disk" value={pct(t?.disk.now)} note={metrics && Number.isFinite(metrics.disk_used_gb) && Number.isFinite(metrics.disk_total_gb) ? `${Math.round(metrics.disk_used_gb)} of ${Math.round(metrics.disk_total_gb)} GB used` : "Disk in use"}>
         <Sparkline data={t?.disk.series ?? []} name="Disk" slot="s3" labels={lb} fmt={fmtPct} min={0} max={100} />
       </Tile>
       <Tile title="Live sessions" value={known(t?.live.now) ? String(t!.live.now) : "—"} note={liveMax ? `peak ${liveMax} in 24 h` : "None in the last 24 h"}>

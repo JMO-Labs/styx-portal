@@ -54,7 +54,7 @@ export function RelayCostPage() {
       <SectionHead title="Relay cost" action={<Seg label="Period" value={period} onChange={setPeriod} options={PERIODS} />} />
       <div className="mb-6 grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
         <Tile title="Relay data used" value={fmtGb(r.used_gb)} note={`of ${fmtGb(r.free_gb)} free`}>
-          <span className="track my-1.5"><i style={{ width: `${pctUsed}%`, minWidth: 4, background: "var(--obol-solid)" }} /></span>
+          <span className="track my-1.5"><i style={{ width: `${pctUsed}%`, minWidth: 4, background: "var(--primary)" }} /></span>
         </Tile>
         <Tile title="Projected month-end" value={fmtGb(r.projected_gb)} note="at the current daily rate" />
         <Tile title="Estimated cost" value={fmtUsd(r.est_usd)} note="past the free tier" />

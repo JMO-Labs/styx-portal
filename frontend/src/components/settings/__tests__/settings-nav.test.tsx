@@ -47,11 +47,11 @@ describe("SettingsNav", () => {
     expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 
-  test("active item has aria-current and gold-underline", () => {
+  test("active item has aria-current and the active bar", () => {
     setup();
     const a = screen.getByRole("button", { name: "Overview" });
     expect(a).toHaveAttribute("aria-current", "page");
-    expect(a).toHaveClass("gold-underline");
+    expect(a).toHaveClass("tab-active");
     expect(screen.getByRole("button", { name: "Health" })).not.toHaveAttribute("aria-current");
   });
 

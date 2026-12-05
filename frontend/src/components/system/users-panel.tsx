@@ -97,7 +97,7 @@ export function UsersPanel() {
   return (
     <section>
       <SectionHead title="Users" action={
-        <button type="button" className="btn-gold" onClick={() => invite.mutate()} disabled={invite.isPending}>
+        <button type="button" className="btn-primary" onClick={() => invite.mutate()} disabled={invite.isPending}>
           {invite.isPending ? "Generating…" : "Invite someone"}
         </button>
       } />

@@ -74,7 +74,7 @@ export function MetricsLogs() {
           className={cn(
             "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 pointer-coarse:py-3 text-[11px] font-medium transition-colors border",
             liveTail
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+              ? "border-success/40 bg-success/10 text-success-foreground"
               : "border-border text-muted-foreground hover:text-foreground/80 hover:border-border"
           )}
         >
@@ -119,8 +119,8 @@ export function MetricsLogs() {
           </div>
           <div className="flex items-center gap-2">
             {liveTail && (
-              <span className="flex items-center gap-1 text-[10px] text-emerald-500">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="flex items-center gap-1 text-[10px] text-success-foreground">
+                <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />
                 LIVE
               </span>
             )}
@@ -162,7 +162,7 @@ export function MetricsLogs() {
                 setAutoScroll(true);
               }
             }}
-            className="absolute bottom-4 right-4 rounded-full bg-secondary border border-border p-2 text-muted-foreground hover:text-foreground shadow-lg"
+            className="absolute bottom-4 right-4 rounded-full bg-secondary border border-border p-2 text-muted-foreground hover:text-foreground"
           >
             <ArrowDown className="h-3.5 w-3.5" />
           </motion.button>

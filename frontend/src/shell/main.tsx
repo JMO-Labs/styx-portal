@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ShellApp } from "./shell-app";
 import { applyReducedMotion } from "@/lib/motion";
-import "@fontsource-variable/commissioner/flar.css";
+import "@fontsource-variable/geist";
+import "@fontsource-variable/geist-mono";
 import "@/styles/globals.css";
 
 // CSP forbids inline scripts, so the theme class is applied here (mirrors index.html).

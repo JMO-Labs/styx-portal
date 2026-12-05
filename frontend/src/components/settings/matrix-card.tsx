@@ -109,7 +109,7 @@ export function MatrixCard() {
 
         {!issued && status.data && (
           <div className="flex items-center gap-3">
-            {enabled && <span className="text-sm font-medium text-green-600">Active</span>}
+            {enabled && <span className="text-sm font-medium text-success-foreground">Active</span>}
             <Button onClick={() => setAsk("generate")}>{enabled ? "Regenerate" : "Generate card"}</Button>
             {enabled && (
               <Button variant="ghost" className="text-destructive" onClick={() => setAsk("remove")}>

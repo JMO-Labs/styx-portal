@@ -109,7 +109,7 @@ export function StreamingPage() {
         <StreamingTurn provider={val("WEBRTC_TURN_PROVIDER") ?? "none"} byKey={byKey} edits={edits} disabled={save.isPending}
           onProvider={(v) => stage("WEBRTC_TURN_PROVIDER", v)} onToken={(v) => stage("CLOUDFLARE_TURN_API_TOKEN", v)} field={field} />
       </div>
-      <div className="mt-[26px]"><SectionHead title="Per workstation" note="Gold values override the defaults" /></div>
+      <div className="mt-[26px]"><SectionHead title="Per workstation" note="Highlighted values override the defaults" /></div>
       <StreamingWsTable workstations={workstations} edits={wsEdits} defaults={{ transport, encoder, framerate: fps }} disabled={save.isPending} onEdits={setWsEdits} />
       <SavePill count={dirty} saving={save.isPending} onSave={() => save.mutate()} onDiscard={() => { setEdits({}); setWsEdits({}); }} />
     </>

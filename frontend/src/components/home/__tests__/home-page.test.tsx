@@ -23,7 +23,6 @@ vi.mock("@/hooks/use-instances", () => ({
 vi.mock("@/hooks/use-templates", () => ({ useTemplates: () => ({ data: [{ id: "t", icon: "🌐" }] }) }));
 vi.mock("@/components/open-prompt", () => ({ useOpenChoice: () => vi.fn() }));
 vi.mock("@/components/home/details-sheet", () => ({ DetailsSheet: () => null }));
-vi.mock("@/lib/effects/water", () => ({ createWater: () => ({ destroy() {} }) }));
 
 import { HomePage } from "../home-page";
 
@@ -33,17 +32,23 @@ const renderHome = (onNew = vi.fn()) =>
 beforeEach(() => { role.current = "user"; localStorage.clear(); });
 
 describe("HomePage", () => {
+  test("while loading, sections show placeholders, not empty-state copy", () => {
+    renderHome();
+    expect(screen.getAllByRole("status", { name: "Loading" }).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No desktops/)).toBeNull();
+  });
+
   test("headings in order", async () => {
     renderHome();
     await screen.findByText("mini");
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(names).toEqual(["Recent", "Desktops", "Apps", "Containers"]);
+    expect(names).toEqual(["Recent", "Desktops", "Apps", "Containers"]); // nothing opened yet: Recent is a plain section
   });
 
   test("New container button sits in the Containers heading row", async () => {
     const onNew = vi.fn();
     renderHome(onNew);
-    const head = screen.getByRole("heading", { name: "Containers" }).parentElement!;
+    const head = screen.getByRole("heading", { name: "Containers" }).closest("section")!;
     const btn = within(head).getByRole("button", { name: /new container/i });
     btn.click();
     expect(onNew).toHaveBeenCalled();
@@ -59,11 +64,11 @@ describe("HomePage", () => {
     expect(await screen.findByText("Needs setup")).toBeInTheDocument();
   });
 
-  test("recent shows opened items with a glass action", async () => {
+  test("recent shows opened items with an action", async () => {
     localStorage.setItem("styxOpened", JSON.stringify({ w1: 5, i1: 9 }));
     renderHome();
     await waitFor(() => expect(screen.getAllByTestId("recent")).toHaveLength(2));
     const items = screen.getAllByTestId("recent");
-    expect(items.map((e) => within(e).getByRole("button").textContent)).toEqual(["Resume", "Connect"]);
+    expect(items.map((e) => within(e).getAllByRole("button")[0]!.getAttribute("aria-label"))).toEqual(["Resume Chrome", "Connect mini"]);
   });
 });

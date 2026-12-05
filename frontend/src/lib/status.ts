@@ -27,7 +27,7 @@ export const STATUS_META: Record<InstanceStatusValue, StatusMeta> = {
   creating: { label: "Creating", textClass: "text-primary",          dotClass: "bg-primary",          icon: Loader2,       pulse: true,  group: "transition" },
   pulling:  { label: "Pulling",  textClass: "text-primary",          dotClass: "bg-primary",          icon: Download,      pulse: true,  group: "transition" },
   starting: { label: "Starting", textClass: "text-primary",          dotClass: "bg-primary",          icon: Loader2,       pulse: true,  group: "transition" },
-  running:  { label: "Running",  textClass: "text-success",          dotClass: "bg-success",          icon: Activity,      pulse: true,  group: "running" },
+  running:  { label: "Running",  textClass: "text-success-foreground", dotClass: "bg-success",         icon: Activity,      pulse: false,  group: "running" },
   idle:     { label: "Idle",     textClass: "text-warning-foreground",          dotClass: "bg-warning",          icon: Clock,         pulse: false, group: "running" },
   paused:   { label: "Paused",   textClass: "text-warning-foreground",          dotClass: "bg-warning",          icon: Pause,         pulse: false, group: "paused" },
   stopping: { label: "Stopping", textClass: "text-warning-foreground",          dotClass: "bg-warning",          icon: Loader2,       pulse: true,  group: "transition" },

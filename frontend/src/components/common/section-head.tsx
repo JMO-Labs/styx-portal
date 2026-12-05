@@ -12,8 +12,7 @@ interface SectionHeadProps {
 export function SectionHead({ title, note, action, as: Tag = "h2", size = "section" }: SectionHeadProps) {
   return (
     <div className={size === "page" ? "mb-5 flex flex-wrap items-center gap-x-4 gap-y-1" : "mb-4 flex flex-wrap items-center gap-x-3.5 gap-y-1"}>
-      <Tag className={size === "page" ? "whitespace-nowrap text-[22px] leading-8 font-semibold tracking-tight" : "whitespace-nowrap text-[15px] leading-6 font-semibold"}>{title}</Tag>
-      <span className="gold-rule" aria-hidden="true" />
+      <Tag className={size === "page" ? "whitespace-nowrap text-[22px] leading-8 font-semibold tracking-tight" : "whitespace-nowrap text-[17px] leading-7 font-semibold tracking-tight"}>{title}</Tag>
       {note && <small className="order-last basis-full text-[13px] text-muted-foreground sm:order-none sm:basis-auto sm:whitespace-nowrap">{note}</small>}
       {action}
     </div>

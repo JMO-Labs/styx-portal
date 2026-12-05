@@ -13,7 +13,7 @@ describe("Styx tokens", () => {
     for (const hex of Object.values(TOKENS.light)) expect(root).toContain(hex.toLowerCase());
     for (const hex of Object.values(TOKENS.dark)) expect(dark).toContain(hex.toLowerCase());
   });
-  it("each mode defines --warning-foreground and a chart-2 distinct from Obol", () => {
+  it("each mode defines --warning-foreground and a chart-2 distinct from primary", () => {
     const css = readFileSync("src/styles/globals.css", "utf8").toLowerCase();
     const root = /:root\s*\{[^}]*\}/.exec(css)![0];
     const dark = /\.dark\s*\{[^}]*\}/.exec(css)![0];
@@ -21,16 +21,9 @@ describe("Styx tokens", () => {
     expect(dark).toContain(`--warning-foreground: ${TOKENS.dark.warningForeground.toLowerCase()}`);
     for (const [blk, bg] of [[root, TOKENS.light.background], [dark, TOKENS.dark.background]] as const) {
       const c2 = /--chart-2:\s*(#[0-9a-f]{6})/.exec(blk)![1]!;
-      expect(c2).not.toBe(TOKENS.light.obol.toLowerCase());
+      expect(c2).not.toBe(TOKENS.light.primary.toLowerCase());
       expect(contrast(c2, bg)).toBeGreaterThanOrEqual(3);
     }
-  });
-  it("light auth form keeps Current primary", () => {
-    const css = readFileSync("src/styles/globals.css", "utf8").toLowerCase();
-    const form = /(?<!\.dark )\.styx-auth-form\s*\{[^}]*\}/.exec(css)![0];
-    expect(form).toContain(TOKENS.light.primary.toLowerCase());
-    expect(form).toContain(TOKENS.light.primaryForeground.toLowerCase());
-    expect(form).not.toContain(TOKENS.dark.primary.toLowerCase());
   });
 });
 

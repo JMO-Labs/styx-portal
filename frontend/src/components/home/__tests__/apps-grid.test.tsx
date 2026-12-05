@@ -63,7 +63,7 @@ describe("AppsGrid", () => {
     expect(screen.getByText("Opens full screen")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Exit Immich" })).toHaveAttribute("href", "/_styx/exit?next=/");
     expect(screen.queryByRole("link", { name: "Exit Sonarr" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Open Immich" })).toHaveClass("border-obol-foreground");
+    expect(screen.getByRole("link", { name: "Open Immich" })).toHaveClass("border-primary");
     expect(screen.getByRole("link", { name: "Open Immich" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("link", { name: "Open Sonarr" })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("link", { name: "Exit Immich" })).toHaveClass("max-sm:h-11");

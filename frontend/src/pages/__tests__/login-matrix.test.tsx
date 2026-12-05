@@ -10,7 +10,6 @@ const { a, auth, nav } = vi.hoisted(() => ({
 }));
 vi.mock("@/api/client", () => ({ api: a, withRetry: (fn: () => unknown) => fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => auth }));
-vi.mock("@/components/auth/LoginBrandPanel", () => ({ LoginBrandPanel: () => null }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 vi.mock("react-router", async (orig) => ({ ...(await orig<object>()), useNavigate: () => nav }));
 

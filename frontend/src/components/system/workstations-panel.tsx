@@ -90,11 +90,11 @@ export function WorkstationsPanel() {
           {rows.some((w) => w.agent_outdated && w.status === "online") && (
             <Button onClick={updateAll} variant="secondary" size="sm">Update all outdated</Button>
           )}
-          <button type="button" className="btn-gold" onClick={mint}>Enroll a workstation</button>
+          <button type="button" className="btn-primary" onClick={mint}>Enroll a workstation</button>
         </>
       } />
       <div className="space-y-4">
-        {error && <p className="text-sm text-rose-400">{error}</p>}
+        {error && <p className="text-sm text-destructive">{error}</p>}
         {enroll && (
         <div className="rounded-lg border border-border bg-surface p-4 space-y-3">
           <p className="text-sm">Run this on the workstation (token valid until{" "}
@@ -121,7 +121,7 @@ export function WorkstationsPanel() {
               </div>
             </div>
           ) : (
-            <p className="text-xs text-amber-400">
+            <p className="text-xs text-warning-foreground">
               No LAN address available — set SERVER_LAN_URL on the server for
               LAN enrollment.
             </p>

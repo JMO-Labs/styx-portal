@@ -10,7 +10,6 @@ const { a, auth } = vi.hoisted(() => ({
 }));
 vi.mock("@/api/client", () => ({ api: a, withRetry: (fn: () => unknown) => fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => auth }));
-vi.mock("@/components/auth/LoginBrandPanel", () => ({ LoginBrandPanel: () => null }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 
 import { LoginPage } from "../LoginPage";

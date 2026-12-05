@@ -10,9 +10,9 @@
 .u-head b { font-size: 18px; color: var(--foreground); font-weight: 600; }
 .u-foot { display: flex; gap: 18px; flex-wrap: wrap; }
 .u-foot b { color: var(--foreground); font-weight: 600; }
-.usage .track i { background: var(--obol, var(--primary)); }
+.usage .track i { background: var(--primary); }
 .ws-table select { width: 100%; max-width: 170px; }
-.ws-table select.override, .ws-table .in.sm.override { border-color: color-mix(in srgb, #C9A04E 70%, var(--border)); color: var(--gold-text); }
+.ws-table select.override, .ws-table .in.sm.override { border-color: color-mix(in srgb, var(--primary) 60%, var(--border)); color: var(--primary); }
 .in.sm { width: 120px; height: 30px; }
 .in.sm input::placeholder { color: var(--muted-foreground); }
 .preset-rows { display: grid; gap: 8px; margin: 8px 0; }

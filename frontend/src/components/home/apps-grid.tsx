@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Info, Plus, X } from "lucide-react";
+import { AlertTriangle, Info, Plus, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { api, type ServiceTile } from "@/api/client";
@@ -9,27 +9,28 @@ import { useAuth } from "@/hooks/use-auth";
 import { openHref } from "@/lib/connect-wipe";
 import { HEALTH, shellHref, toTile } from "@/lib/service-tiles";
 import { cn } from "@/lib/utils";
+import { Empty, Skeleton } from "./section-state";
 
 const TIP_KEY = "styx.serviceTipDismissed";
 const TIP = "Open apps with a non-admin account: proxied apps run with your Styx rights.";
 const tileCls =
-  "flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-lg border border-border bg-card px-3 py-3 text-sm " +
+  "flex min-h-12 min-w-0 flex-1 items-center justify-center gap-2.5 rounded-lg border border-border px-3 py-3 text-sm " +
   "transition-colors hover:bg-accent outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const dockCls =
-  "relative grid w-20 justify-items-center max-sm:w-full gap-2 rounded-xl border border-transparent p-1 text-center text-[13px] text-muted-foreground " +
-  "transition-colors hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "relative flex min-w-0 items-center gap-3 rounded-[10px] border border-transparent p-2.5 text-left " +
+  "transition-colors hover:bg-accent outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function readDismissed(): boolean {
   try { return localStorage.getItem(TIP_KEY) === "1"; } catch { return false; }
 }
 
-function Tile({ s, focused, choose, isAdmin }: { s: ServiceTile; focused: boolean; choose: ReturnType<typeof useOpenChoice>; isAdmin: boolean }) {
+function Tile({ s, focused, choose, isAdmin, onRecheck }: { s: ServiceTile; focused: boolean; choose: ReturnType<typeof useOpenChoice>; isAdmin: boolean; onRecheck: () => void }) {
   const h = HEALTH(s.up);
   const href = shellHref(s);
   // Unhealthy apps stay clickable: health is advisory, the app may still work.
   return (
-    <div className="flex flex-col items-center gap-1">
-      <a href={href} className={cn(dockCls, focused && "border-obol-foreground dark:border-obol")} aria-label={s.needs_setup ? `Set up ${s.name}` : `Open ${s.name}`} aria-current={focused ? "true" : undefined} title={href}
+    <div className={cn("-mx-2.5 flex flex-col gap-1 rounded-[10px]", !s.needs_setup && s.up === false && "bg-destructive/8")}>
+      <a href={href} className={cn(dockCls, focused && "border-primary")} aria-label={s.needs_setup ? `Set up ${s.name}` : `Open ${s.name}`} aria-current={focused ? "true" : undefined} title={href}
         onClick={(e) => {
           // Native new-tab gestures and the admin setup link keep plain link behaviour.
           if (s.needs_setup || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -37,21 +38,32 @@ function Tile({ s, focused, choose, isAdmin }: { s: ServiceTile; focused: boolea
           choose("apps", s.name, (mode) => openHref(mode, href));
         }}>
         <span className="relative">
-          <ServiceIcon s={s} className="size-[52px] rounded-[14px] shadow-md" />
+          <ServiceIcon s={s} className="size-11 rounded-[11px]" />
           {s.needs_setup && isAdmin && (
             <span className="absolute -right-[3px] -top-[3px] size-3 rounded-full border-2 border-background bg-destructive" aria-hidden />
           )}
-          {!s.needs_setup && (
+          {!s.needs_setup && s.up === false && (
+            <span className="absolute -right-1.5 -bottom-1.5 grid size-5 place-items-center rounded-full border-2 border-background bg-destructive text-white" aria-hidden>
+              <AlertTriangle className="size-2.5" strokeWidth={3} />
+            </span>
+          )}
+          {!s.needs_setup && s.up !== false && (
             <span className={cn("absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full", h.dot)} aria-hidden />
           )}
         </span>
-        <span className="block w-full truncate">{s.name}</span>
+        <span className="grid min-w-0">
+          <span className="truncate">{s.name}</span>
+          {!s.needs_setup && s.up === false && <span className="text-[13px] text-destructive">Unreachable</span>}
+        </span>
         {s.needs_setup && isAdmin && <span className="sr-only">Needs setup</span>}
-        {!s.needs_setup && <span className="sr-only">{h.label}</span>}
+        {!s.needs_setup && s.up !== false && <span className="sr-only">{h.label}</span>}
         {s.mount_mode === "cookie-root" && <span className="sr-only">Opens full screen</span>}
       </a>
+      {!s.needs_setup && s.up === false && (
+        <button type="button" onClick={onRecheck} className="mb-2 ml-[66px] self-start text-[13px] underline underline-offset-3 hover:no-underline focus-visible:outline-2 focus-visible:outline-ring">Check again</button>
+      )}
       {focused && (
-        <Button asChild variant="outline" size="sm" className="h-auto">
+        <Button asChild variant="outline" size="sm" className="mx-2.5 mb-2 h-auto self-start">
           <a href="/_styx/exit?next=/" aria-label={`Exit ${s.name}`}>Exit</a>
         </Button>
       )}
@@ -68,7 +80,7 @@ function AddAppTile({ onClick }: { onClick?: () => void }) {
   );
 }
 
-export function AppsGrid({ onOpenSettings }: { onOpenSettings?: () => void }) {
+export function AppsGrid({ onOpenSettings, filter = "" }: { onOpenSettings?: () => void; filter?: string }) {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const choose = useOpenChoice();
@@ -89,7 +101,7 @@ export function AppsGrid({ onOpenSettings }: { onOpenSettings?: () => void }) {
     return () => { live = false; clearInterval(t); };
   }, []);
 
-  if (tiles === null) return null;
+  if (tiles === null) return <Skeleton rows={4} min={180} className="h-16 rounded-[10px]" />;
   if (failed && tiles.length === 0) {
     return (
       <section aria-label="Apps" className="space-y-3">
@@ -101,9 +113,7 @@ export function AppsGrid({ onOpenSettings }: { onOpenSettings?: () => void }) {
   if (tiles.length === 0) {
     return (
       <section aria-label="Apps" className="space-y-3">
-        <p className="text-sm text-muted-foreground">
-          {isAdmin ? "No apps yet. Add your first app." : "No apps shared with you yet."}
-        </p>
+        <Empty doc="services">{isAdmin ? "No apps yet. Add your first app." : "No apps shared with you yet."}</Empty>
         {isAdmin && <div className="flex max-w-xs"><AddAppTile onClick={onOpenSettings} /></div>}
       </section>
     );
@@ -126,9 +136,9 @@ export function AppsGrid({ onOpenSettings }: { onOpenSettings?: () => void }) {
           </button>
         </div>
       )}
-      <ul className="grid grid-cols-4 gap-x-2 gap-y-3 sm:flex sm:flex-wrap sm:gap-[18px]">
-        {tiles.map((s) => <li key={s.id}><Tile s={s} focused={!!focus?.slug && focus.slug === s.slug} choose={choose} isAdmin={isAdmin} /></li>)}
-        {isAdmin && <li className="col-span-4 flex sm:col-span-1"><AddAppTile onClick={onOpenSettings} /></li>}
+      <ul className="-mt-2.5 grid grid-cols-2 gap-x-8 gap-y-1 px-2.5 sm:grid-cols-[repeat(auto-fill,minmax(180px,1fr))]">
+        {tiles.filter((s) => !filter || s.name.toLowerCase().includes(filter)).map((s) => <li key={s.id} className="min-w-0"><Tile s={s} focused={!!focus?.slug && focus.slug === s.slug} choose={choose} isAdmin={isAdmin} onRecheck={() => reload.current()} /></li>)}
+        {isAdmin && <li className="flex items-center"><AddAppTile onClick={onOpenSettings} /></li>}
       </ul>
     </section>
   );

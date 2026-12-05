@@ -23,7 +23,7 @@ vi.mock("@/api/client", () => ({
 const wrap = (p = {}) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><StatusRail {...p} /></QueryClientProvider>);
 
 describe("StatusRail", () => {
-  beforeEach(() => { auth.role = "admin"; st.ram = 41; st.hang = false; st.fail = false; st.noInst = false; st.metrics.mockClear(); localStorage.clear(); });
+  beforeEach(() => { auth.role = "admin"; st.ram = 41; st.hang = false; st.fail = false; st.noInst = false; st.metrics.mockClear(); localStorage.clear(); localStorage.setItem("styxRail", "open"); });
 
   it("toggle flips aria-expanded and persists", async () => {
     wrap();

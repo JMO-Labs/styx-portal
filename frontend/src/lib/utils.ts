@@ -31,3 +31,16 @@ export function linuxserverImageName(image: string): string | null {
 export function shortError(msg: string, max = 140): string {
   return msg.length > max ? msg.slice(0, max - 1) + "…" : msg;
 }
+
+/** "5m ago", "3h ago", "2d ago" from an ISO timestamp. */
+export function timeAgo(iso: string) {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+/** User docs ("Use" path); one place to change for forks. */
+export const DOCS = "https://jmo-labs.github.io/styx-portal/use";

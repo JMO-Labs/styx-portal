@@ -29,38 +29,38 @@ function specsFor(ws: Workstation): Spec[] {
   const out: Spec[] = [];
 
   if (os.pretty_name || os.distro)
-    out.push({ icon: Server, color: "text-indigo-400", label: "OS",
+    out.push({ icon: Server, color: "text-muted-foreground", label: "OS",
       value: String(os.pretty_name || os.distro) });
   if (os.cpu_model != null)
-    out.push({ icon: Cpu, color: "text-sky-400", label: "CPU",
+    out.push({ icon: Cpu, color: "text-muted-foreground", label: "CPU",
       value: `${os.cpu_model}${os.cpu_cores ? ` · ${os.cpu_cores}c` : ""}` });
   if (os.memory_mb != null)
-    out.push({ icon: MemoryStick, color: "text-violet-400", label: "RAM",
+    out.push({ icon: MemoryStick, color: "text-muted-foreground", label: "RAM",
       value: `${Math.round(Number(os.memory_mb) / 1024)} GB` });
   if (os.disk_total_gb != null)
-    out.push({ icon: HardDrive, color: "text-amber-400", label: "Disk",
+    out.push({ icon: HardDrive, color: "text-muted-foreground", label: "Disk",
       value: `${os.disk_free_gb} / ${os.disk_total_gb} GB free` });
   if (gpu.model || gpu.vendor)
-    out.push({ icon: CircuitBoard, color: "text-emerald-400", label: "GPU",
+    out.push({ icon: CircuitBoard, color: "text-muted-foreground", label: "GPU",
       value: String(gpu.model || gpu.vendor) });
   if (os.kernel != null)
-    out.push({ icon: Cog, color: "text-slate-400", label: "Kernel",
+    out.push({ icon: Cog, color: "text-muted-foreground", label: "Kernel",
       value: String(os.kernel) });
 
-  out.push({ icon: Monitor, color: "text-cyan-400", label: "Session",
+  out.push({ icon: Monitor, color: "text-muted-foreground", label: "Session",
     value: `${ws.display_server}${os.mode ? ` (${os.mode})` : ""}` });
   if (ws.lan_ip)
-    out.push({ icon: Network, color: "text-primary", label: "Address",
+    out.push({ icon: Network, color: "text-muted-foreground", label: "Address",
       value: `${ws.lan_ip}:${ws.port}` });
   if (ws.agent_version)
     out.push({ icon: Tag,
-      color: ws.agent_outdated ? "text-amber-400" : "text-fuchsia-400",
+      color: ws.agent_outdated ? "text-muted-foreground" : "text-fuchsia-400",
       label: "Agent",
       value: `v${ws.agent_version}${ws.agent_outdated ? " · outdated" : ""}` });
   out.push({ icon: Clock, color: "text-muted-foreground", label: "Last seen",
     value: fmtSeen(ws.last_heartbeat) });
   if (ws.in_use)
-    out.push({ icon: User, color: "text-amber-400", label: "In use by",
+    out.push({ icon: User, color: "text-muted-foreground", label: "In use by",
       value: ws.in_use_self ? "you" : (ws.in_use_by ?? "someone") });
 
   return out;

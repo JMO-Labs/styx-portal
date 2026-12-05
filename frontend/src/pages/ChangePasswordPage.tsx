@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { api, ApiError } from "@/api/client";
 import { useAuth } from "@/hooks/use-auth";
+import { AuthShell } from "@/components/auth/auth-shell";
 import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/ui/password-input";
 import { RefreshCw, AlertCircle, CheckCircle2 } from "lucide-react";
@@ -64,30 +65,9 @@ export function ChangePasswordPage() {
   }
 
   return (
-    <div className="grid min-h-screen md:grid-cols-[3fr_2fr]">
-      {/* Brand panel (matching LoginPage aesthetic) */}
-      <div className="hidden md:flex flex-col justify-center items-center bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 relative overflow-hidden">
-        {/* Subtle animated gradient background */}
-        <div className="absolute inset-0 opacity-20">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary/30 rounded-full blur-3xl" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-500/20 rounded-full blur-3xl" />
-        </div>
-        <div className="relative text-center space-y-4 px-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-lg bg-white/10 backdrop-blur-sm border border-white/20">
-            <RefreshCw className="h-8 w-8 text-white/80" />
-          </div>
-          <h2 className="text-3xl font-bold text-white">Refresh Access</h2>
-          <p className="text-sm text-white/60 max-w-xs">
-            Update your password to regain full access to your account
-          </p>
-        </div>
-      </div>
-
-      {/* Form panel */}
-      <div className="styx-auth-form flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-sm space-y-6">
-          <div className="space-y-2 text-center">
-            <h1 className="text-2xl font-bold">Change Password</h1>
+    <AuthShell>
+          <div className="space-y-1">
+            <h1 className="text-[28px] font-semibold tracking-[-0.03em]">Change Password</h1>
             <p className="text-sm text-muted-foreground">
               Enter your current password and choose a new one
             </p>
@@ -196,7 +176,7 @@ export function ChangePasswordPage() {
             <Button
               type="submit"
               className="w-full"
-              size="default"
+              size="lg"
               disabled={submitting || !isValid}
             >
               {submitting ? (
@@ -216,8 +196,6 @@ export function ChangePasswordPage() {
               Your session will refresh automatically after updating your password
             </p>
           </div>
-        </div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

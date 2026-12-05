@@ -3,7 +3,6 @@ import { ChevronLeft, X } from "lucide-react";
 import { toast } from "sonner";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { TemplateBuilderModal } from "@/components/templates/template-builder-modal";
-import { useWaveTransition } from "@/components/effects/transition-provider";
 import { useAuth } from "@/hooks/use-auth";
 import { useCreateInstance, useInstances } from "@/hooks/use-instances";
 import { useTemplates } from "@/hooks/use-templates";
@@ -22,7 +21,6 @@ export function NewContainerDrawer({ open, onClose }: { open: boolean; onClose: 
   const { data: setups = [] } = useTemplates({ shared: true });
   const { data: instances = [] } = useInstances();
   const create = useCreateInstance();
-  const wave = useWaveTransition();
 
   function close() { setTarget(null); onClose(); }
 
@@ -42,7 +40,6 @@ export function NewContainerDrawer({ open, onClose }: { open: boolean; onClose: 
           : { timeout_action: "stop", never_timeout: false, idle_timeout: "30m" },
       });
       close();
-      wave.play(`Launching ${name}…`);
       toast.success(`Instance "${name}" launched!`);
     } catch (e) {
       toast.error(`Launch failed: ${(e as Error).message}`);

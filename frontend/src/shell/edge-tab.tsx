@@ -69,7 +69,7 @@ export function EdgeTab({ onOpen, open = false, tabRef }:
         className={`fixed left-0 top-0 z-40 flex cursor-grab touch-none items-center bg-transparent outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-ring ${left ? "justify-start rounded-r-md" : "justify-end rounded-l-md"}`}
       >
         <span className={`flex h-14 w-2.5 items-center justify-center bg-primary ${left ? "rounded-r-full" : "rounded-l-full"}`}>
-          <span className="h-6 w-px bg-[#EDF1EF]/20" />
+          <span className="h-6 w-px bg-white/20" />
         </span>
       </m.button>
     </>

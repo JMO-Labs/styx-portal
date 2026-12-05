@@ -12,6 +12,7 @@ const auth = vi.hoisted(() => ({ role: "admin" }));
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: { username: "alice", role: auth.role }, logout: vi.fn() }),
 }));
+vi.mock("@/hooks/use-service-tiles", () => ({ useServiceTiles: () => ({ data: undefined }) }));
 vi.mock("@/components/layout/opening-menu", () => ({ OpeningMenu: () => null }));
 vi.mock("@/theme/ThemeProvider", () => ({ useTheme: () => ({ theme: "dark", setTheme: vi.fn() }) }));
 
@@ -33,7 +34,7 @@ describe("Header", () => {
     const onTabChange = vi.fn();
     render(<Header activeTab="home" onTabChange={onTabChange} />);
     expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Home" })).toHaveClass("gold-underline");
+    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
     await userEvent.click(screen.getByRole("button", { name: "Admin" }));
     expect(onTabChange).toHaveBeenCalledWith("admin");
   });

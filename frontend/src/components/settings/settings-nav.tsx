@@ -52,7 +52,7 @@ export function SettingsNav({ categories, activeId, onSelect }: Props) {
                       "flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm transition-colors",
                       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       active
-                        ? "gold-underline font-medium text-foreground"
+                        ? "tab-active font-medium text-foreground"
                         : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
                     )}
                   >
