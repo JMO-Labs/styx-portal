@@ -14,6 +14,8 @@ troubleshoot) are in the Operate section.
 | `styx_agent.py` | Supervisor: heartbeat, config, restarts, `run`/`status`/`doctor`/`rollback`/`uninstall` |
 | `agent_procs.py` | Child-process helpers, restart planning, gateway command/env |
 | `engine.py` | Pure builders for the selkies command, encoder probe, audio/sink helpers |
+| `engine_rs.py` | selkies 2.3.0 (Rust) launcher: engine decision, binary check, 2.3 argv/env, private runtime dir |
+| `stream_override.py` | Dev/harness flag override for both engines |
 | `gateway.py`, `gateway_html.py`, `gateway_ws.py`, `gateway_webrtc.py`, `viewers.py`, `refit.py` | The gateway, WebSocket pass-through, WebRTC session tracking, per-tab bookkeeping |
 | `gamemode.py`, `codecpref.py` | Game-mode size pin (`POST /styx/gamemode`); WebRTC hardware-codec-first page shim |
 | `xwl_eager.c`, `xwl_eager.py` | LD_PRELOAD shim (built by `scripts/build_xwl_eager.sh`, shipped base64) that makes mutter start Xwayland eagerly |
@@ -149,8 +151,34 @@ by env, never argv. Highlights:
 * DRI node flags and `SELKIES_USE_CPU=false|locked` keep the GPU encoder on.
 * **Bitrate**: `--video-bitrate=<kbps>,<lo>-<kbps>`; the admin value is default and ceiling (default 30 Mbps, floor 1 Mbps). Rate control is CBR; paint-over re-sharpens text when the screen settles. 4:4:4 chroma is opt-in.
 * **Audio**: the seat uses a null sink `styx-seat` so seat audio never reaches host speakers; its monitor is the capture device.
-* **Stream override hook**: `apply_stream_override()` appends flags from `<install>/stream-override.json` (`{"args": [...]}`) to selkies' argv; argparse keeps the last value. The A/B harness uses it to swap encoder and bitrate without touching the seat. Dev only; production settings still come from the portal.
+* **Stream override hook**: `stream_override.apply_stream_override()` appends flags from `<install>/stream-override.json` (`{"args": [...]}`) to selkies' argv, on both engines and in every mode; the last value wins. The A/B harness uses it to swap encoder and bitrate without touching the seat. Dev only; production settings still come from the portal.
 * `seat_selkies_main()` (`python engine.py <selkies args>`) wraps selkies for the GNOME seat: routes clipboard calls to `seat_clipboard`, and installs the `shallow_pipe` patches (owner lag gate, congestion tracing) when `selkies.__version__` is the one they were written for.
+
+### selkies 2.3 engine (`engine_rs.py`)
+
+`stream_settings.engine` picks `rs` (default, selkies 2.3.0 binary in
+`<install>/engines/selkies-2.3.0`) or `py` (selkies 2.2.1 in the venv).
+`effective_engine()` is the single decision: `rs` only when selected **and** the
+binary answers `selkies 2.3.0`; otherwise 2.2.1 runs and the log says why. The
+launcher, the gateway (`STYX_GW_ENGINE`), health and `doctor` all use it.
+
+* **App compositor pinning**: selkies 2.3 adopts the single other live
+  `wayland-*` socket in `XDG_RUNTIME_DIR` as the "app compositor" and sends input
+  and clipboard there. The GNOME seat therefore runs rs with a private runtime dir
+  (`$XDG_RUNTIME_DIR/styx-rs/<random>`, links to `bus`, PipeWire and Pulse only,
+  the seat socket passed as an absolute `--wayland-host-display`); dead dirs are
+  pruned at the next launch. The labwc seat pins `--app-wayland-display` to
+  selkies' own socket. Mirror mode has no Wayland compositor.
+* **Clipboard on the GNOME seat needs seat X11 on**: rs syncs the clipboard
+  through the seat's own Xwayland (`DISPLAY`/`XAUTHORITY`). With seat X11 `off`,
+  or Xwayland in `fallback`, rs has **no clipboard**; 2.2.1 (`py`) still bridges it
+  through Mutter's RemoteDesktop API.
+* **Engine flips** wait, like other settings, until the last viewer leaves; until
+  then crash restarts, the standby and refit promotions stay on the running
+  engine, so the page, gateway shims and selkies always match.
+* **Web carrier** `selkies-web-2.3.0-styx1` (upstream 2.3.0 client + PR #694,
+  the reconnect cursor relock) is optional: without it rs serves its built-in
+  client and `doctor` says so. Remove once a selkies release contains #694.
 
 ## Seats
 
