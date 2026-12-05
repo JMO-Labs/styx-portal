@@ -9,6 +9,8 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 
 const [url, caseName, outFile] = process.argv.slice(2);
+const PW = process.env.PARITY_PW;   // per-run gateway password (env, never argv)
+if (!PW) { console.error('PARITY_PW not set'); process.exit(2); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const t0 = Date.now();
 const log = (...a) => console.log(`[cli ${((Date.now() - t0) / 1000).toFixed(2)}]`, ...a);
@@ -92,7 +94,7 @@ const WORKER_PREFIX = `(${wsProbe})((m)=>{const b=new BroadcastChannel('parity')
 const PROBE = `(${pageProbe})(${wsProbe}, ${JSON.stringify(WORKER_PREFIX)});`;
 
 async function newViewer(viewport, hash = '') {
-  const ctx = await browser.newContext({ httpCredentials: { username: 't', password: 't' }, viewport: { width: viewport[0], height: viewport[1] }, deviceScaleFactor: 1 });
+  const ctx = await browser.newContext({ httpCredentials: { username: 't', password: PW }, viewport: { width: viewport[0], height: viewport[1] }, deviceScaleFactor: 1 });
   await ctx.addInitScript({ content: PROBE });
   const page = await ctx.newPage();
   await page.goto(url + hash);

@@ -148,12 +148,21 @@ def ctl_call(inst: Path, op: str, args: dict | None = None, timeout: float = CTL
     return {"error": "ctl timeout"}
 
 
-def make_cfg(inst: Path, engine: str, transport: str = "websockets", idle: int = 0, port: int = 0) -> dict:
+def read_password(inst: Path) -> str:
+    """Per-run gateway password (serve.sh writes <install>/pw, mode 600); empty = refuse to run."""
+    pw = (Path(inst) / "pw").read_text().strip()
+    if len(pw) < 16:
+        raise SystemExit("harness: missing or short per-run password")
+    return pw
+
+
+def make_cfg(inst: Path, engine: str, transport: str = "websockets", idle: int = 0, port: int = 0,
+             password: str = "") -> dict:
     ss = {"engine": engine, "transport": transport}
     if idle:
         ss.update(idle_timeout_enabled=True, idle_timeout_s=idle, idle_warn_lead_s=5)
     return {"install_dir": str(inst), "stream_settings": ss, "mode": "seat", "port": port,
-            "selkies_user": "t", "selkies_password": "t"}
+            "selkies_user": "t", "selkies_password": password}
 
 
 # ---- run -------------------------------------------------------------------
@@ -176,7 +185,7 @@ def run(a) -> int:
     signal.signal(signal.SIGINT, cleanup)
     g = None
     try:
-        cfg = make_cfg(inst, a.engine, a.transport, a.idle, a.gw_port)
+        cfg = make_cfg(inst, a.engine, a.transport, a.idle, a.gw_port, read_password(inst))
         state["engine_effective"] = engine_rs.effective_engine(cfg, inst)
         say("engine requested", a.engine, "effective", state["engine_effective"])
         if state["engine_effective"] != a.engine:

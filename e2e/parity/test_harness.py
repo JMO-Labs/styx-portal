@@ -30,8 +30,10 @@ def test_teardown_kills_fake_pgid_and_unmounts(tmp_path):
 
 
 def test_teardown_ignores_missing_group_and_own_group(tmp_path):
-    out = harness.teardown([0, 1, os.getpgrp(), 2 ** 22 - 3], str(tmp_path), run=lambda *a, **k: None, grace=0.2)
-    assert out["groups"] == [2 ** 22 - 3]
+    dead = subprocess.Popen(["true"], start_new_session=True)   # a pgid known to be dead
+    dead.wait()
+    out = harness.teardown([0, 1, os.getpgrp(), dead.pid], str(tmp_path), run=lambda *a, **k: None, grace=0.2)
+    assert out["groups"] == [dead.pid]
 
 
 def test_teardown_sigkills_term_ignorer(tmp_path):
@@ -73,3 +75,31 @@ def test_mounts_under_lists_only_our_runtime(tmp_path):
     f = tmp_path / "mounts"
     f.write_text("a /x/rt/gvfs fuse rw 0 0\nb /x/rtx/doc fuse rw 0 0\nc /x/rt/doc fuse rw 0 0\n")
     assert harness.mounts_under("/x/rt", str(f)) == ["/x/rt/gvfs", "/x/rt/doc"]
+
+
+def test_read_password_requires_a_long_secret(tmp_path):
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        harness.read_password(tmp_path)
+    (tmp_path / "pw").write_text("short")
+    with pytest.raises(SystemExit):
+        harness.read_password(tmp_path)
+    (tmp_path / "pw").write_text("x" * 32 + "\n")
+    assert harness.read_password(tmp_path) == "x" * 32
+    assert harness.make_cfg(tmp_path, "rs", password="pw")["selkies_password"] == "pw"
+
+
+def _secure(path):
+    common = Path(__file__).parent / "common.sh"
+    return subprocess.run(["bash", "-c", f'. "{common}"; secure_dir "$1"', "_", str(path)],
+                          capture_output=True, text=True)
+
+
+def test_secure_dir_creates_700_and_rejects_loose_or_symlink(tmp_path):
+    d = tmp_path / "pd"
+    assert _secure(d).returncode == 0 and oct(d.stat().st_mode & 0o777) == "0o700"
+    d.chmod(0o755)
+    assert _secure(d).returncode != 0
+    link = tmp_path / "ln"
+    link.symlink_to(tmp_path)
+    assert _secure(link).returncode != 0

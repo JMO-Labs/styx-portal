@@ -1,8 +1,10 @@
 #!/bin/bash
 # stop.sh <engine> <case> <workdir> <srcroot>: SIGINT the harness (it tears down its
 # process groups), then verify nothing is left and kill only what is tied to this run.
+. "$(dirname "$0")/common.sh"
 E=$1 CASE=$2 PD=$3 SRC=$4
 I=$PD/inst-$E-$CASE RT=$PD/rt-$E-$CASE
+secure_dir "$PD" || exit 1
 pid=$(cat "$I/harness.pid" 2>/dev/null)
 [ -n "$pid" ] && kill -INT "$pid" 2>/dev/null
 for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done

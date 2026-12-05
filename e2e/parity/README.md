@@ -14,6 +14,12 @@ python3 summarize.py [out]        # table + the gate (every py PASS must be an r
 python3 -m pytest e2e/parity/test_harness.py
 ```
 
+Work dir: `$XDG_RUNTIME_DIR/styx-parity` (fallback `~/.cache/styx-parity`; `PARITY_DIR` overrides), created 700 and
+refused if not ours / not 700 / a symlink (the harness control channel runs shell commands). The gateway password
+is random per run (stdin to `serve.sh`, env `PARITY_PW` to the client). Known gap: the gateway binds 0.0.0.0
+(hardcoded in `agent/gateway.py`), so on a remote host the per-run password is the only guard on the LAN port.
+`run.sh` traps INT/TERM/EXIT (kills client + tunnel, runs `stop.sh`) and exits non-zero unless the case passed.
+
 Output: `out/parity-<engine>-<host|local>-<case>.json` = `{case, pass, metrics}`,
 logs in `out/logs/` (both gitignored).
 

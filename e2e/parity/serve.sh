@@ -4,13 +4,15 @@
 # detached. Prints READY or exits 1. Never touches ~/.local/share/styx-agent (its venv is
 # only symlinked read-only for the Python deps).
 set -e
+. "$(dirname "$0")/common.sh"
 E=$1 CASE=$2 PD=$3 SRC=$4 RS=$5 WEB=$6 PORT=$7
 I=$PD/inst-$E-$CASE RT=$PD/rt-$E-$CASE
 X11=off IDLE=0 TR=websockets
 case $CASE in clip) X11=on;; idle) IDLE=20;; rtc) TR=webrtc;; esac
-mkdir -p "$PD"
+secure_dir "$PD"
 if grep -q " $RT" /proc/mounts; then echo "stale mounts under $RT" >&2; exit 1; fi
-rm -rf "$I" "$RT"; mkdir -p "$I/engines"; mkdir -m 700 "$RT"
+rm -rf "$I" "$RT"; mkdir -p -m 700 "$I" "$I/engines"; mkdir -m 700 "$RT"
+umask 077; cat > "$I/pw"   # per-run gateway password arrives on stdin
 cp "$SRC"/agent/*.py "$I/"
 ln -s "${PARITY_VENV:-$HOME/.local/share/styx-agent/venv}" "$I/venv"
 for n in bus pipewire-0 pipewire-0-manager; do ln -s "/run/user/$(id -u)/$n" "$RT/$n"; done   # user PipeWire + bus only
