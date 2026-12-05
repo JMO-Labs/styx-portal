@@ -29,6 +29,13 @@ gi.require_version("Gst", "1.0")
 from gi.repository import GLib, Gst  # noqa: E402
 
 from seat_clipboard import ClipboardServer  # noqa: E402
+from seat_hold import STUCK_S, Holder  # noqa: E402, F401
+import seat_input  # noqa: E402
+from seat_input import (_abs, _axis, _button, _discrete, _forward, _key,  # noqa: E402, F401
+                        _motion, _ordered, PAIRED, REORDER_S, release_held)
+import seat_monitor  # noqa: E402
+from seat_monitor import (CURSOR_METADATA_BIT, CURSOR_MODE, M, Monitor, _first_only, _mutter,  # noqa: E402, F401
+                          _once_false, _seat_scale, caps, logical_geometry, parse_fps)
 from seat_scale import apply_scale, live_path, read_scale  # noqa: E402
 import seat_systemd  # noqa: E402
 from seat_systemd import SD_NAME, SystemdStub, snap_scope_props  # noqa: E402, F401
@@ -38,10 +45,9 @@ PATH = "/org/freedesktop/portal/desktop"
 SC_IFACE = "org.freedesktop.impl.portal.ScreenCast"
 RD_IFACE = "org.freedesktop.impl.portal.RemoteDesktop"
 SESS_IFACE = "org.freedesktop.impl.portal.Session"
-M = "org.gnome.Mutter."
-CURSOR_MODE = 2         # Mutter cursor-mode: 0 hidden, 1 embedded, 2 metadata (client draws it: no round-trip lag)
 FRONTENDS = ("/usr/libexec/xdg-desktop-portal", "/usr/lib/xdg-desktop-portal")
 LIVE_TRIES = 50         # x 200 ms = 10 s for the monitor to come up
+HOLD_AFTER_TRIES = 40   # x 25 ms: a resize waiting on a capture's Close holds anyway after 1 s
 
 bus = None              # set in main(); classes only touch it at call time
 monitor = None          # the seat's Monitor, set in main()
@@ -50,20 +56,6 @@ sessions = {}
 
 def log(*a):
     print("[seat-portal]", time.strftime("%H:%M:%S") + f".{int(time.time()*1000)%1000:03d}", *a, flush=True)
-
-
-def parse_fps(arg) -> int:
-    """Capture frame-rate cap: default 60, clamped to 1..240."""
-    try:
-        return max(1, min(240, int(arg)))
-    except (TypeError, ValueError):
-        return 60
-
-
-def caps(w, h, fps=60) -> str:
-    # fps = admin stream_settings.framerate: the capture CEILING; the selkies
-    # panel may pick any rate up to it, never above.
-    return f"video/x-raw,width={w},height={h},max-framerate={parse_fps(fps)}/1"
 
 
 def parse_args(argv) -> tuple[int, int, int]:
@@ -78,10 +70,6 @@ def parse_size(arg: str) -> tuple[int, int]:
     if w <= 0 or h <= 0:
         raise ValueError(arg)
     return w, h
-
-
-def _mutter(name, path, iface):
-    return dbus.Interface(bus.get_object(M + name, path), M + iface)
 
 
 class Session(dbus.service.Object):
@@ -160,7 +148,10 @@ class Portal(dbus.service.Object):
     def GetAll(self, iface):
         if iface == SC_IFACE:
             return {"AvailableSourceTypes": dbus.UInt32(5),
-                    "AvailableCursorModes": dbus.UInt32(7), "version": dbus.UInt32(5)}
+                    # Metadata only: every stream is the monitor's own, made once with
+                    # CURSOR_MODE metadata. Offering embedded made selkies 2.3 (pointer lock
+                    # asks for it) reopen for it, then neither side drew the cursor.
+                    "AvailableCursorModes": dbus.UInt32(CURSOR_METADATA_BIT), "version": dbus.UInt32(5)}
         if iface == RD_IFACE:
             return {"AvailableDeviceTypes": dbus.UInt32(3), "version": dbus.UInt32(2)}
         return {}
@@ -215,10 +206,16 @@ class Portal(dbus.service.Object):
                 log("stream node", monitor.node)
                 reply["streams"] = dbus.Array(
                     [stream_entry(monitor.node, monitor.params(), 4)], signature="(ua{sv})")
-            ok(dbus.UInt32(0), dbus.Dictionary(reply, signature="sv"))
-            if s.want_screen:
-                s.reads_monitor = True
-                monitor.release()
+            answer = _first_only(lambda: ok(dbus.UInt32(0), dbus.Dictionary(reply, signature="sv")))
+            if not s.want_screen:
+                answer()
+                return
+            # Answer only once the holder let go: the capture connects on the
+            # reply, and two readers on the node fail both. A wedged holder
+            # still gets an answer (and the watchdog in main() exits).
+            s.reads_monitor = True
+            monitor.release(done=answer)
+            GLib.timeout_add(int(STUCK_S * 1000), _once_false(answer))
         except dbus.DBusException as e:
             log("start failed:", e)
             ok(dbus.UInt32(2), dbus.Dictionary({}, signature="sv"))
@@ -231,15 +228,6 @@ def stream_entry(node, params, source_type):
     d = {k: dbus.Struct(params[k], signature="ii") for k in ("position", "size") if k in params}
     d["source_type"] = dbus.UInt32(source_type)
     return (dbus.UInt32(int(node)), dbus.Dictionary(d, signature="sv"))
-
-
-def logical_geometry(params, w, h, scale):
-    """A virtual stream's Parameters carry only a mapping-id: add the monitor's
-    logical size (pixels over the seat scale) and its origin where missing."""
-    out = dict(params)
-    out.setdefault("position", (0, 0))
-    out.setdefault("size", (round(w / scale), round(h / scale)))
-    return out
 
 
 def _m(iface, member, sig, out="ua{sv}", **kw):
@@ -288,13 +276,8 @@ def rd_select(self, handle, session_handle, app_id, options):
     return dbus.UInt32(0), dbus.Dictionary({}, signature="sv")
 
 
-def _seat_scale() -> float:
-    """The scale Mutter runs the seat at (what the helper applied)."""
-    path = os.environ.get("STYX_SEAT_SCALE_FILE", "")
-    if not path:
-        return 1.0
-    live = live_path(path)
-    return read_scale(live if os.path.exists(live) else path)
+def _session(handle):
+    return sessions[str(handle)]
 
 
 def rd_eis(self, session_handle, app_id, options):
@@ -302,80 +285,6 @@ def rd_eis(self, session_handle, app_id, options):
     # stream's logical region (pixelflux#55), so a scaled seat no longer needs
     # the Notify fallback. Notify still gets its x scale in _abs below.
     return sessions[str(session_handle)].rd.ConnectToEIS(dbus.Dictionary({}, signature="sv"))
-
-
-REORDER_S = 0.05
-PAIRED = ("NotifyPointerButton", "NotifyKeyboardKeycode", "NotifyKeyboardKeysym")
-
-
-def _ordered(s, name, code, down, send):
-    """xdg-desktop-portal can swap a press and release sent back to back (seen
-    on stream stutter: release, press -> Mutter keeps the key down, autorepeat).
-    A release for something not down waits up to REORDER_S for its press."""
-    key, now = (name, code), time.monotonic()
-    if down:
-        s.down.add(key)
-        send(code, True)
-        if now - s.early.pop(key, -REORDER_S - 1) <= REORDER_S:
-            s.down.discard(key)
-            send(code, False)
-    elif key in s.down:
-        s.down.discard(key)
-        send(code, False)
-    else:
-        s.early[key] = now
-
-
-def release_held(s):
-    """Release every key and button the session still holds: the seat's
-    RemoteDesktop session outlives each capture, so nothing else would."""
-    for name, code in list(s.down):
-        try:
-            getattr(s.rd, name)(code, False)
-        except dbus.DBusException as e:
-            log("release failed:", e)
-    s.down.clear()
-
-
-def _forward(name, conv):
-    """Notify* passthrough with the fixed arity dbus-python needs."""
-    def fn2(self, sh, o, a1, a2):
-        s = sessions[str(sh)]
-        if name in PAIRED:
-            _ordered(s, name, *conv(s, o, a1, a2), send=getattr(s.rd, name))
-        else:
-            getattr(s.rd, name)(*conv(s, o, a1, a2))
-
-    def fn3(self, sh, o, a1, a2, a3):
-        s = sessions[str(sh)]
-        getattr(s.rd, name)(*conv(s, o, a1, a2, a3))
-    return fn3 if name == "NotifyPointerMotionAbsolute" else fn2
-
-
-def _motion(s, o, dx, dy):
-    return dx, dy
-
-
-def _abs(s, o, stream, x, y):
-    # pixelflux divides by its (= the seat's) scale and Mutter divides again:
-    # undo pixelflux's, so the pointer lands where the browser's is.
-    return s.paths.get(int(stream), s.stream_path), x * s.scale, y * s.scale
-
-
-def _button(s, o, b, st):
-    return b, bool(st)
-
-
-def _axis(s, o, dx, dy):
-    return dx, dy, dbus.UInt32(1 if o.get("finish") else 0)
-
-
-def _discrete(s, o, axis, n):
-    return axis, n
-
-
-def _key(s, o, k, st):
-    return dbus.UInt32(k), bool(st)
 
 
 SC_METHODS = {
@@ -389,108 +298,23 @@ RD_METHODS = {
     "Start": _m(RD_IFACE, "Start", "oossa{sv}", async_callbacks=("ok", "err"))(rd_start),
     "ConnectToEIS": _m(RD_IFACE, "ConnectToEIS", "osa{sv}", out="h")(rd_eis),
     "NotifyPointerMotion": _m(RD_IFACE, "NotifyPointerMotion", "oa{sv}dd", out="")(
-        _forward("NotifyPointerMotionRelative", _motion)),
+        _forward("NotifyPointerMotionRelative", _motion, _session)),
     "NotifyPointerMotionAbsolute": _m(RD_IFACE, "NotifyPointerMotionAbsolute", "oa{sv}udd",
-                                      out="")(_forward("NotifyPointerMotionAbsolute", _abs)),
+                                      out="")(_forward("NotifyPointerMotionAbsolute", _abs, _session)),
     "NotifyPointerButton": _m(RD_IFACE, "NotifyPointerButton", "oa{sv}iu", out="")(
-        _forward("NotifyPointerButton", _button)),
+        _forward("NotifyPointerButton", _button, _session)),
     "NotifyPointerAxis": _m(RD_IFACE, "NotifyPointerAxis", "oa{sv}dd", out="")(
-        _forward("NotifyPointerAxis", _axis)),
+        _forward("NotifyPointerAxis", _axis, _session)),
     "NotifyPointerAxisDiscrete": _m(RD_IFACE, "NotifyPointerAxisDiscrete", "oa{sv}ui", out="")(
-        _forward("NotifyPointerAxisDiscrete", _discrete)),
+        _forward("NotifyPointerAxisDiscrete", _discrete, _session)),
     "NotifyKeyboardKeycode": _m(RD_IFACE, "NotifyKeyboardKeycode", "oa{sv}iu", out="")(
-        _forward("NotifyKeyboardKeycode", _key)),
+        _forward("NotifyKeyboardKeycode", _key, _session)),
     "NotifyKeyboardKeysym": _m(RD_IFACE, "NotifyKeyboardKeysym", "oa{sv}iu", out="")(
-        _forward("NotifyKeyboardKeysym", _key)),
+        _forward("NotifyKeyboardKeysym", _key, _session)),
 }
 # ScreenCast and RemoteDesktop share member names: one class level each (see docstring).
 ScreenCastLevel = type("ScreenCastLevel", (Portal,), SC_METHODS)
 Seat = type("Seat", (ScreenCastLevel,), RD_METHODS)
-
-
-class Monitor:
-    """Mutter virtual monitor held at w x h by a fakesink consumer.
-    ponytail: always-copy costs one copy per painted frame (unmeasurable in the
-    spike at 1440p60); drop it if a box's CPU budget ever says otherwise."""
-    def __init__(self, w, h, on_closed, fps=60):
-        self.fps = fps
-        self.w, self.h, self.pipe, self.playing, self.node = w, h, None, False, 0
-        # The seat's one input session: RemoteDesktop plus the ScreenCast session
-        # paired with it, alive as long as the seat. Every portal session borrows
-        # it; its streams (this monitor, a second screen) are libei's regions.
-        self.rd_path = _mutter("RemoteDesktop", "/org/gnome/Mutter/RemoteDesktop",
-                               "RemoteDesktop").CreateSession()
-        self.rd = _mutter("RemoteDesktop", self.rd_path, "RemoteDesktop.Session")
-        sid = dbus.Interface(bus.get_object(M + "RemoteDesktop", self.rd_path),
-                             dbus.PROPERTIES_IFACE).Get(M + "RemoteDesktop.Session", "SessionId")
-        path = _mutter("ScreenCast", "/org/gnome/Mutter/ScreenCast",
-                       "ScreenCast").CreateSession({"remote-desktop-session-id": sid})
-        self.sc = _mutter("ScreenCast", path, "ScreenCast.Session")
-        # GNOME's screen-share "Stop" closes these sessions: the monitor is gone,
-        # so exit and let the agent restart us (seat_gnome heal path).
-        bus.add_signal_receiver(lambda *a: on_closed(), "Closed",
-                                M + "RemoteDesktop.Session", path=self.rd_path)
-        self.stream_path = self.sc.RecordVirtual(dbus.Dictionary(
-            {"cursor-mode": dbus.UInt32(CURSOR_MODE), "is-platform": dbus.Boolean(True)},
-            signature="sv"))
-        bus.add_signal_receiver(self._added, "PipeWireStreamAdded",
-                                M + "ScreenCast.Stream", path=self.stream_path)
-        self.rd.Start()
-
-    def params(self):
-        """The monitor stream's logical geometry for a Start reply."""
-        got = dbus.Interface(bus.get_object(M + "ScreenCast", self.stream_path),
-                             dbus.PROPERTIES_IFACE).Get(M + "ScreenCast.Stream", "Parameters")
-        return logical_geometry(got, self.w, self.h, _seat_scale())
-
-    def _added(self, node):
-        self.node = int(node)
-        self.hold()
-        self.playing = True
-        log("virtual monitor stream", int(node), f"{self.w}x{self.h}")
-
-    def hold(self):
-        """Read the monitor at w x h: a virtual monitor takes its readers' size."""
-        if self.pipe is not None:
-            return
-        self.pipe = Gst.parse_launch(
-            f"pipewiresrc path={self.node} always-copy=true ! "
-            f"capsfilter name=cf caps={caps(self.w, self.h, self.fps)} ! "
-            "fakesink sync=false")
-        self.pipe.set_state(Gst.State.PLAYING)
-
-    def release(self):
-        """Let go while the capture reads the monitor: a second reader renegotiates
-        its buffers (dmabuf) and this one cannot follow, which fails both. The
-        capture asks for exactly the current size, so the size holds."""
-        if self.pipe is not None:
-            self.pipe.set_state(Gst.State.NULL)
-            self.pipe = None
-
-    def resize(self, w, h):
-        """In-place resize: pipewiresrc negotiates its format only at connect, so
-        a fresh consumer on the same node makes Mutter renegotiate
-        (notify_params_updated -> meta_virtual_monitor_set_mode) and resize the
-        SAME virtual monitor (~100 ms, windows reflow, no monitor removal).
-        The agent stops selkies first, so the capture is not reading it."""
-        self.w, self.h = w, h
-        self.release()
-        self.hold()
-        log("resize: reconnected consumer at", f"{w}x{h}")
-
-    def is_current(self) -> bool:
-        dc = _mutter("DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "DisplayConfig")
-        _serial, monitors, _logical, _props = dc.GetCurrentState()
-        return any(mode[6].get("is-current") and (int(mode[1]), int(mode[2])) == (self.w, self.h)
-                   for _spec, modes, _mprops in monitors for mode in modes)
-
-    def stop(self):
-        if self.pipe is not None:
-            self.pipe.set_state(Gst.State.NULL)
-        try:
-            self.rd.Stop()
-        except dbus.DBusException:
-            pass
 
 
 def _write_ready(path: str, text: str) -> None:
@@ -523,6 +347,7 @@ def main(argv) -> int:
     Gst.init(None)
     bus = dbus.SessionBus()
     seat_systemd.bus, seat_systemd.log = bus, log
+    seat_monitor.bus, seat_monitor.log, seat_input.log = bus, log, log
     name = dbus.service.BusName(BUS_NAME, bus)  # noqa: F841 — held for life
     Seat()
     sd_name = dbus.service.BusName(SD_NAME, bus)  # noqa: F841 — private bus only
@@ -537,7 +362,8 @@ def main(argv) -> int:
         loop.quit()
 
     global monitor
-    mon = monitor = Monitor(w, h, on_closed, fps)
+    mon = monitor = Monitor(w, h, on_closed, fps,
+                            reading=lambda: any(s.reads_monitor for s in sessions.values()))
 
     def poll():
         if mon.playing and mon.is_current():
@@ -553,6 +379,7 @@ def main(argv) -> int:
             log("ready", f"{w}x{h}")
             GLib.timeout_add(25, watch_resize)
             GLib.timeout_add(250, watch_scale)
+            GLib.timeout_add(500, watch_holder)
             return False
         st["tries"] += 1
         if st["tries"] >= LIVE_TRIES:
@@ -594,6 +421,8 @@ def main(argv) -> int:
             mon.resize(*size)
             return True
         rq["tries"] += 1
+        if rq["tries"] == HOLD_AFTER_TRIES:
+            mon.hold()          # the capture's Close never came: hold anyway (no-op if held)
         if mon.is_current():
             # A resize can reset the scale: re-apply BEFORE ready, so the
             # selkies started on ready opens its stream at the final scale
@@ -607,6 +436,17 @@ def main(argv) -> int:
             log("resize never became current", f"{mon.w}x{mon.h}")
             rq["pending"] = None
         return True
+
+    def watch_holder():
+        """A reader state change stuck > STUCK_S (Mutter never renegotiated):
+        exit so the agent rebuilds the monitor (~0.4 s) instead of every caller
+        waiting out its own timeout (was 10 s resize + 10 s SIGTERM)."""
+        if not mon.holder.stuck():
+            return True
+        log(f"size holder stuck > {STUCK_S:.0f} s; exiting so the agent rebuilds the monitor")
+        st["rc"], st["wedged"] = 1, True
+        loop.quit()
+        return False
 
     def on_term():
         loop.quit()
@@ -630,6 +470,8 @@ def main(argv) -> int:
             os.unlink(ready)
         except OSError:
             pass
+    if st.get("wedged"):
+        os._exit(st["rc"])      # a thread blocked in pipewiresrc can hang interpreter shutdown
     return st["rc"]
 
 

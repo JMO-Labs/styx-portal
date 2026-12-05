@@ -166,6 +166,9 @@ AGENT_UPDATE_FILES = [
     ("seat_thumb.py", "seat_thumb.py"),
     ("seat_thumb_grab.py", "seat_thumb_grab.py"),
     ("seat_scopes.py", "seat_scopes.py"),
+    ("seat_hold.py", "seat_hold.py"),
+    ("seat_input.py", "seat_input.py"),
+    ("seat_monitor.py", "seat_monitor.py"),
 ]
 
 
@@ -272,7 +275,7 @@ def build_update_manifest() -> dict:
     deps: dict[str, str] = {}
     enroll = d / "enroll.sh"
     if enroll.is_file():
-        deps = dict(re.findall(r"\b(selkies|pixelflux|pcmflux)==([\w.]+)", enroll.read_text()))
+        deps = dict(re.findall(r"\b(selkies|pixelflux|pcmflux)==([\w.+]+)", enroll.read_text()))
     return {"version": get_latest_agent_version(), "files": files, "deps": deps}
 
 
