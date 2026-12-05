@@ -115,6 +115,12 @@ def sleep_or_kill(state_path, seconds: float, step: float = 0.5, stop=None) -> N
         time.sleep(min(step, max(0.0, end - time.monotonic())))
 
 
+def disconnect_msg(hb: dict) -> str:
+    r = hb.get("disconnect_reason")
+    r = r if r in ("idle", "logout", "access") else "unspecified"
+    return f"server requested client disconnect ({r}); restarting gateway"
+
+
 def drop_clients(procs: dict) -> None:
     """Force live stream clients to disconnect by restarting the gateway.
 

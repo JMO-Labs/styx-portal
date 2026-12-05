@@ -48,7 +48,7 @@ from seat_gnome import Escalation, pick_seat_shell  # noqa: E402
 from agent_procs import (  # noqa: E402
     apply_portal_restart, parse_fps,
     FRAME_START_TIMEOUT_S, _restart_engine, _terminate,
-    _check, build_gateway_cmd, drop_clients, settings_restart_keys,  # noqa: F401
+    _check, build_gateway_cmd, disconnect_msg, drop_clients, settings_restart_keys,  # noqa: F401
     viewers_connected, merge_pending, must_apply_now, restart_plan,
     cut_stream, kill_requested, sleep_or_kill, deferred_apply_stop,
     sync_stream_mode, clear_stream_mode_on_portal_change)
@@ -397,8 +397,7 @@ def run(cfg: dict) -> int:
             gseat and seat_thumb.on_heartbeat(cfg)
             gseat and seat_scopes.sweep()
             if hb.get("disconnect_clients"):
-                print("server requested client disconnect (logout); "
-                      "restarting gateway", flush=True)
+                print(disconnect_msg(hb), flush=True)
                 drop_clients(procs)
             if hb["stream_settings"] != cfg["stream_settings"]:
                 old_ss = cfg["stream_settings"]

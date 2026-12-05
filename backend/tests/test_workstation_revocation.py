@@ -26,6 +26,7 @@ async def test_disabled_user_stream_kicked(admin_client, session):
     assert (await admin_client.patch(f"/api/users/{u.id}/disable")).status_code == 200
     await session.refresh(ws)
     assert ws.disconnect_pending is True and ws.occupied_by is None
+    assert ws.disconnect_reason == "access"
 
 
 async def test_access_removed_kicks(admin_client, session):
@@ -34,6 +35,7 @@ async def test_access_removed_kicks(admin_client, session):
     assert r.status_code == 200
     await session.refresh(ws)
     assert ws.disconnect_pending is True
+    assert ws.disconnect_reason == "access"
 
 
 async def test_access_kept_does_not_kick(admin_client, session):
@@ -48,6 +50,7 @@ async def test_all_users_off_kicks(admin_client, session):
     await admin_client.patch(f"/api/workstations/{ws.id}", json={"all_users": False})
     await session.refresh(ws)
     assert ws.disconnect_pending is True
+    assert ws.disconnect_reason == "access"
 
 
 async def test_delete_user_kicks_helper(session):

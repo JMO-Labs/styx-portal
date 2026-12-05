@@ -248,6 +248,7 @@ async def kick_unqualified(session, user_id: str | None = None, ws_id: str | Non
                 WorkstationAccess.user_id == u.id))).first()))
         if not ok:
             ws.disconnect_pending = True
+            ws.disconnect_reason = "access"
             await stream_sessions.close_session(session, "workstation", ws.id)
             ws.occupied_by = None
             ws.occupied_at = None

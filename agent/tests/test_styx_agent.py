@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pytest  # noqa: E402
 import styx_agent  # noqa: E402
 
 
@@ -568,3 +569,14 @@ def test_doctor_web_carrier_line(monkeypatch, tmp_path, capsys):
     cfg["stream_settings"] = {"engine": "py"}
     styx_agent.doctor(cfg)
     assert "web carrier" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("hb_reason,shown", [
+    ("idle", "idle"), ("logout", "logout"), ("access", "access"),
+    (None, "unspecified"), ("rm -rf", "unspecified"), (7, "unspecified")])
+def test_disconnect_msg_reason(hb_reason, shown):
+    hb = {"disconnect_clients": True}
+    if hb_reason is not None:
+        hb["disconnect_reason"] = hb_reason
+    assert styx_agent.disconnect_msg(hb) == (
+        f"server requested client disconnect ({shown}); restarting gateway")
