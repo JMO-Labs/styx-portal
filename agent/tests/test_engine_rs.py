@@ -33,7 +33,7 @@ def _setup(tmp_path, monkeypatch, binary=True, **kw):
     monkeypatch.setattr(engine, "hw_encoders", lambda n: ("h264enc",))
     monkeypatch.setattr(engine, "resolve_monitor_source", lambda: "x.monitor")
     monkeypatch.setattr(engine, "query_display_geometry", lambda d, x: (1920, 1080))
-    monkeypatch.setattr(engine, "STREAM_OVERRIDE", tmp_path / "none.json")
+    monkeypatch.setattr(engine_rs.stream_override, "STREAM_OVERRIDE", tmp_path / "none.json")
     monkeypatch.setattr(seat_gnome, "seat_xwayland",
                         lambda sock, proc=Path("/proc"), runtime=None: (":0", "/run/xauth"))
     return cfg, install
@@ -150,7 +150,7 @@ def test_rs_applies_stream_override(tmp_path, monkeypatch):
     cfg, _ = _setup(tmp_path, monkeypatch)
     ov = tmp_path / "ov.json"
     ov.write_text(json.dumps({"args": ["--video-bitrate=5000"]}))
-    monkeypatch.setattr(engine, "STREAM_OVERRIDE", ov)
+    monkeypatch.setattr(engine_rs.stream_override, "STREAM_OVERRIDE", ov)
     cmd, _ = engine.build_selkies_cmd(cfg, 18444)
     assert cmd[-1] == "--video-bitrate=5000"
 

@@ -143,6 +143,7 @@ AGENT_UPDATE_FILES = [
     ("agent_updater.py", "agent_updater.py"),
     ("engine.py", "engine.py"),
     ("engine_rs.py", "engine_rs.py"),
+    ("stream_override.py", "stream_override.py"),
     ("gateway.py", "gateway.py"),
     ("gateway_html.py", "gateway_html.py"),
     ("gamemode.py", "gamemode.py"),

@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import seat_gnome
+import stream_override
 
 VERSION = "selkies 2.3.0"
 BIN = "engines/selkies-2.3.0/bin/selkies"
@@ -33,11 +34,34 @@ def rs_binary(install: Path) -> Path | None:
     return b if _CACHE[key] else None
 
 
+def web_root(install: Path) -> Path | None:
+    """The 2.3.0-styx1 web carrier, or None (rs serves its built-in client)."""
+    web = Path(install) / WEB
+    return web if (web / "index.html").is_file() else None
+
+
+def selected(cfg: dict) -> str:
+    """The engine the portal asked for ("rs" default, or "py")."""
+    return "rs" if (cfg.get("stream_settings") or {}).get("engine", "rs") == "rs" else "py"
+
+
 def effective_engine(cfg: dict, install: Path) -> str:
-    """"rs" only when selected AND the 2.3 binary is usable (what
-    build_selkies_cmd will actually run); else "py" (2.2.1)."""
-    want = (cfg.get("stream_settings") or {}).get("engine", "rs") == "rs"
-    return "rs" if want and rs_binary(install) else "py"
+    """The one engine decision: "rs" only when selected AND the 2.3 binary is
+    usable; else "py" (2.2.1). Launch, gateway, health and doctor all use it."""
+    return "rs" if selected(cfg) == "rs" and rs_binary(install) else "py"
+
+
+def launch(cfg: dict, cmd: list, env: dict, install: Path,
+           seat: dict | None) -> tuple[list, dict]:
+    """build_selkies_cmd's tail: the 2.3 argv/env, or the 2.2.1 one unchanged."""
+    if effective_engine(cfg, install) == "rs":
+        out = rs_cmd(cmd, env, install, seat)
+        if out:
+            return out
+    if selected(cfg) == "rs":
+        print(f"rs engine unavailable (no usable {BIN}); running selkies 2.2.1",
+              flush=True)
+    return cmd, env
 
 
 def _dedupe_encoders(cmd: list) -> list:
@@ -101,18 +125,15 @@ def rs_cmd(cmd: list, env: dict, install: Path,
            seat: dict | None, wait_s: float = 2.0, sleep=time.sleep) -> tuple[list, dict] | None:
     """(argv, env) for the 2.3 binary, or None to fall back to 2.2.1.
     seat: GNOME seat info (socket, bus); None = labwc seat or X11 mirror."""
-    import engine   # late: engine imports this module
     binary = rs_binary(install)
     if binary is None:
-        print(f"rs engine unavailable (no usable {BIN}); running selkies 2.2.1",
-              flush=True)
         return None
     cmd = _dedupe_encoders(cmd)
     cmd[0:2 if cmd[0].endswith("/python") else 1] = [str(binary)]
     cmd += ["--enable-sharing=false",        # Styx's gateway owns who may drive the seat
             "--raw-pointer-motion=false"]    # keep the client's OS pointer curve
-    web = Path(install) / WEB
-    if (web / "index.html").is_file():
+    web = web_root(install)
+    if web:
         cmd.append(f"--web-root={web}")
     env = dict(env)
     env.pop("WAYLAND_DISPLAY", None)
@@ -135,4 +156,4 @@ def rs_cmd(cmd: list, env: dict, install: Path,
             env["DISPLAY"], env["XAUTHORITY"] = xwl
         elif on:
             print("rs engine: seat Xwayland not found; clipboard sync off", flush=True)
-    return engine.apply_stream_override(cmd, engine.STREAM_OVERRIDE), env
+    return stream_override.apply_stream_override(cmd), env

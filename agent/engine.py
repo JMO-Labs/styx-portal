@@ -18,6 +18,7 @@ from pathlib import Path
 import engine_rs
 import health
 import shallow_pipe
+from stream_override import apply_stream_override
 
 HOME = Path.home()
 DRI_DIR = "/dev/dri"
@@ -312,23 +313,6 @@ SEAT_CLIPBOARD = {
 }
 
 
-STREAM_OVERRIDE = HOME / ".local/share/styx-agent/stream-override.json"
-
-
-def apply_stream_override(argv: list, path: Path = STREAM_OVERRIDE) -> list:
-    """argv plus the selkies flags in `path` ({"args": [...]}), which win as
-    argparse keeps the last value. The stream A/B harness swaps encoder and
-    bitrate this way and restarts only selkies, so the seat survives.
-    ponytail: dev/harness hook; production settings still come from the portal."""
-    try:
-        extra = json.loads(path.read_text()).get("args", [])
-    except (OSError, ValueError, AttributeError):
-        return argv
-    if not isinstance(extra, list) or not all(isinstance(a, str) for a in extra):
-        return argv
-    return argv + extra
-
-
 def packaged_web_root() -> str:
     """selkies' web client inside the installed package, found without importing it."""
     spec = importlib.util.find_spec("selkies")
@@ -491,9 +475,7 @@ def build_selkies_cmd(cfg: dict, internal_port: int,
         cmd.append(f"--audio-device-name={monitor}")
     else:
         env["SELKIES_AUDIO_ENABLED"] = "false"
-    if s.get("engine", "rs") == "rs":
-        return engine_rs.rs_cmd(cmd, env, install, seat) or (cmd, env)
-    return cmd, env
+    return engine_rs.launch(cfg, cmd, env, install, seat)
 
 
 if __name__ == "__main__":
