@@ -5,8 +5,9 @@ WORKDIR /app
 COPY backend/pyproject.toml .
 RUN pip install --no-cache-dir .
 
-# System deps for chromium need root
-RUN playwright install-deps chromium
+# System deps for chromium need root. libatomic1: playwright's bundled node needs it (not in -slim).
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* && playwright install-deps chromium
 
 # Non-root runtime user. Pre-create every named-volume mountpoint so a fresh
 # (empty) Docker volume inherits appuser ownership on first mount — otherwise it
