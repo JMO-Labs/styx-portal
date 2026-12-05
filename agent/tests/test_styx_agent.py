@@ -571,6 +571,41 @@ def test_doctor_web_carrier_line(monkeypatch, tmp_path, capsys):
     assert "web carrier" not in capsys.readouterr().out
 
 
+def _x11_line(capsys):
+    return [ln for ln in capsys.readouterr().out.splitlines() if "seat X11 off" in ln]
+
+
+def test_doctor_seat_x11_marker_matches(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 46.0")
+    (Path(cfg["install_dir"]) / "seat-no-x11").write_text("GNOME Shell 46.0|eager\n")
+    assert styx_agent.doctor(cfg) == 0           # advisory: never gates
+    (line,) = _x11_line(capsys)
+    assert "[FAIL]" in line and "no clipboard on the 2.3 engine" in line
+    assert "seat-no-x11" in line
+
+
+def test_doctor_seat_x11_marker_other_version_or_py(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 48.0")
+    (Path(cfg["install_dir"]) / "seat-no-x11").write_text("GNOME Shell 46.0|eager\n")
+    styx_agent.doctor(cfg)
+    assert _x11_line(capsys) == []
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 46.0")
+    cfg["stream_settings"] = {"engine": "py"}
+    styx_agent.doctor(cfg)
+    assert _x11_line(capsys) == []
+
+
+def test_doctor_seat_x11_setting_off(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    monkeypatch.setattr(styx_agent.seat_gnome, "gnome_version", lambda: "GNOME Shell 46.0")
+    cfg["stream_settings"] = {"seat_x11": "off"}
+    styx_agent.doctor(cfg)
+    (line,) = _x11_line(capsys)
+    assert "seat_x11" in line
+
+
 @pytest.mark.parametrize("hb_reason,shown", [
     ("idle", "idle"), ("logout", "logout"), ("access", "access"),
     (None, "unspecified"), ("rm -rf", "unspecified"), (7, "unspecified")])

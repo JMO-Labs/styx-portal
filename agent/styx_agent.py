@@ -453,6 +453,29 @@ def run(cfg: dict) -> int:
 
 
 # --- Diagnostics -----------------------------------------------------------
+def _seat_x11_check(cfg: dict, install: Path) -> None:
+    """Advisory: a GNOME seat without Xwayland has no clipboard on the 2.3 engine."""
+    ss = cfg.get("stream_settings") or {}
+    if (cfg.get("mode") != "seat" or ss.get("seat_shell", "gnome") != "gnome"
+            or not seat_gnome.gnome_available()[0]
+            or engine_rs.effective_engine(cfg, install) != "rs"):
+        return
+    why = ""
+    if ss.get("seat_x11") == "off":
+        why = "seat_x11 setting is off: set it back to auto"
+    else:
+        try:
+            marked = (install / "seat-no-x11").read_text().strip()
+        except OSError:
+            return
+        if marked == seat_gnome.gnome_version() + "|eager":
+            why = ("seat-no-x11 marker (earlier Xwayland deadlock): delete "
+                   f"{install / 'seat-no-x11'} to retry Xwayland; the agent falls "
+                   "back again by itself if the deadlock returns")
+    if why:
+        _check("seat X11 off: no clipboard on the 2.3 engine", False, why)
+
+
 def doctor(cfg: dict) -> int:
     print("styx-agent doctor:")
     ok = True
@@ -468,6 +491,7 @@ def doctor(cfg: dict) -> int:
         _check("selkies web carrier 2.3.0-styx1", web, "" if web else  # advisory
                "missing: built-in 2.3.0 client (no reconnect cursor relock)")
     ok &= _check(f"mode: {cfg.get('mode', 'mirror')}", True)
+    _seat_x11_check(cfg, install)
     if cfg.get("mode") == "mirror":
         xa = engine._find_xauthority(cfg)
         ok &= _check("XAUTHORITY found", xa is not None, xa or "none")
