@@ -166,6 +166,9 @@ AGENT_UPDATE_FILES = [
     ("seat_thumb.py", "seat_thumb.py"),
     ("seat_thumb_grab.py", "seat_thumb_grab.py"),
     ("seat_scopes.py", "seat_scopes.py"),
+    ("seat_hold.py", "seat_hold.py"),
+    ("seat_input.py", "seat_input.py"),
+    ("seat_monitor.py", "seat_monitor.py"),
 ]
 
 
