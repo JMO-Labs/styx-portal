@@ -502,3 +502,18 @@ def test_sleep_or_kill_honours_stop(tmp_path):
     t = time.monotonic()
     sleep_or_kill(tmp_path / "gw.json", 5, step=0.01, stop=lambda: True)
     assert time.monotonic() - t < 1
+
+
+def test_engine_only_change_relaunches_selkies_not_seat():
+    old = {"video_crf": 25, "engine": "rs"}
+    keys = styx_agent.settings_restart_keys(old, {**old, "engine": "py"})
+    assert "selkies" in keys
+    assert "seat" not in keys and "portal" not in keys
+
+
+def test_health_engine_reports_rs_when_binary_ok(tmp_path, monkeypatch):
+    _, cfg = _cfg(tmp_path)
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: Path("/x"))
+    assert styx_agent.health_payload(cfg, True, True)["engine"] == "selkies-rs 2.3.0"
+    cfg["stream_settings"]["engine"] = "py"
+    assert styx_agent.health_payload(cfg, True, True)["engine"] == "pixelflux"

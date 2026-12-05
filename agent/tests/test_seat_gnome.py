@@ -515,3 +515,9 @@ def test_vanished_pid_is_skipped(tmp_path):
     proc = _make_proc(tmp_path, {65298: (_SEAT_SHELL, 1), 65340: (_XWL, 65298)})
     (proc / "65340" / "stat").unlink()   # exited between listdir and read
     assert seat_gnome.seat_xwayland("wayland-70", proc) is None
+
+
+def test_malformed_stat_file_is_skipped(tmp_path):
+    proc = _make_proc(tmp_path, {65298: (_SEAT_SHELL, 1), 65340: (_XWL, 65298)})
+    (proc / "65340" / "stat").write_text("65340 (Xwayland) S notanumber 1\n")
+    assert seat_gnome.seat_xwayland("wayland-70", proc) is None

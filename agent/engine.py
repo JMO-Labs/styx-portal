@@ -15,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+import engine_rs
 import health
 import shallow_pipe
 
@@ -490,6 +491,8 @@ def build_selkies_cmd(cfg: dict, internal_port: int,
         cmd.append(f"--audio-device-name={monitor}")
     else:
         env["SELKIES_AUDIO_ENABLED"] = "false"
+    if s.get("engine", "rs") == "rs":
+        return engine_rs.rs_cmd(cmd, env, install, seat) or (cmd, env)
     return cmd, env
 
 

@@ -261,7 +261,7 @@ if [[ "$UPGRADE" == 1 ]]; then
   [[ -f "$INSTALL_DIR.prev/seat-size" ]] && cp -a "$INSTALL_DIR.prev/seat-size" "$INSTALL_DIR/seat-size"
 fi
 mkdir -p "$INSTALL_DIR" "$CONFIG_DIR" "$UNIT_DIR" "$INSTALL_DIR/logs"
-for pair in "agent.py styx_agent.py" "engine.py engine.py" \
+for pair in "agent.py styx_agent.py" "engine.py engine.py" "engine_rs.py engine_rs.py" \
             "gateway.py gateway.py" "gateway_html.py gateway_html.py" "gamemode.py gamemode.py" "gateway_ws.py gateway_ws.py" "gateway_webrtc.py gateway_webrtc.py" "agent_procs.py agent_procs.py" "seat_systemd.py seat_systemd.py" "seat_gnome.py seat_gnome.py" "xwl_eager.py xwl_eager.py" "codecpref.py codecpref.py" \
             "seat_labwc.py seat_labwc.py" "health.py health.py" \
             "refit.py refit.py" "seat_scale.py seat_scale.py" "shallow_pipe.py shallow_pipe.py" "viewers.py viewers.py" "seat_portal.py seat_portal.py" "seat_clipboard.py seat_clipboard.py" "portal_api.py portal_api.py" \

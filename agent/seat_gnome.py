@@ -430,11 +430,11 @@ def _proc_argv(p: Path) -> list[str] | None:
 def _proc_ppid(p: Path) -> int | None:
     try:
         stat = (p / "stat").read_text()
-    except OSError:
+        # comm may hold spaces or parens: fields start after the LAST ')'
+        fields = stat[stat.rindex(")") + 2:].split()
+        return int(fields[1]) if len(fields) > 1 else None
+    except (OSError, ValueError):
         return None
-    # comm may hold spaces or parens: fields start after the LAST ')'
-    fields = stat[stat.rindex(")") + 2:].split()
-    return int(fields[1]) if len(fields) > 1 else None
 
 
 def seat_xwayland(socket: str, proc: Path = Path("/proc")) -> tuple[str, str] | None:

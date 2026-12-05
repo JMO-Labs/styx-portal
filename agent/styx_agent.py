@@ -35,6 +35,7 @@ import seat_scopes  # noqa: E402
 import seat_thumb  # noqa: E402
 import refit  # noqa: E402
 import engine  # noqa: E402  (installed next to this file by enroll.sh)
+import engine_rs  # noqa: E402
 import seat_gnome  # noqa: E402
 import seat_labwc  # noqa: E402
 from portal_api import api, check_pin  # noqa: E402
@@ -57,7 +58,8 @@ def health_payload(cfg: dict, selkies_alive: bool, gateway_alive: bool,
                    degraded: bool = False, seat_x11: str = "") -> dict:
     return {
         "mode": cfg.get("mode", "mirror"),
-        "engine": "pixelflux",
+        "engine": ("selkies-rs 2.3.0" if cfg.get("stream_settings", {}).get("engine", "rs") == "rs"
+                   and engine_rs.rs_binary(Path(cfg["install_dir"])) else "pixelflux"),
         "agent_version": AGENT_VERSION,
         "dri_node": engine.pick_dri_node(),
         "selkies_alive": selkies_alive,
