@@ -458,9 +458,13 @@ def doctor(cfg: dict) -> int:
     install = Path(cfg["install_dir"])
     ok &= _check("venv present", (install / "venv/bin/python").exists())
     ok &= _check("selkies 2.x installed", (install / "venv/bin/selkies").exists())
-    if (cfg.get("stream_settings") or {}).get("engine", "rs") == "rs":
-        ok &= _check("selkies 2.3.0 binary", bool(engine_rs.rs_binary(install)),
-                     f"{engine_rs.BIN} missing or not 2.3.0")
+    if engine_rs.selected(cfg) == "rs":
+        rs = engine_rs.effective_engine(cfg, install) == "rs"
+        ok &= _check("selkies 2.3.0 binary", rs, "" if rs else
+                     f"rs selected, {engine_rs.BIN} unusable: running 2.2.1")
+        web = engine_rs.web_root(install) is not None
+        _check("selkies web carrier 2.3.0-styx1", web, "" if web else  # advisory
+               "missing: built-in 2.3.0 client (no reconnect cursor relock)")
     ok &= _check(f"mode: {cfg.get('mode', 'mirror')}", True)
     if cfg.get("mode") == "mirror":
         xa = engine._find_xauthority(cfg)

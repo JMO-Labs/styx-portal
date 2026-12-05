@@ -541,3 +541,30 @@ def test_gateway_env_engine_falls_back_when_binary_missing(monkeypatch, tmp_path
     _, cfg = _cfg(tmp_path)           # setting absent -> rs, but no binary
     monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: None)
     assert styx_agent.build_gateway_cmd(cfg, 1)[1]["STYX_GW_ENGINE"] == "py"
+
+
+def test_doctor_rs_detail_only_on_fail(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    assert styx_agent.doctor(cfg) == 0
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "2.3.0 binary" in ln)
+    assert "[OK]" in line and "—" not in line
+    monkeypatch.setattr(styx_agent.engine_rs, "rs_binary", lambda i: None)
+    assert styx_agent.doctor(cfg) == 1
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "2.3.0 binary" in ln)
+    assert "[FAIL]" in line and "running 2.2.1" in line
+
+
+def test_doctor_web_carrier_line(monkeypatch, tmp_path, capsys):
+    cfg = _doctor_env(monkeypatch, tmp_path, "seat", (True, ""), False)
+    assert styx_agent.doctor(cfg) == 0          # advisory: missing never fails
+    out = capsys.readouterr().out
+    assert "selkies web carrier 2.3.0-styx1" in out and "built-in 2.3.0 client" in out
+    web = Path(cfg["install_dir"]) / styx_agent.engine_rs.WEB
+    web.mkdir(parents=True)
+    (web / "index.html").write_text("<html>")
+    styx_agent.doctor(cfg)
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if "web carrier" in ln)
+    assert "[OK]" in line and "built-in" not in line
+    cfg["stream_settings"] = {"engine": "py"}
+    styx_agent.doctor(cfg)
+    assert "web carrier" not in capsys.readouterr().out
