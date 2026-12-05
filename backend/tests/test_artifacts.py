@@ -4,7 +4,7 @@ from app.services import artifacts
 
 
 def test_no_anonymously_triggered_upstream_download():
-    """Unused selkies-app artifact removed: no endpoint may fetch from the internet."""
+    """Only pinned selkies releases (sha256-checked) may be fetched from the internet."""
     assert "selkies-app.tar.gz" not in artifacts.ARTIFACTS
     pin = "https://github.com/selkies-project/selkies/releases/download/"
     assert all(url is None or (url.startswith(pin) and n in artifacts.ARTIFACT_SHA256)

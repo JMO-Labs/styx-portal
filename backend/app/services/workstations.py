@@ -281,6 +281,11 @@ def build_update_manifest() -> dict:
         deps = dict(re.findall(r"\b(selkies|pixelflux|pcmflux)==([\w.+]+)", text))
         for k, v in re.findall(r"^SELKIES_(RS|WEB)=([\w.+-]+)", text, re.M):
             deps[f"selkies-{k.lower()}"] = v
+    # The web carrier is prebuilt (scripts/build_selkies_web.sh): list it only
+    # when this server can serve it, or every later update goes full reinstall.
+    web = deps.get("selkies-web")
+    if web and not (Path(_settings.ARTIFACT_CACHE_DIR) / f"selkies-web-{web}.tar.gz").is_file():
+        del deps["selkies-web"]
     return {"version": get_latest_agent_version(), "files": files, "deps": deps}
 
 
