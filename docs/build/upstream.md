@@ -11,6 +11,14 @@ in `docs/upstream/`, and carry a guarded runtime copy until upstream merges.
 | 02a | pixelflux `src/encoders/vaapi/av1.rs` | VA-API AV1 on pre-VCN-5 AMD pads the coded frame and the AV1 header carries no render size | [patch](../upstream/02a-pixelflux-av1-render-size.patch): write `render_and_frame_size_different = 1` with the real size | merged upstream (pixelflux#58), in 2.2.2 |
 | 02b | selkies web client (`selkies-core.js` video worker) | Chromium ignores the AV1 render size, so the picture is squeezed or stretched | [patch](../upstream/02b-selkies-av1-crop-client.patch), [write-up](../upstream/02-selkies-av1-crop.md): crop each decoded frame with `visibleRect` | merged upstream (selkies#496), in 2.2.0; downstream copy removed |
 
+## Web client carrier (`2.3.0-styx1`)
+
+Agent 1.0.0 runs the selkies 2.3.0 release binary unchanged, but serves its web
+client from `selkies-web-2.3.0-styx1.tar.gz` (built by `scripts/build_selkies_web.sh`
+from a selkies checkout carrying selkies#694: the pointer lock comes back after a
+refit reconnect). #694 merged upstream on 2026-12-05, after the 2.3.0 tag. Drop the
+carrier (and `--web-root`) once a stable selkies tag includes it.
+
 ## Patched wheels (`EXTRA_WHEELS`)
 
 Where upstream has not released a fix we build a fork wheel with a local version
