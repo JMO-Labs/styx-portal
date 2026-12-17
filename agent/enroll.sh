@@ -75,7 +75,7 @@ command -v tar  >/dev/null 2>&1 || fail E01 "tar not found. Install it (apt inst
 [[ -z "$CA_PIN" ]] || command -v openssl >/dev/null 2>&1 \
   || fail E01 "openssl not found (needed for --ca-pin). Install it (apt install openssl)."
 command -v python3 >/dev/null 2>&1 || fail E01 "python3 not found. Install it (apt install python3 / dnf install python3)."
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || fail E01 "python3 >= 3.10 required (found $(python3 -V)). Upgrade python3."
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || fail E01 "python3 >= 3.11 required (found $(python3 -V)). Upgrade python3."
 # `import venv` passes even when ensurepip is missing (Debian/Ubuntu split it
 # into python3.X-venv); the only reliable check is actually creating one.
 _vprobe="$(mktemp -d)"
@@ -308,7 +308,7 @@ python3 -m venv "$INSTALL_DIR/venv" \
 "$INSTALL_DIR/venv/bin/pip" -q install --no-index \
   --find-links "$INSTALL_DIR/wheelhouse" \
   selkies==2.2.1 pixelflux==2.2.3+styx8 pcmflux==2.2.1 setuptools aiohttp pulsectl \
-  || fail E03 "Wheel install failed — likely an unsupported python version ($(python3 -V)). The wheelhouse covers python 3.10–3.14; rebuild it on the server (scripts/build_agent_artifacts.sh) if your python is newer."
+  || fail E03 "Wheel install failed — likely an unsupported python version ($(python3 -V)). The wheelhouse covers python 3.11–3.14; rebuild it on the server (scripts/build_agent_artifacts.sh) if your python is newer."
 
 # Seat-only, OPTIONAL: nwg-drawer (app grid) + nwg-dock binaries, server-built
 # because some distros (e.g. Ubuntu 24.04) don't package them. A missing

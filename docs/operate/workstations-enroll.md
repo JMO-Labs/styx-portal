@@ -29,7 +29,7 @@ You will enroll a physical Linux machine with the Styx agent, check that it is h
 3. **On the workstation:** Log in to a graphical session and paste the command in a terminal.
 
 The enrollment script will:
-- Check for Python 3.10+, glibc ≥ 2.34, a graphical session or headless capability, and audio (PipeWire or PulseAudio).
+- Check for Python 3.11+, glibc ≥ 2.34, a graphical session or headless capability, and audio (PipeWire or PulseAudio).
 - Auto-detect the capture mode: mirror (if X11 is found) or second-seat (if Wayland or headless). Can be overridden with `--mode mirror|seat`.
 - Verify TLS fingerprint if `--ca-pin` is set.
 - Install mode-specific dependencies (labwc/waybar fallback-seat packages and wl-clipboard for second-seat; it does **not** install GNOME. The default GNOME seat needs GNOME Shell >= 46 already on the box, as on a standard Ubuntu 24.04 desktop; without it the agent uses the labwc fallback seat; VAAPI drivers for both).
@@ -50,7 +50,7 @@ Before running enrollment on a workstation, ensure:
 
 - **Distro:** Ubuntu 22.04+, Debian 12+, RHEL 9+, or equivalent (glibc ≥ 2.34). Check: `ldd --version`.
 - **Network:** The machine can reach the portal's LAN address (`SERVER_LAN_URL`). This must be the portal's **local** IP or hostname (e.g., `https://10.0.0.10`), **not** a public tunnel.
-- **Python 3.10+:** `python3` and `python3-venv` command available. Check: `python3 -V && python3 -m venv --help`.
+- **Python 3.11+:** `python3` and `python3-venv` command available. Check: `python3 -V && python3 -m venv --help`.
 - **Graphical environment:** X11 session (`:0`, `:1`, …) OR Wayland session OR headless with audio. For X11, `DISPLAY` and `XAUTHORITY` must be resolvable. Mirror mode requires an active X display.
 - **Audio stack:** PipeWire or PulseAudio. Check: `pactl info` (should not error).
 - **Port 8443:** Must be free; the Selkies listener binds to it.
@@ -72,7 +72,7 @@ scripts/build_agent_artifacts.sh ./data/artifacts
 ```
 
 This generates:
-- `wheelhouse-x86_64.tar.gz` — pinned upstream wheels (selkies 2.2.0, pixelflux 2.2.2+styx5, pcmflux 2.2.1) and dependencies (covers Python 3.10–3.14). Wheels are built on the server; nothing is compiled on enrolled boxes.
+- `wheelhouse-x86_64.tar.gz` — pinned wheels (selkies 2.2.1, pixelflux 2.2.3+styx8, pcmflux 2.2.1) and dependencies (covers Python 3.11–3.14; the patched pixelflux has no 3.10 build). Build with `EXTRA_WHEELS=<dir with the +styx8 wheel>`. Wheels are built on the server; nothing is compiled on enrolled boxes.
 
 Agent 0.10.0 moved to Selkies 2.2. **Rebuild the wheelhouse before upgrading agents** from 0.9.x, or enrolled boxes cannot fetch the new wheels: rerun `scripts/build_agent_artifacts.sh ./data/artifacts` on the server after updating the portal. Operator-visible changes: the still-screen bitrate sawtooth ("poor connection") is fixed upstream, the AV1 crop patch is no longer applied, and libei pointer input works on scaled GNOME seats. No new settings.
 

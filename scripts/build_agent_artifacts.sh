@@ -20,12 +20,13 @@ SETUPTOOLS_VER="82.0.1"
 AIOHTTP_VER="3.14.1"
 PULSECTL_VER="24.12.0"
 
-echo "==> [1/2] wheelhouse-x86_64.tar.gz (wheels for cp310-cp314)"
+echo "==> [1/2] wheelhouse-x86_64.tar.gz (wheels for cp311-cp314)"
 # Collect every wheel the agent venv needs (selkies 2.0 + transitive deps from
 # PyPI), per python minor version, so workstations never compile.
 EXTRA="${EXTRA_WHEELS:-$WORK/none}"; mkdir -p "$WORK/none"
 docker run --rm -v "$WORK:/out" -v "$(realpath "$EXTRA"):/extra:ro" "$MANYLINUX_IMG" bash -ec '
-  for PY in cp310-cp310 cp311-cp311 cp312-cp312 cp313-cp313 cp314-cp314; do
+  # cp310 dropped: the patched pixelflux is a cp311-abi3 wheel (no 3.10 build exists).
+  for PY in cp311-cp311 cp312-cp312 cp313-cp313 cp314-cp314; do
     PIP="/opt/python/$PY/bin/pip"
     "$PIP" -q wheel --wheel-dir /out/wheelhouse --find-links /extra \
       selkies==2.2.1 pixelflux==2.2.3+styx8 pcmflux==2.2.1 \
