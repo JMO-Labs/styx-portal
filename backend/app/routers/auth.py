@@ -295,6 +295,7 @@ async def logout(request: Request, response: Response,
     # Teardown: flag agents to drop clients and free occupancy immediately.
     for ws in active:
         ws.disconnect_pending = True
+        ws.disconnect_reason = "logout"
         ws.occupied_by = None
         ws.occupied_at = None
         ws.active_connections = 0

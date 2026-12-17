@@ -4,9 +4,11 @@ from app.services import artifacts
 
 
 def test_no_anonymously_triggered_upstream_download():
-    """Unused selkies-app artifact removed: no endpoint may fetch from the internet."""
+    """Only pinned selkies releases (sha256-checked) may be fetched from the internet."""
     assert "selkies-app.tar.gz" not in artifacts.ARTIFACTS
-    assert all(url is None for url in artifacts.ARTIFACTS.values())
+    pin = "https://github.com/selkies-project/selkies/releases/download/"
+    assert all(url is None or (url.startswith(pin) and n in artifacts.ARTIFACT_SHA256)
+               for n, url in artifacts.ARTIFACTS.items())
 
 
 @pytest.mark.asyncio
@@ -49,3 +51,33 @@ def test_artifacts_for_selkies2():
     assert "selkies-web.tar.gz" not in artifacts.ARTIFACTS
     assert "libshim-x86_64.tar.gz" not in artifacts.ARTIFACTS
     assert "wheelhouse-x86_64.tar.gz" in artifacts.ARTIFACTS
+
+
+@pytest.mark.asyncio
+async def test_artifact_sha256_mismatch_rejected(tmp_path, monkeypatch):
+    monkeypatch.setattr(artifacts._settings, "ARTIFACT_CACHE_DIR", str(tmp_path))
+    name = "selkies-2.3.0-x86_64-linux-gnu.tar.gz"
+
+    async def fake(url, dest):
+        dest.write_bytes(b"wrong bytes")
+    monkeypatch.setattr(artifacts, "_download", fake)
+    with pytest.raises(artifacts.ArtifactMissing):
+        await artifacts.ensure_artifact(name)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_artifact_sha256_match_cached(tmp_path, monkeypatch):
+    import hashlib
+    monkeypatch.setattr(artifacts._settings, "ARTIFACT_CACHE_DIR", str(tmp_path))
+    name = "selkies-2.3.0-x86_64-linux-gnu.tar.gz"
+    monkeypatch.setitem(artifacts.ARTIFACT_SHA256, name, hashlib.sha256(b"ok").hexdigest())
+
+    async def fake(url, dest):
+        dest.write_bytes(b"ok")
+    monkeypatch.setattr(artifacts, "_download", fake)
+    assert (await artifacts.ensure_artifact(name)).read_bytes() == b"ok"
+
+
+def test_web_carrier_is_prebuilt():
+    assert artifacts.ARTIFACTS["selkies-web-2.3.0-styx1.tar.gz"] is None

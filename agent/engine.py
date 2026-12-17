@@ -15,8 +15,11 @@ import sys
 import time
 from pathlib import Path
 
+import engine_rs
 import health
 import shallow_pipe
+from stream_override import apply_stream_override
+from xgeom import query_display_geometry  # noqa: F401  (re-export; tests patch engine.query_display_geometry)
 
 HOME = Path.home()
 DRI_DIR = "/dev/dri"
@@ -118,31 +121,6 @@ def hw_encoders(node: str) -> tuple:
             out = ""
         _HW_ENCODERS[node] = parse_vainfo_encoders(out) or _probe_nvenc()
     return _HW_ENCODERS[node]
-
-
-def query_display_geometry(display: str, xauthority: str | None) -> tuple[int, int]:
-    """Screen size of a live X display, via the venv's python-xlib.
-
-    Xlib reads XAUTHORITY from the process env at connect time; set it only
-    for the duration of the query so the supervisor's env stays clean.
-    """
-    from Xlib import display as xdisplay  # venv dep of selkies
-    saved = os.environ.get("XAUTHORITY")
-    if xauthority:
-        os.environ["XAUTHORITY"] = xauthority
-    try:
-        d = xdisplay.Display(display)
-        try:
-            s = d.screen()
-            return s.width_in_pixels, s.height_in_pixels
-        finally:
-            d.close()
-    finally:
-        if xauthority:
-            if saved is None:
-                os.environ.pop("XAUTHORITY", None)
-            else:
-                os.environ["XAUTHORITY"] = saved
 
 
 def resolve_monitor_source() -> str:
@@ -311,23 +289,6 @@ SEAT_CLIPBOARD = {
 }
 
 
-STREAM_OVERRIDE = HOME / ".local/share/styx-agent/stream-override.json"
-
-
-def apply_stream_override(argv: list, path: Path = STREAM_OVERRIDE) -> list:
-    """argv plus the selkies flags in `path` ({"args": [...]}), which win as
-    argparse keeps the last value. The stream A/B harness swaps encoder and
-    bitrate this way and restarts only selkies, so the seat survives.
-    ponytail: dev/harness hook; production settings still come from the portal."""
-    try:
-        extra = json.loads(path.read_text()).get("args", [])
-    except (OSError, ValueError, AttributeError):
-        return argv
-    if not isinstance(extra, list) or not all(isinstance(a, str) for a in extra):
-        return argv
-    return argv + extra
-
-
 def packaged_web_root() -> str:
     """selkies' web client inside the installed package, found without importing it."""
     spec = importlib.util.find_spec("selkies")
@@ -490,7 +451,7 @@ def build_selkies_cmd(cfg: dict, internal_port: int,
         cmd.append(f"--audio-device-name={monitor}")
     else:
         env["SELKIES_AUDIO_ENABLED"] = "false"
-    return cmd, env
+    return engine_rs.launch(cfg, cmd, env, install, seat)
 
 
 if __name__ == "__main__":

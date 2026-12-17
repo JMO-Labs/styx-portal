@@ -189,3 +189,21 @@ async def test_too_old_agent_409_and_skipped(admin_client, client, session):
     assert r.json()["requested"] == 0
     await _auto_on()
     assert (await _hb(client, "old"))["update"] is None
+
+
+def test_manifest_lists_rs_engine(tmp_path, monkeypatch):
+    import app.services.workstations as sw
+    (tmp_path / "enroll.sh").write_text(
+        "SELKIES_RS=2.3.0\nSELKIES_WEB=2.3.0-styx1\npip install selkies==2.2.1\n")
+    monkeypatch.setattr(sw, "agent_dir", lambda: tmp_path)
+    monkeypatch.setattr(sw, "get_latest_agent_version", lambda *a: "1.0.0")
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(sw._settings, "ARTIFACT_CACHE_DIR", str(cache))
+    d = sw.build_update_manifest()["deps"]
+    # carrier not built on the server: never ask agents for it (every later
+    # update would otherwise escalate to a full reinstall)
+    assert "selkies-web" not in d
+    assert d["selkies-rs"] == "2.3.0" and d["selkies"] == "2.2.1"
+    (cache / "selkies-web-2.3.0-styx1.tar.gz").write_bytes(b"x")
+    assert sw.build_update_manifest()["deps"]["selkies-web"] == "2.3.0-styx1"

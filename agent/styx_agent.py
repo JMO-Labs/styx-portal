@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -35,6 +36,7 @@ import seat_scopes  # noqa: E402
 import seat_thumb  # noqa: E402
 import refit  # noqa: E402
 import engine  # noqa: E402  (installed next to this file by enroll.sh)
+import engine_rs  # noqa: E402
 import seat_gnome  # noqa: E402
 import seat_labwc  # noqa: E402
 from portal_api import api, check_pin  # noqa: E402
@@ -46,7 +48,7 @@ from seat_gnome import Escalation, pick_seat_shell  # noqa: E402
 from agent_procs import (  # noqa: E402
     apply_portal_restart, parse_fps,
     FRAME_START_TIMEOUT_S, _restart_engine, _terminate,
-    _check, build_gateway_cmd, drop_clients, settings_restart_keys,  # noqa: F401
+    _check, build_gateway_cmd, disconnect_msg, drop_clients, settings_restart_keys,  # noqa: F401
     viewers_connected, merge_pending, must_apply_now, restart_plan,
     cut_stream, kill_requested, sleep_or_kill, deferred_apply_stop,
     sync_stream_mode, clear_stream_mode_on_portal_change)
@@ -57,7 +59,9 @@ def health_payload(cfg: dict, selkies_alive: bool, gateway_alive: bool,
                    degraded: bool = False, seat_x11: str = "") -> dict:
     return {
         "mode": cfg.get("mode", "mirror"),
-        "engine": "pixelflux",
+        "engine": ("selkies-rs 2.3.0"
+                   if engine_rs.effective_engine(cfg, Path(cfg["install_dir"])) == "rs"
+                   else "pixelflux"),
         "agent_version": AGENT_VERSION,
         "dri_node": engine.pick_dri_node(),
         "selkies_alive": selkies_alive,
@@ -118,6 +122,14 @@ def run(cfg: dict) -> int:
     last_error: str | None = None
     internal_port = engine.pick_free_port()
     port_file = INSTALL_DIR / "selkies-port"   # gateway reads it per request
+    # Engine of the running selkies + gateway. A pushed flip waits for the
+    # deferred full restart, so crash restarts, the standby and refit
+    # promotions never mix engines under one gateway/page.
+    live_engine = engine_rs.selected(cfg)
+
+    def run_cfg() -> dict:
+        return {**cfg, "stream_settings": {**(cfg.get("stream_settings") or {}),
+                                           "engine": live_engine}}
 
     def publish_port(why: str = "") -> None:
         """<install>/selkies-port = the port of the live selkies. Re-published
@@ -145,7 +157,7 @@ def run(cfg: dict) -> int:
             return None
         port = engine.pick_free_port()
         try:
-            cmd, env = engine.build_selkies_cmd(cfg, port, gseat.info())
+            cmd, env = engine.build_selkies_cmd(run_cfg(), port, gseat.info())
         except Exception as e:
             print(f"standby selkies not started: {e}", flush=True)
             return None
@@ -212,9 +224,11 @@ def run(cfg: dict) -> int:
             return None
         try:
             cmd, env = engine.build_selkies_cmd(
-                cfg, internal_port, gseat.info() if gseat else None)
+                run_cfg(), internal_port, gseat.info() if gseat else None)
         except Exception as e:
             last_error = f"engine setup failed: {e}"
+            print(f"selkies not started: {last_error}", flush=True)
+            traceback.print_exc(file=sys.stdout)
             return None
         if labwc:
             try:
@@ -271,6 +285,8 @@ def run(cfg: dict) -> int:
                 break
             keys_now, pending = restart_plan(
                 pending, apply_now, viewers_connected(gw_state_path(cfg)))
+            if "selkies" in keys_now:          # full restart: engine may flip now
+                live_engine = engine_rs.selected(cfg)
             for key in keys_now:
                 if key in procs:
                     _terminate(procs[key])
@@ -299,7 +315,7 @@ def run(cfg: dict) -> int:
             procs["selkies"] = start_selkies()
             if procs["selkies"] is not None:
                 procs["selkies"].styx_port = internal_port
-            publish_port("selkies started")
+                publish_port("selkies started")
         elif gseat:
             publish_port("heal")
         stream_mode = sync_stream_mode(gw_state_path(cfg), procs, stream_mode)
@@ -308,7 +324,7 @@ def run(cfg: dict) -> int:
             procs["standby"] = spawn_standby()
         if procs["gateway"] is None or procs["gateway"].poll() is not None:
             cmd, env = build_gateway_cmd(
-                cfg, internal_port, str(INSTALL_DIR) if gseat else "")
+                run_cfg(), internal_port, str(INSTALL_DIR) if gseat else "")
             procs["gateway"] = subprocess.Popen(cmd, env=env,
                                                 stdout=gateway_log,
                                                 stderr=gateway_log)
@@ -365,7 +381,7 @@ def run(cfg: dict) -> int:
                 "status": "online" if selkies_ok and gateway_ok else "error",
                 "last_error": last_error,
                 "health": health_payload(
-                    cfg, selkies_ok, gateway_ok, shell_kind,
+                    run_cfg(), selkies_ok, gateway_ok, shell_kind,
                     gseat.restarts if gseat else 0, degraded,
                     gseat.info()["x11"] if gseat else ""),
             })
@@ -381,8 +397,7 @@ def run(cfg: dict) -> int:
             gseat and seat_thumb.on_heartbeat(cfg)
             gseat and seat_scopes.sweep()
             if hb.get("disconnect_clients"):
-                print("server requested client disconnect (logout); "
-                      "restarting gateway", flush=True)
+                print(disconnect_msg(hb), flush=True)
                 drop_clients(procs)
             if hb["stream_settings"] != cfg["stream_settings"]:
                 old_ss = cfg["stream_settings"]
@@ -438,6 +453,29 @@ def run(cfg: dict) -> int:
 
 
 # --- Diagnostics -----------------------------------------------------------
+def _seat_x11_check(cfg: dict, install: Path) -> None:
+    """Advisory: a GNOME seat without Xwayland has no clipboard on the 2.3 engine."""
+    ss = cfg.get("stream_settings") or {}
+    if (cfg.get("mode") != "seat" or ss.get("seat_shell", "gnome") != "gnome"
+            or not seat_gnome.gnome_available()[0]
+            or engine_rs.effective_engine(cfg, install) != "rs"):
+        return
+    why = ""
+    if ss.get("seat_x11") == "off":
+        why = "seat_x11 setting is off: set it back to auto"
+    else:
+        try:
+            marked = (install / "seat-no-x11").read_text().strip()
+        except OSError:
+            return
+        if marked == seat_gnome.gnome_version() + "|eager":
+            why = ("seat-no-x11 marker (earlier Xwayland deadlock): delete "
+                   f"{install / 'seat-no-x11'} to retry Xwayland; the agent falls "
+                   "back again by itself if the deadlock returns")
+    if why:
+        _check("seat X11 off: no clipboard on the 2.3 engine", False, why)
+
+
 def doctor(cfg: dict) -> int:
     print("styx-agent doctor:")
     ok = True
@@ -445,7 +483,15 @@ def doctor(cfg: dict) -> int:
     install = Path(cfg["install_dir"])
     ok &= _check("venv present", (install / "venv/bin/python").exists())
     ok &= _check("selkies 2.x installed", (install / "venv/bin/selkies").exists())
+    if engine_rs.selected(cfg) == "rs":
+        rs = engine_rs.effective_engine(cfg, install) == "rs"
+        ok &= _check("selkies 2.3.0 binary", rs, "" if rs else
+                     f"rs selected, {engine_rs.BIN} unusable: running 2.2.1")
+        web = engine_rs.web_root(install) is not None
+        _check("selkies web carrier 2.3.0-styx1", web, "" if web else  # advisory
+               "missing: built-in 2.3.0 client (no reconnect cursor relock)")
     ok &= _check(f"mode: {cfg.get('mode', 'mirror')}", True)
+    _seat_x11_check(cfg, install)
     if cfg.get("mode") == "mirror":
         xa = engine._find_xauthority(cfg)
         ok &= _check("XAUTHORITY found", xa is not None, xa or "none")

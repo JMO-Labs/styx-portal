@@ -150,6 +150,10 @@ _SPECS: list[SettingSpec] = [
           "Transport for workstation streams unless a workstation overrides it. WebRTC is lower latency; "
           "from networks that block peer-to-peer UDP it needs a TURN relay (below).", "enum",
           default="websockets", choices=("websockets", "webrtc")),
+    _spec("WORKSTATION_ENGINE", "webrtc", "Streaming engine",
+          "Streaming engine for workstations unless one overrides it: rs = Selkies 2.3 (Rust), "
+          "py = Selkies 2.2 (legacy Python).", "enum",
+          default="rs", choices=("rs", "py")),
     _spec("WORKSTATION_DEFAULT_ENCODER", "webrtc", "Default codec",
           "Preferred hardware codec for workstations that do not override it; others stay as fallbacks.",
           "enum", default="auto", choices=("auto", "av1", "hevc", "h264")),

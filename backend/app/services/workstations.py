@@ -142,6 +142,8 @@ AGENT_UPDATE_FILES = [
     ("agent_update.py", "agent_update.py"),
     ("agent_updater.py", "agent_updater.py"),
     ("engine.py", "engine.py"),
+    ("engine_rs.py", "engine_rs.py"),
+    ("stream_override.py", "stream_override.py"),
     ("gateway.py", "gateway.py"),
     ("gateway_html.py", "gateway_html.py"),
     ("gamemode.py", "gamemode.py"),
@@ -152,6 +154,7 @@ AGENT_UPDATE_FILES = [
     ("seat_gnome.py", "seat_gnome.py"),
     ("xwl_eager.py", "xwl_eager.py"),
     ("codecpref.py", "codecpref.py"),
+    ("xgeom.py", "xgeom.py"),
     ("seat_labwc.py", "seat_labwc.py"),
     ("health.py", "health.py"),
     ("refit.py", "refit.py"),
@@ -245,6 +248,7 @@ async def kick_unqualified(session, user_id: str | None = None, ws_id: str | Non
                 WorkstationAccess.user_id == u.id))).first()))
         if not ok:
             ws.disconnect_pending = True
+            ws.disconnect_reason = "access"
             await stream_sessions.close_session(session, "workstation", ws.id)
             ws.occupied_by = None
             ws.occupied_at = None
@@ -275,7 +279,15 @@ def build_update_manifest() -> dict:
     deps: dict[str, str] = {}
     enroll = d / "enroll.sh"
     if enroll.is_file():
-        deps = dict(re.findall(r"\b(selkies|pixelflux|pcmflux)==([\w.+]+)", enroll.read_text()))
+        text = enroll.read_text()
+        deps = dict(re.findall(r"\b(selkies|pixelflux|pcmflux)==([\w.+]+)", text))
+        for k, v in re.findall(r"^SELKIES_(RS|WEB)=([\w.+-]+)", text, re.M):
+            deps[f"selkies-{k.lower()}"] = v
+    # The web carrier is prebuilt (scripts/build_selkies_web.sh): list it only
+    # when this server can serve it, or every later update goes full reinstall.
+    web = deps.get("selkies-web")
+    if web and not (Path(_settings.ARTIFACT_CACHE_DIR) / f"selkies-web-{web}.tar.gz").is_file():
+        del deps["selkies-web"]
     return {"version": get_latest_agent_version(), "files": files, "deps": deps}
 
 

@@ -107,14 +107,17 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
             and isinstance(idle_s, (int, float)) and idle_s >= idle_timeout
             and not ws.idle_disconnect_sent):
         ws.disconnect_pending = True
+        ws.disconnect_reason = "idle"
         # Latch: don't re-issue until connections drop to 0. An idle browser
         # that auto-reconnects keeps conns > 0, so without this the gateway
         # would be told to restart every heartbeat (502 loop).
         ws.idle_disconnect_sent = True
     # One-shot disconnect: consume the flag set by logout teardown.
     disconnect = ws.disconnect_pending
+    reason = ws.disconnect_reason if disconnect else None
     if disconnect:
         ws.disconnect_pending = False
+        ws.disconnect_reason = None
     session.add(ws)
     await session.commit()
     if routes_dirty:
@@ -124,6 +127,7 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
         state="ok", stream_settings=effective_ss,
         heartbeat_interval_s=_settings.WORKSTATION_HEARTBEAT_S,
         disconnect_clients=disconnect,
+        disconnect_reason=reason,
         icon_etag=ws_icon.icon_etag(ws.icon, ws.name, ws.id),
         update=({"version": ws.update_target}
                 if ws.update_state == "requested"

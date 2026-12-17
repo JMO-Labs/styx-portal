@@ -1,5 +1,5 @@
 // Input-to-photon latency of the live seat stream, one run. Prints raw JSON (latstats.py derives the stats).
-//   STYX_USER=U STYX_PASS=P node latency.mjs --url=http://127.0.0.1:18443/ [--n=100]
+//   STYX_USER=U STYX_PASS=P node latency.mjs --url=http://127.0.0.1:18443/ [--n=100] [--fullscreen]
 // Per input (key F8, mouse button, pointer motion) and sample: t0 = performance.now() when the page
 // receives THAT input type (capture listener; Firefox's synthetic mousemoves do not start a key sample),
 // `dec` = first decoded VideoFrame, `pres` = first frame presented by the <video> sink
@@ -94,6 +94,9 @@ const page = await ctx.newPage();
 await page.goto(a.url);
 await page.waitForFunction(() => [...document.querySelectorAll('#videoStream, #stream, #videoCanvas')]
   .some(e => e.offsetWidth > 0 && getComputedStyle(e).display !== 'none'), null, { timeout: 30000 });
+if (a.fullscreen) {                                        // seat browser in app mode (parity harness): F11 it
+  await page.mouse.click(0.5 * VW, 0.5 * VH); await page.keyboard.press('F11'); await sleep(1500);
+}
 let sink = await page.evaluate(() => window.__startPresent());
 await sleep(4000);                                         // first frames + paint-over
 if (sink === 'video' && !(await page.evaluate(() => window.__nPres))) {

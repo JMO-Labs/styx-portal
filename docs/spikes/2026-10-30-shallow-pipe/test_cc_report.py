@@ -25,3 +25,11 @@ def test_summarize():
 
 def test_summarize_empty():
     assert cc_report.summarize([])["ticks"] == 0
+
+
+def test_rs_lines_have_no_ticks():
+    """selkies 2.3 (rs) logs the ramp start and no STYX-CC ticks (real line from GAME-01, 2026-12-05)."""
+    rs = ["11:55:28 INFO:ws:Congestion control[primary]: starting at 4000 kbps, climbing to its target"]
+    s = cc_report.summarize(rs)
+    assert s["cc_start_kbps"] == 4000 and s["ticks"] == 0
+    assert cc_report.summarize(LINES)["cc_start_kbps"] is None

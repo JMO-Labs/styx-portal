@@ -47,9 +47,17 @@ def current_version(install_dir: Path) -> str:
     return m.group(1) if m else ""
 
 
+_ENGINE_PROBE = {"selkies-rs": "engines/selkies-{v}/bin/selkies",
+                 "selkies-web": "engines/selkies-web-{v}/index.html"}
+
+
 def deps_missing(install_dir: Path, deps: dict) -> list[str]:
-    return [n for n, v in deps.items() if not glob.glob(
-        f"{install_dir}/venv/lib/python*/site-packages/{n}-{v}.dist-info")]
+    def have(n: str, v: str) -> bool:
+        if n in _ENGINE_PROBE:
+            return (Path(install_dir) / _ENGINE_PROBE[n].format(v=v)).is_file()
+        return bool(glob.glob(
+            f"{install_dir}/venv/lib/python*/site-packages/{n}-{v}.dist-info"))
+    return [n for n, v in deps.items() if not have(n, v)]
 
 
 def download(cfg: dict, manifest: dict, staging: Path) -> None:

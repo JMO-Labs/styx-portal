@@ -1,9 +1,9 @@
 import type { Workstation } from "@/api/client";
 import {
-  CODECS, CODEC_LABEL, FPS_CHOICES, TRANSPORT_LABEL, current, setField, type Field, type WsEdits,
+  CODECS, CODEC_LABEL, ENGINE_LABEL, FPS_CHOICES, TRANSPORT_LABEL, current, setField, type Field, type WsEdits,
 } from "./streaming-overrides";
 
-type Props = { workstations: Workstation[]; edits: WsEdits; defaults: { transport: string; encoder: string; framerate: number }; disabled: boolean; onEdits: (e: WsEdits) => void };
+type Props = { workstations: Workstation[]; edits: WsEdits; defaults: { transport: string; engine: string; encoder: string; framerate: number }; disabled: boolean; onEdits: (e: WsEdits) => void };
 
 function live(ws: Workstation) {
   if (ws.in_use) return <><span className="sdot use" />Streaming{ws.in_use_by ? `, ${ws.in_use_by}` : ""}</>;
@@ -15,7 +15,7 @@ export function StreamingWsTable({ workstations, edits, defaults, disabled, onEd
   if (workstations.length === 0) return <p className="text-sm text-muted-foreground">No workstations enrolled yet.</p>;
   return (
     <table className="dense full ws-table">
-      <thead><tr><th>Workstation</th><th>Connection</th><th>Codec</th><th>Frame rate</th><th>Max bitrate</th><th>Streaming now</th></tr></thead>
+      <thead><tr><th>Workstation</th><th>Engine</th><th>Connection</th><th>Codec</th><th>Frame rate</th><th>Max bitrate</th><th>Streaming now</th></tr></thead>
       <tbody>
         {workstations.map((ws) => {
           const val = (f: Field) => current(ws, edits, f);
@@ -25,6 +25,13 @@ export function StreamingWsTable({ workstations, edits, defaults, disabled, onEd
           return (
             <tr key={ws.id}>
               <td><strong>{ws.name}</strong>{typeof gpu === "string" && <small>{gpu}</small>}</td>
+              <td>
+                <select aria-label={`${ws.name} engine`} className={val("engine") ? "override" : undefined} disabled={disabled}
+                  value={val("engine")} onChange={(e) => set("engine", e.target.value)}>
+                  <option value="">Default ({ENGINE_LABEL[defaults.engine] ?? defaults.engine})</option>
+                  {Object.entries(ENGINE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </td>
               <td>
                 <select aria-label={`${ws.name} connection`} className={val("transport") ? "override" : undefined} disabled={disabled}
                   value={val("transport")} onChange={(e) => set("transport", e.target.value)}>

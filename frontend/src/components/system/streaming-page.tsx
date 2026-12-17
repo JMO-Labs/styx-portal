@@ -15,6 +15,7 @@ import { editCount, mergedSettings, type WsEdits } from "./streaming-overrides";
 import { useAdminPoll } from "@/hooks/use-admin-poll";
 
 const TRANSPORTS = [["websockets", "WebSockets"], ["webrtc", "WebRTC"]] as const;
+const ENGINES = [["rs", "Selkies 2.3"], ["py", "Selkies 2.2 (legacy)"]] as const;
 const CODEC_OPTS = [["auto", "Auto"], ["av1", "AV1"], ["hevc", "HEVC"], ["h264", "H.264"]] as const;
 const FPS_OPTS = [30, 60, 120];
 const AFTER_SEGS = ["WORKSTATION_DEFAULT_BITRATE_KBPS", "WORKSTATION_DEFAULT_CRF", "WORKSTATION_DEFAULT_PAINT_OVER",
@@ -82,6 +83,7 @@ export function StreamingPage() {
     );
   };
   const transport = val("WORKSTATION_TRANSPORT") ?? "websockets";
+  const engine = val("WORKSTATION_ENGINE") ?? "rs";
   const encoder = val("WORKSTATION_DEFAULT_ENCODER") ?? "auto";
   const fps = Number(val("WORKSTATION_DEFAULT_FRAMERATE") ?? 60);
   const chg = (k: string) => (byKey[k] && isChanged(byKey[k], edits[k]) ? " changed" : "");
@@ -92,6 +94,10 @@ export function StreamingPage() {
       <div className="groups">
         <fieldset className="grp">
           <legend>Defaults for every workstation</legend>
+          {byKey.WORKSTATION_ENGINE && (
+            <div className={`row wide${chg("WORKSTATION_ENGINE")}`}><span>Engine</span>
+              <Seg label="Engine" value={engine as "rs"} options={ENGINES} disabled={save.isPending} onChange={(v) => stage("WORKSTATION_ENGINE", v)} /></div>
+          )}
           <div className={`row wide${isChanged(byKey.WORKSTATION_TRANSPORT as Setting, edits.WORKSTATION_TRANSPORT) ? " changed" : ""}`}>
             <span>Connection</span>
             <Seg label="Connection" value={transport as "webrtc"} options={TRANSPORTS} disabled={save.isPending} onChange={(v) => stage("WORKSTATION_TRANSPORT", v)} />
@@ -110,7 +116,7 @@ export function StreamingPage() {
           onProvider={(v) => stage("WEBRTC_TURN_PROVIDER", v)} onToken={(v) => stage("CLOUDFLARE_TURN_API_TOKEN", v)} field={field} />
       </div>
       <div className="mt-[26px]"><SectionHead title="Per workstation" note="Highlighted values override the defaults" /></div>
-      <StreamingWsTable workstations={workstations} edits={wsEdits} defaults={{ transport, encoder, framerate: fps }} disabled={save.isPending} onEdits={setWsEdits} />
+      <StreamingWsTable workstations={workstations} edits={wsEdits} defaults={{ transport, engine, encoder, framerate: fps }} disabled={save.isPending} onEdits={setWsEdits} />
       <SavePill count={dirty} saving={save.isPending} onSave={() => save.mutate()} onDiscard={() => { setEdits({}); setWsEdits({}); }} />
     </>
   );

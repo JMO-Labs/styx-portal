@@ -73,6 +73,7 @@ async def test_logout_end_session_frees_and_flags(admin_client, session):
     assert r.status_code == 200
     await session.refresh(ws)
     assert ws.disconnect_pending is True
+    assert ws.disconnect_reason == "logout"
     assert ws.occupied_by is None
     assert ws.active_connections == 0
     # refresh token revoked too — user is genuinely logged out

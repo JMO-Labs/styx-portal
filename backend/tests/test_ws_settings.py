@@ -57,3 +57,22 @@ def test_removed_cursor_setting_row_is_ignored():
 def test_seat_x11_whitelist():
     assert resolve_stream_settings({"seat_x11": "off"}, SYS, "0.5.0")["seat_x11"] == "off"
     assert resolve_stream_settings({"seat_x11": "bogus"}, SYS, "0.5.0")["seat_x11"] == "auto"
+
+
+def test_engine_defaults_to_rs():
+    assert resolve_stream_settings({}, SYS, "0.5.0")["engine"] == "rs"
+
+
+def test_engine_system_default_py():
+    eff = resolve_stream_settings({}, {**SYS, "WORKSTATION_ENGINE": "py"}, "0.5.0")
+    assert eff["engine"] == "py"
+
+
+def test_engine_workstation_override_wins():
+    eff = resolve_stream_settings({"engine": "py"}, {**SYS, "WORKSTATION_ENGINE": "rs"}, "0.5.0")
+    assert eff["engine"] == "py"
+
+
+def test_engine_bad_value_falls_back():
+    eff = resolve_stream_settings({"engine": "x"}, {**SYS, "WORKSTATION_ENGINE": "py"}, "0.5.0")
+    assert eff["engine"] == "py"
