@@ -25,6 +25,8 @@ function parseHash(): { url: string | null; label: string } | null {
 }
 
 const PENDING_MS = 30_000;
+/** Fast connects hand off before this, so the screen never flashes; slow ones get the steps. */
+export const SHOW_AFTER_MS = 600;
 
 /** The Waves mark, flowing: shown only while a connection is actually in progress. */
 function FlowingMark() {
@@ -77,6 +79,9 @@ export function ConnectingPage() {
 
   useEffect(() => { if (target?.url) window.location.replace(target.url); }, [target]);
 
+  const [show, setShow] = useState(false);
+  useEffect(() => { const t = window.setTimeout(() => setShow(true), SHOW_AFTER_MS); return () => window.clearTimeout(t); }, []);
+
   return (
     <div className="fixed inset-0 grid place-items-center bg-background text-foreground">
       {!target ? (
@@ -86,6 +91,8 @@ export function ConnectingPage() {
           <p>This connection didn&apos;t start.</p>
           <Button variant="outline" onClick={() => window.close()}>Close</Button>
         </div>
+      ) : !show ? (
+        <span role="status" className="sr-only">{target.label || "Connecting…"}</span>
       ) : (
         <div role="status" className="grid w-[300px] gap-6">
           <FlowingMark />
