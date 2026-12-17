@@ -127,6 +127,7 @@ export type SetupPreflight = {
 };
 
 import { singleFlight } from "./single-flight";
+import { refreshOutcome, reloadOnce, type RefreshOutcome } from "./refresh-outcome";
 
 export type SettingValue = number | boolean | string | null;
 export type Setting = {
@@ -201,7 +202,7 @@ function getCookie(name: string): string | null {
 // Spend the long-lived refresh token to mint a fresh access token. Coalesced:
 // a burst of polls all hitting 401 at once shares ONE refresh, so we never
 // replay a rotated token and trip the backend's RFC 9700 family revocation.
-const silentRefresh = singleFlight(async (): Promise<boolean> => {
+const silentRefresh = singleFlight(async (): Promise<RefreshOutcome> => {
   const csrf = getCookie("csrf_token");
   const res = await fetch(`${BASE}/auth/refresh`, {
     method: "POST",
@@ -209,7 +210,7 @@ const silentRefresh = singleFlight(async (): Promise<boolean> => {
     // X-Styx-Client: in Focus mode /api belongs to the app without it.
     headers: { "X-Styx-Client": "1", ...(csrf !== null ? { "X-CSRF-Token": csrf } : {}) },
   });
-  return res.ok;
+  return refreshOutcome(res);
 });
 
 async function request<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
@@ -232,8 +233,11 @@ async function request<T>(path: string, init?: RequestInit, retried = false): Pr
     // Access token expired (e.g. the user was busy in the streaming window and
     // this tab sat idle past the 15-min TTL). Try one silent refresh + retry
     // before giving up — only bounce to /login if the refresh itself fails.
-    if (!retried && (await silentRefresh())) {
-      return request<T>(path, init, true);
+    const outcome = retried ? "denied" : await silentRefresh();
+    if (outcome === "ok") return request<T>(path, init, true);
+    if (outcome === "blocked" && reloadOnce()) {
+      window.location.reload();
+      throw new Error("Reloading");
     }
     window.location.href = expiredLoginUrl(window.location.pathname, window.location.search);
     throw new Error("Unauthorized");

@@ -78,7 +78,7 @@ Agent 0.10.0 moved to Selkies 2.2. **Rebuild the wheelhouse before upgrading age
 
 Rerun this after portal upgrades to sync agent versions.
 
-Agent 1.0.0 adds the selkies 2.3.0 engine. Two more artifacts:
+Agent 1.0.1 adds the selkies 2.3.0 engine. Two more artifacts:
 
 - `selkies-2.3.0-x86_64-linux-gnu.tar.gz`: the upstream release binary. The server downloads it from GitHub (sha256-pinned) on the first enroll or update request, so it **needs GitHub egress**. On an egress-restricted server, pre-seed it: download the release tarball, check it against the release's `SHA256SUMS`, and place it in `ARTIFACT_CACHE_DIR`. Without it enrollment fails with E05.
 - `selkies-web-2.3.0-styx1.tar.gz`: the web client carrier. **Build it before each release**: `scripts/build_selkies_web.sh <selkies checkout with PR #694>` writes it to `ARTIFACT_CACHE_DIR` (default `./data/artifacts`); copy it into the server's cache (for k3s, the artifact volume). It is optional: until it is there, agents use selkies' built-in client (no reconnect cursor relock) and the update manifest does not ask for it.
@@ -295,7 +295,7 @@ The selkies sidebar display controls work on the seat:
 - **UI scaling / HiDPI:** switches the seat between GNOME scale 1 and 2 without restarting the stream.
 - **Ownership:** the connected controller owns the seat size (selkies allows one controller; a new one replaces the old). Shared viewers (`#shared` links) watch at the controller's size.
 - **Admin defaults:** the workstation's stream settings (framerate, CRF, etc.) are defaults that viewers can change from the panel. Bitrate is a ceiling: the admin value is the default and the maximum; viewers may lower it (floor 1000 kbps). Codec and CPU encode are locked.
-- **Engine:** `Selkies 2.3` (default, agent 1.0.0+) or `Selkies 2.2 (legacy)`, set system-wide or per workstation under **Stream settings**. The 2.2.1 venv stays installed as the rollback; an engine change restarts selkies and the gateway once no viewer is connected; the seat and its apps keep running.
+- **Engine:** `Selkies 2.3` (default, agent 1.0.1+) or `Selkies 2.2 (legacy)`, set system-wide or per workstation under **Stream settings**. The 2.2.1 venv stays installed as the rollback; an engine change restarts selkies and the gateway once no viewer is connected; the seat and its apps keep running.
 - **Transport:** the portal's transport is the default per workstation. A viewer can switch to WebRTC or WebSockets in the sidebar; the gateway handles both with refit, idle cuts and relay metering (agent 0.9.34+). Only the TURN budget being reached blocks WebRTC (the gateway answers 409 and the client falls back once). The choice is stored in a `stream-mode` file, so selkies restarts and the warm standby keep it (0.9.36); a portal transport change clears it.
 - **Gaming mode:** the gateway pins the seat at the viewer's screen resolution and ignores resizes while it is on, so the browser can hold pointer lock (0.9.33). Keyboard Lock diagnostics land in the gateway log as `gamemode diag:` lines (0.9.38).
 - **WebRTC codec:** a page shim picks a hardware-decoded codec in the browser's answer when the first offered one is software-decoded (0.9.39).

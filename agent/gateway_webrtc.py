@@ -22,7 +22,7 @@ from viewers import split_sub, split_vid
 
 FINAL_CODE = 4001       # idle/age cut; the client must not reconnect
 GRACE_S = 60.0          # a session keeps its age/idle clocks across a signaling reconnect
-HEARTBEAT_S = 30.0
+HEARTBEAT_S = 6.0       # reap proxy-cut sockets fast (see gateway.WS_HEARTBEAT_S)
 MAX_RELAY = 10**13      # sanity bound on a client-reported counter
 # Client-reported relay bytes are advisory (cost estimate only, never billing or
 # access): a credit can't exceed elapsed time at this bitrate plus a little slack.

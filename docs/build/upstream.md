@@ -13,7 +13,7 @@ in `docs/upstream/`, and carry a guarded runtime copy until upstream merges.
 
 ## Web client carrier (`2.3.0-styx1`)
 
-Agent 1.0.0 runs the selkies 2.3.0 release binary unchanged, but serves its web
+Agent 1.0.1 runs the selkies 2.3.0 release binary unchanged, but serves its web
 client from `selkies-web-2.3.0-styx1.tar.gz` (built by `scripts/build_selkies_web.sh`
 from a selkies checkout carrying selkies#694: the pointer lock comes back after a
 refit reconnect). #694 merged upstream on 2026-12-05, after the 2.3.0 tag. Drop the

@@ -76,8 +76,12 @@ SCALE_SETTLE_S = 0.5      # seat scale change -> selkies restart, once panel cli
 # a refit reconnect beats the standby promotion; land it on the new selkies
 REFIT_WAIT_S = 5.0
 REFIT_POLL_S = 0.02
-# pings keep a hidden tab's quiet socket alive through proxies that drop idle connections (~139 s)
-WS_HEARTBEAT_S = 30.0
+# pings keep a hidden tab's quiet socket alive through proxies that drop idle
+# connections (~139 s), and reap a socket a proxy cut without a close frame (a
+# Cloudflare challenge does): aiohttp closes it heartbeat * 1.5 after its last
+# frame. Until then it holds the seat and the returning tab gets BUSY_CODE, so
+# keep that inside the client's ~12 s of reconnect retries.
+WS_HEARTBEAT_S = 6.0
 
 
 def log(msg: str) -> None:
