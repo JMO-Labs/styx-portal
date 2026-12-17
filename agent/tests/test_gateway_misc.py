@@ -116,7 +116,7 @@ async def test_client_socket_uses_heartbeat(monkeypatch):
     finally:
         await client.close()
         await up.close()
-    assert gateway.WS_HEARTBEAT_S == 30.0
+    assert gateway.WS_HEARTBEAT_S <= 8.0   # dead socket reaped within client retries
     assert any(kw.get("heartbeat") == gateway.WS_HEARTBEAT_S for kw in seen)
 
 
