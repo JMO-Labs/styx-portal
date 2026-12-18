@@ -214,7 +214,11 @@ builder's call (tokio-based).
   styx-agent-<ver>-x64.msi`; the portal UI shows a PowerShell one-liner
   (elevated) for Windows next to the bash one for Linux. The script pins the
   CA, downloads the MSI, verifies its sha256, and runs msiexec with the
-  properties above. Admins can also download the MSI and run it by hand or
+  properties above.
+  The one-liner itself fetches `enroll.ps1` with the built-in `curl.exe`
+  (Schannel) and `--pinnedpubkey`, the same pin as Linux. A PowerShell
+  `ServerCertificateValidationCallback` scriptblock cannot be used: Windows
+  PowerShell 5.1 runs it on a thread without a runspace (verified on Win 11). Admins can also download the MSI and run it by hand or
   push it with Intune/GPO using the same properties.
 - Steps and error codes mirror `enroll.sh` (E01…), adapted.
 - Unsigned in phase 1: document the SmartScreen/Defender prompt.
