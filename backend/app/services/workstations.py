@@ -16,6 +16,7 @@ from app.services.settings_store import settings as _sys_settings
 _settings = Settings()
 
 ENROLL_SCRIPT_PATH = "/api/enroll/script"
+ENROLL_PS1_PATH = "/api/enroll/script.ps1"
 SELKIES_USER = "styx"
 
 _version_cache: dict[str, tuple[float, str]] = {}
@@ -127,9 +128,27 @@ def lan_ca_pin(lan_base: str) -> tuple[str | None, str | None, bool]:
     return f"sha256:{fp}", pubkey_pin, created
 
 
+def _windows_command(base: str, args: str, ca_pin: str | None) -> str:
+    """PowerShell one-liner for enroll.ps1. With a pin, the bootstrap fetch is
+    verified against the cert's SHA-256 (GetCertHashString is upper-case hex)."""
+    pre = ""
+    if ca_pin:
+        pin = ca_pin.removeprefix("sha256:").replace(":", "").upper()
+        pre = ("$p='" + pin + "';[Net.ServicePointManager]::"
+               "ServerCertificateValidationCallback="
+               "{param($s,$c)$c.GetCertHashString('SHA256') -eq $p};")
+        args += f" -CaPin {ca_pin}"
+    return ('powershell -NoProfile -ExecutionPolicy Bypass -Command "'
+            f"{pre}& ([scriptblock]::Create((irm {base}{ENROLL_PS1_PATH})))"
+            f' {args}"')
+
+
 def build_enroll_command(raw_token: str, base: str,
                          ca_pin: str | None = None,
-                         pubkey_pin: str | None = None) -> str:
+                         pubkey_pin: str | None = None,
+                         platform: str = "linux") -> str:
+    if platform == "windows":
+        return _windows_command(base, f"-Server {base} -Token {raw_token}", ca_pin)
     # --pinnedpubkey pins the server's public key so the bootstrap fetch is
     # MITM-safe over self-signed TLS; -k only skips CA-chain validation (the
     # cert is a self-signed root) — identity is still cryptographically
@@ -184,11 +203,14 @@ AGENT_UPDATE_FILES = [
 
 
 def build_update_command(base: str, *, ca_pin: str | None = None,
-                         pubkey_pin: str | None = None) -> str:
+                         pubkey_pin: str | None = None,
+                         platform: str = "linux") -> str:
     """Copy-paste one-liner that runs the full enroll-script upgrade
     (--upgrade): new venv/wheels/artifacts, previous install kept as .prev and
     restored on failure. No enrollment token needed. Reuses the enroll pin
     logic so pinned (LAN self-signed) installs stay pinned."""
+    if platform == "windows":
+        return _windows_command(base, f"-Upgrade -Server {base}", ca_pin)
     head = "curl -fsSL"
     if pubkey_pin:
         head += f" --pinnedpubkey '{pubkey_pin}' -k"

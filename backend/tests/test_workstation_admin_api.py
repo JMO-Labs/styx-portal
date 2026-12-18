@@ -420,3 +420,57 @@ async def test_webrtc_signaling_records_occupant(client, session):
     assert r.status_code == 200
     await session.refresh(ws)
     assert ws.occupied_by == user.id
+
+
+def test_windows_enroll_command_with_pin():
+    from app.services.workstations import build_enroll_command
+    cmd = build_enroll_command("T", "https://10.0.0.5", ca_pin="sha256:ab:CD", platform="windows")
+    assert cmd == ("powershell -NoProfile -ExecutionPolicy Bypass -Command \""
+                   "$p='ABCD';[Net.ServicePointManager]::ServerCertificateValidationCallback="
+                   "{param($s,$c)$c.GetCertHashString('SHA256') -eq $p};"
+                   "& ([scriptblock]::Create((irm https://10.0.0.5/api/enroll/script.ps1)))"
+                   " -Server https://10.0.0.5 -Token T -CaPin sha256:ab:CD\"")
+
+
+def test_windows_enroll_command_public_no_pin():
+    from app.services.workstations import build_enroll_command
+    cmd = build_enroll_command("T", "https://styx.example.com", platform="windows")
+    assert "ServerCertificateValidationCallback" not in cmd and "-CaPin" not in cmd
+    assert "-Token T" in cmd
+
+
+def test_windows_update_command():
+    from app.services.workstations import build_update_command
+    cmd = build_update_command("https://10.0.0.5", ca_pin="sha256:ab", platform="windows")
+    assert "-Upgrade -Server https://10.0.0.5" in cmd and "-Token" not in cmd
+    assert "script.ps1" in cmd and "$p='AB'" in cmd
+    pub = build_update_command("https://styx.example.com", platform="windows")
+    assert "ServerCertificateValidationCallback" not in pub
+
+
+@pytest.mark.asyncio
+async def test_mint_returns_windows_commands(admin_client, monkeypatch, tmp_path):
+    from app.services import workstations as ws_svc
+    from app.services import lan_tls
+    monkeypatch.setattr(ws_svc._settings, "SERVER_LAN_URL", "https://192.168.1.10")
+    monkeypatch.setattr(lan_tls._settings, "LAN_CERT_DIR", str(tmp_path))
+    body = (await admin_client.post("/api/workstations/enroll-tokens")).json()
+    assert "script.ps1" in body["windows_lan_command"]
+    assert "-Token " + body["token"] in body["windows_lan_command"]
+    assert "-CaPin sha256:" in body["windows_lan_command"]
+    assert "script.ps1" in body["windows_public_command"]
+    assert "-CaPin" not in body["windows_public_command"]
+
+
+@pytest.mark.asyncio
+async def test_update_command_matches_platform(admin_client, session):
+    from app.models import User
+    admin = (await session.exec(select(User).where(User.role == "admin"))).first()
+    ws = Workstation(name="w", subdomain="w", hostname="w", status="online", platform="windows",
+                     display_server="console", agent_version="0.1.0", created_by=admin.id)
+    session.add(ws)
+    await session.commit()
+    await session.refresh(ws)
+    body = (await admin_client.get(f"/api/workstations/{ws.id}/update-command")).json()
+    assert body["public_command"].startswith("powershell ")
+    assert "-Upgrade" in body["public_command"]

@@ -46,6 +46,17 @@ def _serve(filename: str) -> PlainTextResponse:
     return PlainTextResponse(path.read_text())
 
 
+@router.get("/script.ps1")
+async def script_ps1():
+    """Windows enroll script (agent-rs/enroll.ps1); 503 until it ships."""
+    path = _agent_dir().parent / "agent-rs" / "enroll.ps1"
+    if not path.is_file():
+        log.error("windows enroll script %s missing", path)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Enrollment files unavailable")
+    return PlainTextResponse(path.read_text())
+
+
 @router.get("/artifacts/{name}")
 async def artifact(name: str):
     from app.services.artifacts import ensure_artifact, is_served_artifact

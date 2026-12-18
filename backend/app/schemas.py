@@ -362,6 +362,8 @@ class EnrollTokenOut(BaseModel):
     expires_at: str
     lan_command: str | None        # None when no LAN URL configured or detected
     public_command: str
+    windows_lan_command: str | None = None
+    windows_public_command: str = ""
     lan_url_source: str            # env | detected | none
 
 

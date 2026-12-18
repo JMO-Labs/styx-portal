@@ -317,3 +317,15 @@ async def test_register_defaults_linux(admin_client, client, session):
     assert r.status_code == 201
     ws = (await session.exec(select(Workstation))).one()
     assert ws.platform == "linux"
+
+
+@pytest.mark.asyncio
+async def test_script_ps1_served(client, tmp_path, monkeypatch):
+    from app.routers import enroll
+    monkeypatch.setattr(enroll, "_agent_dir", lambda: tmp_path / "agent")
+    r = await client.get("/api/enroll/script.ps1")
+    assert r.status_code == 503
+    (tmp_path / "agent-rs").mkdir()
+    (tmp_path / "agent-rs" / "enroll.ps1").write_text("Write-Host hi")
+    r = await client.get("/api/enroll/script.ps1")
+    assert r.status_code == 200 and r.text == "Write-Host hi"

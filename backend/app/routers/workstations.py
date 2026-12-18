@@ -55,7 +55,7 @@ async def mint_enroll_token(request: Request,
     await session.commit()
     lan_base, lan_source = lan_enroll_url()
     public_base = f"https://{_settings.DOMAIN}"
-    lan_command = None
+    lan_command = win_lan_command = None
     if lan_base:
         pin, pubkey_pin, cert_created = lan_ca_pin(lan_base)
         if cert_created:
@@ -64,10 +64,13 @@ async def mint_enroll_token(request: Request,
             await refresh_routes_from_db(session)
         lan_command = build_enroll_command(
             raw, lan_base, ca_pin=pin, pubkey_pin=pubkey_pin)
+        win_lan_command = build_enroll_command(raw, lan_base, ca_pin=pin, platform="windows")
     return EnrollTokenOut(
         token=raw, expires_at=expires.isoformat(),
         lan_command=lan_command,
         public_command=build_enroll_command(raw, public_base),
+        windows_lan_command=win_lan_command,
+        windows_public_command=build_enroll_command(raw, public_base, platform="windows"),
         lan_url_source=lan_source)
 
 
@@ -112,12 +115,13 @@ async def update_command(ws_id: str,
     if lan_base:
         pin, pubkey_pin, _ = lan_ca_pin(lan_base)
         lan_command = build_update_command(
-            lan_base, ca_pin=pin, pubkey_pin=pubkey_pin)
+            lan_base, ca_pin=pin, pubkey_pin=pubkey_pin, platform=ws.platform)
     return WorkstationUpdateCommandOut(
         latest_version=get_latest_agent_version(ws.platform),
         current_version=ws.agent_version,
         lan_command=lan_command,
-        public_command=build_update_command(f"https://{_settings.DOMAIN}"),
+        public_command=build_update_command(
+            f"https://{_settings.DOMAIN}", platform=ws.platform),
         lan_url_source=lan_source)
 
 
