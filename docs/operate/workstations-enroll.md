@@ -422,6 +422,20 @@ Agent daemon startup, crashes, restarts.
 
 ---
 
+## Windows (preview)
+
+Pick the **Windows** tab in *Enroll a workstation*, then paste the one-liner into an
+**elevated PowerShell** on the PC. It downloads `enroll.ps1` from the portal and installs
+the Styx agent MSI.
+
+- The MSI is unsigned in this preview, so SmartScreen may warn; choose *More info → Run anyway*.
+- Windows agents have their own version stream (`0.x`) and update independently of Linux agents.
+- Privacy mode (on by default): physical monitors go dark and local input is blocked while you
+  stream; the PC locks when the stream ends. Toggle it per workstation under *Stream settings*.
+- Seat/X11 settings are Linux-only and are hidden for Windows machines.
+
+---
+
 ## Limits and Caveats
 
 - **No SSH tunneling:** Workstations must have direct LAN connectivity to `SERVER_LAN_URL`. Remote access requires a VPN or SSH tunnel set up outside the portal.
