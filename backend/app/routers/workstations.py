@@ -64,7 +64,8 @@ async def mint_enroll_token(request: Request,
             await refresh_routes_from_db(session)
         lan_command = build_enroll_command(
             raw, lan_base, ca_pin=pin, pubkey_pin=pubkey_pin)
-        win_lan_command = build_enroll_command(raw, lan_base, ca_pin=pin, platform="windows")
+        win_lan_command = build_enroll_command(
+            raw, lan_base, ca_pin=pin, pubkey_pin=pubkey_pin, platform="windows")
     return EnrollTokenOut(
         token=raw, expires_at=expires.isoformat(),
         lan_command=lan_command,

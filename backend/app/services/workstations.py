@@ -128,19 +128,22 @@ def lan_ca_pin(lan_base: str) -> tuple[str | None, str | None, bool]:
     return f"sha256:{fp}", pubkey_pin, created
 
 
-def _windows_command(base: str, args: str, ca_pin: str | None) -> str:
-    """PowerShell one-liner for enroll.ps1. With a pin, the bootstrap fetch is
-    verified against the cert's SHA-256 (GetCertHashString is upper-case hex)."""
-    pre = ""
+def _windows_command(base: str, args: str, ca_pin: str | None,
+                     pubkey_pin: str | None) -> str:
+    """Elevated-PowerShell line for enroll.ps1. Same trust model as Linux:
+    curl.exe (Schannel, built into Windows 10 1803+) pins the public key for
+    the bootstrap fetch, then the script re-verifies the cert via -CaPin.
+    A ServerCertificateValidationCallback scriptblock cannot be used: Windows
+    PowerShell 5.1 runs it on a thread without a runspace, so it always fails."""
+    head = "curl.exe -fsSL"
+    if pubkey_pin:
+        head += f" --pinnedpubkey '{pubkey_pin}' -k"
     if ca_pin:
-        pin = ca_pin.removeprefix("sha256:").replace(":", "").upper()
-        pre = ("$p='" + pin + "';[Net.ServicePointManager]::"
-               "ServerCertificateValidationCallback="
-               "{param($s,$c)$c.GetCertHashString('SHA256') -eq $p};")
         args += f" -CaPin {ca_pin}"
-    return ('powershell -NoProfile -ExecutionPolicy Bypass -Command "'
-            f"{pre}& ([scriptblock]::Create((irm {base}{ENROLL_PS1_PATH})))"
-            f' {args}"')
+    dest = '"$env:TEMP\\styx-enroll.ps1"'
+    return (f"{head} {base}{ENROLL_PS1_PATH} -o {dest}; "
+            "if ($LASTEXITCODE -eq 0) { & powershell -NoProfile -ExecutionPolicy Bypass "
+            f"-File {dest} {args} }}")
 
 
 def build_enroll_command(raw_token: str, base: str,
@@ -148,7 +151,7 @@ def build_enroll_command(raw_token: str, base: str,
                          pubkey_pin: str | None = None,
                          platform: str = "linux") -> str:
     if platform == "windows":
-        return _windows_command(base, f"-Server {base} -Token {raw_token}", ca_pin)
+        return _windows_command(base, f"-Server {base} -Token {raw_token}", ca_pin, pubkey_pin)
     # --pinnedpubkey pins the server's public key so the bootstrap fetch is
     # MITM-safe over self-signed TLS; -k only skips CA-chain validation (the
     # cert is a self-signed root) — identity is still cryptographically
@@ -210,7 +213,7 @@ def build_update_command(base: str, *, ca_pin: str | None = None,
     restored on failure. No enrollment token needed. Reuses the enroll pin
     logic so pinned (LAN self-signed) installs stay pinned."""
     if platform == "windows":
-        return _windows_command(base, f"-Upgrade -Server {base}", ca_pin)
+        return _windows_command(base, f"-Upgrade -Server {base}", ca_pin, pubkey_pin)
     head = "curl -fsSL"
     if pubkey_pin:
         head += f" --pinnedpubkey '{pubkey_pin}' -k"
