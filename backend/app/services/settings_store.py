@@ -169,6 +169,9 @@ _SPECS: list[SettingSpec] = [
           "Steadier latency in games; more bandwidth on a static desktop.", "bool", default=False),
     _spec("WORKSTATION_DEFAULT_FULLCOLOR", "webrtc", "Full colour text (4:4:4)",
           "Crisper text. On VA-API GPUs this falls back to software encoding.", "bool", default=False),
+    _spec("WORKSTATION_PRIVACY_MODE", "webrtc", "Windows privacy mode",
+          "Windows workstations: blank physical monitors and block local input while "
+          "streaming; the PC locks when the stream ends.", "bool", default=True),
     _spec("WEBRTC_TURN_PROVIDER", "webrtc", "TURN provider",
           "Relay for WebRTC when a direct connection is blocked. none = direct/STUN only; "
           "cloudflare = Cloudflare Realtime TURN (billed per GB, 1,000 GB/month free); "

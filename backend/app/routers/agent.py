@@ -93,7 +93,7 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
     sys_settings_dict = stream_sys_settings(_sys_settings)
     sys_settings_dict["TURN_OVER_BUDGET"] = await turn_over_budget(session)
     effective_ss = resolve_stream_settings(ws.stream_settings, sys_settings_dict,
-                                           ws.agent_version)
+                                           ws.agent_version, ws.platform)
     idle_timeout = effective_ss["idle_timeout_s"]
     idle_enabled = effective_ss["idle_timeout_enabled"]
     # Idle disconnect backstop: the agent reports seconds since the last

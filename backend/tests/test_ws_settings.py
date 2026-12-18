@@ -76,3 +76,26 @@ def test_engine_workstation_override_wins():
 def test_engine_bad_value_falls_back():
     eff = resolve_stream_settings({"engine": "x"}, {**SYS, "WORKSTATION_ENGINE": "py"}, "0.5.0")
     assert eff["engine"] == "py"
+
+
+def test_windows_drops_seat_and_engine_keys():
+    eff = resolve_stream_settings({"seat_shell": "gnome", "engine": "py"}, SYS, "0.1.0",
+                                  platform="windows")
+    assert not {"seat_shell", "seat_x11", "seat_width", "seat_height", "engine"} & eff.keys()
+
+
+def test_windows_privacy_mode_default_and_override():
+    assert resolve_stream_settings({}, SYS, "0.1.0", platform="windows")["privacy_mode"] is True
+    assert resolve_stream_settings({"privacy_mode": False}, SYS, "0.1.0",
+                                   platform="windows")["privacy_mode"] is False
+    sys_off = {**SYS, "WORKSTATION_PRIVACY_MODE": False}
+    assert resolve_stream_settings({}, sys_off, "0.1.0", platform="windows")["privacy_mode"] is False
+
+
+def test_windows_010_gets_stream_and_webrtc_keys():
+    eff = resolve_stream_settings({}, SYS, "0.1.0", platform="windows")
+    assert "encoder" in eff and "transport" in eff
+
+
+def test_linux_has_no_privacy_mode():
+    assert "privacy_mode" not in resolve_stream_settings({}, SYS, "1.0.1")
