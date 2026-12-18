@@ -129,7 +129,7 @@ def _out(ws: Workstation, allowed: list[str],
     return WorkstationOut(
         id=ws.id, name=ws.name, subdomain=ws.subdomain, hostname=ws.hostname,
         lan_ip=ws.lan_ip, port=ws.port, status=ws.status,
-        display_server=ws.display_server, gpu_info=ws.gpu_info,
+        platform=ws.platform, display_server=ws.display_server, gpu_info=ws.gpu_info,
         os_info=ws.os_info, agent_version=ws.agent_version,
         agent_outdated=bool(latest_version)
         and ws.agent_version not in ("", latest_version),

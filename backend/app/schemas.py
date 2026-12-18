@@ -2,7 +2,7 @@ import re
 import ipaddress
 from dataclasses import dataclass
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import Settings
 from app.schemas_stats import InviteOut, PendingInviteOut, RelayReason, TempPasswordOut  # noqa: F401  (re-export)
@@ -330,6 +330,7 @@ class WorkstationOut(BaseModel):
     lan_ip: str
     port: int
     status: str
+    platform: str = "linux"
     display_server: str
     gpu_info: dict[str, Any]
     os_info: dict[str, Any]
@@ -396,11 +397,15 @@ def _check_lan_ip(v: str) -> str:
     return v
 
 
+PLATFORMS = ("linux", "windows")
+
+
 class WorkstationRegisterRequest(BaseModel):
     token: str
     hostname: str = Field(min_length=1, max_length=255)
     lan_ip: str = Field(min_length=1, max_length=64)
-    display_server: str = "virtual"       # virtual (own desktop) | x11 | wayland
+    platform: str = "linux"               # linux | windows
+    display_server: str = "virtual"       # linux: virtual | x11 | wayland; windows: console
     gpu_info: dict[str, Any] = {}
     os_info: dict[str, Any] = {}
     agent_version: str = ""
@@ -411,12 +416,16 @@ class WorkstationRegisterRequest(BaseModel):
     def _valid_lan_ip(cls, v: str) -> str:
         return _check_lan_ip(v)
 
-    @field_validator("display_server")
-    @classmethod
-    def _valid_display(cls, v: str) -> str:
-        if v not in ("virtual", "x11", "wayland"):
+    @model_validator(mode="after")
+    def _valid_platform_display(self) -> "WorkstationRegisterRequest":
+        if self.platform not in PLATFORMS:
+            raise ValueError("platform must be 'linux' or 'windows'")
+        if self.platform == "windows":
+            if self.display_server != "console":
+                raise ValueError("display_server must be 'console' for windows")
+        elif self.display_server not in ("virtual", "x11", "wayland"):
             raise ValueError("display_server must be 'virtual', 'x11', or 'wayland'")
-        return v
+        return self
 
 
 class WorkstationRegisterResponse(BaseModel):

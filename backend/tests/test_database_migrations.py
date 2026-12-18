@@ -269,3 +269,15 @@ async def test_migrations_add_profile_and_gpu_columns():
     assert "profile_mount" in cols["service_templates"]
     assert {"profile_volume", "gpu", "notice"} <= cols["instances"]
     assert "allow_gpu" in cols["groups"]
+
+
+@pytest.mark.asyncio
+async def test_workstations_platform_backfills_linux():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.execute(sqlalchemy.text("CREATE TABLE workstations (id TEXT PRIMARY KEY)"))
+        await conn.execute(sqlalchemy.text("INSERT INTO workstations (id) VALUES ('w1')"))
+        await _run_migrations(conn)
+        plat = (await conn.execute(sqlalchemy.text(
+            "SELECT platform FROM workstations WHERE id='w1'"))).scalar()
+    assert plat == "linux"

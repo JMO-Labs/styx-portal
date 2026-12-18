@@ -283,3 +283,37 @@ def test_lan_enroll_url_none_in_k8s(monkeypatch):
     monkeypatch.setattr(ws_svc._settings, "ROUTE_BACKEND", "k8s")
     monkeypatch.setattr(ws_svc, "detect_lan_ip", lambda: "10.42.1.5")
     assert ws_svc.lan_enroll_url() == (None, "none")
+
+
+@pytest.mark.asyncio
+async def test_register_windows(admin_client, client, session):
+    raw = await _mint(session, await _admin_id(session))
+    r = await client.post("/api/enroll/register", json={
+        "token": raw, "hostname": "winbox", "lan_ip": "192.168.1.60",
+        "platform": "windows", "display_server": "console", "agent_version": "0.1.0"})
+    assert r.status_code == 201
+    ws = (await session.exec(select(Workstation))).one()
+    assert ws.platform == "windows" and ws.display_server == "console"
+    rows = (await admin_client.get("/api/workstations")).json()
+    assert rows[0]["platform"] == "windows"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform,display", [
+    ("windows", "x11"), ("linux", "console"), ("macos", "virtual")])
+async def test_register_rejects_bad_platform_display(admin_client, client, session, platform, display):
+    raw = await _mint(session, await _admin_id(session))
+    r = await client.post("/api/enroll/register", json={
+        "token": raw, "hostname": "bad", "lan_ip": "192.168.1.61",
+        "platform": platform, "display_server": display})
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_register_defaults_linux(admin_client, client, session):
+    raw = await _mint(session, await _admin_id(session))
+    r = await client.post("/api/enroll/register", json={
+        "token": raw, "hostname": "lin", "lan_ip": "192.168.1.62"})
+    assert r.status_code == 201
+    ws = (await session.exec(select(Workstation))).one()
+    assert ws.platform == "linux"

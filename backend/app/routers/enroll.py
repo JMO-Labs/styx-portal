@@ -83,7 +83,7 @@ async def register(body: WorkstationRegisterRequest, request: Request,
     ws = Workstation(
         name=body.hostname, subdomain=subdomain, hostname=body.hostname,
         lan_ip=body.lan_ip, port=body.port or _settings.WORKSTATION_DEFAULT_PORT,
-        display_server=body.display_server, gpu_info=body.gpu_info,
+        platform=body.platform, display_server=body.display_server, gpu_info=body.gpu_info,
         os_info=body.os_info, agent_version=body.agent_version,
         agent_token_hash=sha256_hex(agent_token),
         selkies_password_enc=encrypt_secret(selkies_password),
