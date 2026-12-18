@@ -8,6 +8,7 @@ Two kinds of artifacts:
 """
 import asyncio
 import hashlib
+import re
 from pathlib import Path
 
 import httpx
@@ -39,6 +40,17 @@ ARTIFACT_SHA256: dict[str, str] = {
 }
 
 
+_MSI_RE = re.compile(r"^styx-agent-\d+\.\d+\.\d+-x64\.msi$")
+
+
+def windows_msi_name(version: str) -> str:
+    return f"styx-agent-{version}-x64.msi"
+
+
+def is_served_artifact(name: str) -> bool:
+    return name in ARTIFACTS or bool(_MSI_RE.match(name))
+
+
 class ArtifactMissing(Exception):
     pass
 
@@ -53,12 +65,12 @@ async def _download(url: str, dest: Path) -> None:
 
 
 async def ensure_artifact(name: str) -> Path:
-    if name not in ARTIFACTS:
+    if not is_served_artifact(name):
         raise ArtifactMissing(f"Unknown artifact: {name!r}")
     dest = Path(_settings.ARTIFACT_CACHE_DIR) / name
     if dest.is_file() and dest.stat().st_size > 0:
         return dest
-    url = ARTIFACTS[name]
+    url = ARTIFACTS.get(name)  # MSIs are prebuilt: not in ARTIFACTS
     if url is None:
         raise ArtifactMissing(
             f"{name} not found in {_settings.ARTIFACT_CACHE_DIR}. Run "

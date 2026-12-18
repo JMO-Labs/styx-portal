@@ -21,11 +21,15 @@ SELKIES_USER = "styx"
 _version_cache: dict[str, tuple[float, str]] = {}
 
 
-def get_latest_agent_version(agent_dir: str | None = None) -> str:
-    """The AGENT_VERSION of the styx_agent.py this server serves — the build a
-    fresh enrollment would install. Cached per path+mtime. Empty when the file
-    is missing/unparseable (callers then flag nothing as outdated)."""
-    path = Path(agent_dir or _settings.AGENT_DIR) / "styx_agent.py"
+def get_latest_agent_version(platform: str = "linux", agent_dir: str | None = None) -> str:
+    """The agent version this server serves for a platform — the build a fresh
+    enrollment would install. Linux: AGENT_VERSION of styx_agent.py. Windows:
+    ARTIFACT_CACHE_DIR/styx-agent-windows.version. Cached per path+mtime. Empty
+    when missing/unparseable (callers then flag nothing as outdated)."""
+    if platform == "windows":
+        path = Path(_settings.ARTIFACT_CACHE_DIR) / "styx-agent-windows.version"
+    else:
+        path = Path(agent_dir or _settings.AGENT_DIR) / "styx_agent.py"
     try:
         mtime = path.stat().st_mtime
     except OSError:
@@ -33,8 +37,12 @@ def get_latest_agent_version(agent_dir: str | None = None) -> str:
     cached = _version_cache.get(str(path))
     if cached and cached[0] == mtime:
         return cached[1]
-    m = re.search(r'AGENT_VERSION\s*=\s*"([^"]+)"', path.read_text())
-    version = m.group(1) if m else ""
+    if platform == "windows":
+        lines = path.read_text().split()
+        version = lines[0] if lines else ""
+    else:
+        m = re.search(r'AGENT_VERSION\s*=\s*"([^"]+)"', path.read_text())
+        version = m.group(1) if m else ""
     _version_cache[str(path)] = (mtime, version)
     return version
 
@@ -265,8 +273,22 @@ def agent_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "agent"
 
 
-def build_update_manifest() -> dict:
+def _windows_manifest() -> dict:
+    from app.services.artifacts import windows_msi_name
+    version = get_latest_agent_version("windows")
+    files = []
+    msi = Path(_settings.ARTIFACT_CACHE_DIR) / windows_msi_name(version) if version else None
+    if msi and msi.is_file():
+        data = msi.read_bytes()
+        files.append({"remote": msi.name, "local": msi.name,
+                      "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+    return {"version": version, "files": files, "deps": {}}
+
+
+def build_update_manifest(platform: str = "linux") -> dict:
     """Files (sha256+size) and pinned deps an agent needs to self-update."""
+    if platform == "windows":
+        return _windows_manifest()
     d = agent_dir()
     files = []
     for remote, local in [*AGENT_UPDATE_FILES, ("uninstall", "uninstall.sh")]:
@@ -288,14 +310,17 @@ def build_update_manifest() -> dict:
     web = deps.get("selkies-web")
     if web and not (Path(_settings.ARTIFACT_CACHE_DIR) / f"selkies-web-{web}.tar.gz").is_file():
         del deps["selkies-web"]
-    return {"version": get_latest_agent_version(), "files": files, "deps": deps}
+    return {"version": get_latest_agent_version("linux"), "files": files, "deps": deps}
 
 
 MIN_SELF_UPDATE = (0, 9, 31)   # first agent that ships agent_updater.py
 
 
-def can_self_update(version: str) -> bool:
-    """Older agents have no updater: they need the one-liner once."""
+def can_self_update(version: str, platform: str = "linux") -> bool:
+    """Older agents have no updater: they need the one-liner once. The Windows
+    agent (own 0.x stream) always updates itself."""
+    if platform == "windows":
+        return True
     try:
         return tuple(int(x) for x in version.split(".")[:3]) >= MIN_SELF_UPDATE
     except ValueError:

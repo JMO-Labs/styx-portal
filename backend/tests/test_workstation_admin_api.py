@@ -290,13 +290,13 @@ def test_get_latest_agent_version_parses_served_file(tmp_path):
     from app.services.workstations import get_latest_agent_version, _version_cache
     _version_cache.clear()
     (tmp_path / "styx_agent.py").write_text('X = 1\nAGENT_VERSION = "0.9.3"\nY = 2\n')
-    assert get_latest_agent_version(str(tmp_path)) == "0.9.3"
+    assert get_latest_agent_version(agent_dir=str(tmp_path)) == "0.9.3"
 
 
 def test_get_latest_agent_version_missing_file_returns_empty(tmp_path):
     from app.services.workstations import get_latest_agent_version, _version_cache
     _version_cache.clear()
-    assert get_latest_agent_version(str(tmp_path / "nope")) == ""
+    assert get_latest_agent_version(agent_dir=str(tmp_path / "nope")) == ""
 
 
 @pytest.mark.asyncio
@@ -304,7 +304,7 @@ async def test_list_marks_outdated_agents(admin_client, session, monkeypatch):
     import app.routers.workstations as wr
     from app.models import User, Workstation
     from sqlmodel import select
-    monkeypatch.setattr(wr, "get_latest_agent_version", lambda: "0.4.2")
+    monkeypatch.setattr(wr, "get_latest_agent_version", lambda *a, **k: "0.4.2")
     admin = (await session.exec(select(User).where(User.role == "admin"))).first()
     for sub, ver in [("a", "0.4.1"), ("b", "0.4.2"), ("c", "")]:
         session.add(Workstation(name=sub, subdomain=sub, hostname=sub,
@@ -342,7 +342,7 @@ async def test_update_command_endpoint(admin_client, session, monkeypatch):
     import app.routers.workstations as wr
     from app.models import User, Workstation
     from sqlmodel import select
-    monkeypatch.setattr(wr, "get_latest_agent_version", lambda: "0.4.2")
+    monkeypatch.setattr(wr, "get_latest_agent_version", lambda *a, **k: "0.4.2")
     admin = (await session.exec(select(User).where(User.role == "admin"))).first()
     ws = Workstation(name="u", subdomain="u", hostname="u", status="online",
                      agent_version="0.4.1", created_by=admin.id)

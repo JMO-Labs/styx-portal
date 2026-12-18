@@ -15,7 +15,7 @@ from app.config import Settings
 from app.database import get_session
 from app.models import User, WorkstationEnrollmentToken, Workstation, WorkstationAccess
 from app.schemas import (
-    EnrollTokenOut, WorkstationAccessUpdate, WorkstationIconUpdate, WorkstationConnectOut, WorkstationOut,
+    PLATFORMS, EnrollTokenOut, WorkstationAccessUpdate, WorkstationIconUpdate, WorkstationConnectOut, WorkstationOut,
     WorkstationUpdate, WorkstationUpdateCommandOut,
 )
 from app.security.cookies import clean_cookie_header
@@ -114,7 +114,7 @@ async def update_command(ws_id: str,
         lan_command = build_update_command(
             lan_base, ca_pin=pin, pubkey_pin=pubkey_pin)
     return WorkstationUpdateCommandOut(
-        latest_version=get_latest_agent_version(),
+        latest_version=get_latest_agent_version(ws.platform),
         current_version=ws.agent_version,
         lan_command=lan_command,
         public_command=build_update_command(f"https://{_settings.DOMAIN}"),
@@ -169,10 +169,10 @@ async def _get_or_404(session, ws_id: str) -> Workstation:
 async def list_workstations(admin: User = Depends(require_admin),
                             session: AsyncSession = Depends(get_session)):
     rows = (await session.exec(select(Workstation))).all()
-    latest = get_latest_agent_version()
+    latest = {p: get_latest_agent_version(p) for p in PLATFORMS}
     return [_out(ws, await _allowed_ids(session, ws.id),
                  occupant=await _occupant(session, ws), viewer_id=admin.id,
-                 latest_version=latest)
+                 latest_version=latest.get(ws.platform, ""))
             for ws in rows]
 
 

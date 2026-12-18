@@ -61,14 +61,14 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
     if isinstance(ver, str) and ver:
         ws.agent_version = ver
     _apply_update_report(ws, body.health.get("update"))
-    latest = get_latest_agent_version()
+    latest = get_latest_agent_version(ws.platform)
     if (ws.update_target and ws.agent_version == ws.update_target
             and ws.update_state != "ok"):
         ws.update_state = "ok"
         ws.update_at = datetime.now(timezone.utc)
     elif (_sys_settings.get("AGENT_AUTO_UPDATE") and latest
             and ws.agent_version not in ("", latest)
-            and can_self_update(ws.agent_version)
+            and can_self_update(ws.agent_version, ws.platform)
             and not (ws.update_target == latest
                      and ws.update_state in ("requested", "updating", "rolled_back", "failed"))):
         request_agent_update(ws, latest)
@@ -149,7 +149,7 @@ def _apply_update_report(ws: Workstation, rep) -> None:
 
 @router.get("/update-manifest")
 async def update_manifest(ws: Workstation = Depends(get_agent_workstation)):
-    return build_update_manifest()
+    return build_update_manifest(ws.platform)
 
 
 @router.get("/icon")

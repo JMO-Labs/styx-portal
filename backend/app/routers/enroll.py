@@ -48,15 +48,16 @@ def _serve(filename: str) -> PlainTextResponse:
 
 @router.get("/artifacts/{name}")
 async def artifact(name: str):
-    from app.services.artifacts import ARTIFACTS, ensure_artifact
-    if name not in ARTIFACTS:
+    from app.services.artifacts import ensure_artifact, is_served_artifact
+    if not is_served_artifact(name):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No such artifact: {name}")
     try:
         path = await ensure_artifact(name)
     except Exception:   # detail (paths, exception class) goes to the log, not the caller
         log.warning("enroll artifact %s unavailable", name, exc_info=True)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Enrollment files unavailable")
-    return FileResponse(path, media_type="application/gzip", filename=name)
+    media = "application/x-msi" if name.endswith(".msi") else "application/gzip"
+    return FileResponse(path, media_type=media, filename=name)
 
 
 @router.post("/register", response_model=WorkstationRegisterResponse,
