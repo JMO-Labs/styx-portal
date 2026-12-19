@@ -61,6 +61,10 @@ pub trait Platform: Send + Sync + 'static {
     fn health_extra(&self) -> Map<String, Value>;
     /// Called by the gateway on `active_connections` 0→1 / 1→0.
     fn stream_active(&self, _active: bool) {}
+    /// The platform's own state directory, secured at start regardless of `--config`.
+    fn state_dir(&self) -> Option<PathBuf> {
+        None
+    }
     /// Make `dir` (state + secrets) private to the agent's owner. Windows applies a protected
     /// DACL; unix relies on per-file 0600 modes.
     fn secure_state_dir(&self, _dir: &Path) -> io::Result<()> {

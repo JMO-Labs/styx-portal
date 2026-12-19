@@ -60,6 +60,9 @@ impl Platform for WinPlatform {
     fn health_extra(&self) -> Map<String, Value> {
         Map::new()
     }
+    fn state_dir(&self) -> Option<PathBuf> {
+        Some(state_dir())
+    }
     fn secure_state_dir(&self, dir: &Path) -> io::Result<()> {
         crate::acl::secure_state_dir(dir)
     }

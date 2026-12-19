@@ -68,17 +68,29 @@ async fn wait_for_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// Own and lock the config's directory and the platform state dir before anything is read or
+/// written there. Fails closed: a state dir we cannot secure is not used.
+fn secure_dirs(config: &std::path::Path, p: &dyn Platform) -> Result<(), String> {
+    let dirs = config
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(PathBuf::from);
+    for d in dirs.into_iter().chain(p.state_dir()) {
+        p.secure_state_dir(&d)
+            .map_err(|e| format!("cannot secure {}: {e} — refusing to start", d.display()))?;
+    }
+    Ok(())
+}
+
 fn run(path: PathBuf, platform: Arc<dyn Platform>) -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    if let Ok(cfg) = Config::load(&path)
-        && !cfg.install_dir.as_os_str().is_empty()
-        && let Err(e) = platform.secure_state_dir(&cfg.install_dir)
-    {
-        tracing::warn!("cannot secure state dir {}: {e}", cfg.install_dir.display());
+    if let Err(e) = secure_dirs(&path, &*platform) {
+        eprintln!("{e}");
+        return ExitCode::from(1);
     }
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
