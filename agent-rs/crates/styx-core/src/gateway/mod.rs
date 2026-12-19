@@ -11,6 +11,7 @@ pub mod proxy;
 pub mod server;
 pub mod turn;
 pub mod viewers;
+pub mod webrtc;
 pub mod ws;
 
 pub use server::{GatewayHandle, Shared, spawn_gateway};

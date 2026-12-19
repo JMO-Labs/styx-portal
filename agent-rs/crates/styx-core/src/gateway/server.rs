@@ -33,6 +33,8 @@ pub struct GwRuntime {
     pub flushed: f64,
     /// Sub-display windows by owner vid, closed when the owner's last socket goes.
     pub subs: std::collections::HashMap<String, Vec<(u64, CancellationToken)>>,
+    /// WebRTC sessions by sid.
+    pub sessions: std::collections::HashMap<String, super::webrtc::Session>,
 }
 
 pub struct Shared {
@@ -245,8 +247,9 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
                 proxy::forward(&sh, req, &format!("/api/websockets{qs}")).await
             }
         }
-        "/api/webrtc/signaling/" if get => empty(501), // Task 9
-        "/styx/activity" | "/styx/refit" if post => empty(204), // Task 9
+        "/api/webrtc/signaling/" if get => super::webrtc::signaling(sh, req).await,
+        "/styx/activity" if post => super::webrtc::activity(&sh, req).await,
+        "/styx/refit" if post => super::webrtc::refit(req).await,
         "/styx/gamemode" if post => misc::gamemode(req).await,
         "/" if get => index_page(&sh).await,
         "/styx-favicon" if get => misc::favicon(&sh),

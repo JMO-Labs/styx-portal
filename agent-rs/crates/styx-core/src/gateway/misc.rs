@@ -22,6 +22,17 @@ pub fn favicon(sh: &Shared) -> Response {
         .unwrap()
 }
 
+/// `0 < round(w*dpr), round(h*dpr) <= 20000`.
+pub fn size_ok(d: &Value) -> bool {
+    let dpr = num(d.get("dpr")).unwrap_or(1.0);
+    match (num(d.get("w")), num(d.get("h"))) {
+        (Some(w), Some(h)) => [w * dpr, h * dpr]
+            .iter()
+            .all(|v| v.is_finite() && (1.0..=20000.0).contains(&v.round())),
+        _ => false,
+    }
+}
+
 fn num(v: Option<&Value>) -> Option<f64> {
     match v? {
         Value::Number(n) => n.as_f64(),
@@ -47,13 +58,7 @@ pub async fn gamemode(req: axum::extract::Request) -> Response {
     if d.get("diag").is_some_and(Value::is_object) {
         return empty(204);
     }
-    let dpr = num(d.get("dpr")).unwrap_or(1.0);
-    let ok = match (num(d.get("w")), num(d.get("h"))) {
-        (Some(w), Some(h)) => [w * dpr, h * dpr]
-            .iter()
-            .all(|v| v.is_finite() && (1.0..=20000.0).contains(&v.round())),
-        _ => false,
-    };
+    let ok = size_ok(&d);
     if ok {
         empty(204)
     } else {
