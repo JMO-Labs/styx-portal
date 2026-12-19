@@ -30,7 +30,8 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be x.y.z (got '$
 
 if (-not $SkipBuild) {
     Push-Location $root
-    try { cargo build --release -p styx-agent; if ($LASTEXITCODE) { throw 'cargo build failed' } } finally { Pop-Location }
+    $ErrorActionPreference = 'Continue'   # cargo logs to stderr
+    try { cargo build --release -p styx-agent; if ($LASTEXITCODE) { throw 'cargo build failed' } } finally { Pop-Location; $ErrorActionPreference = 'Stop' }
 }
 $exe = Join-Path $root 'target\release\styx-agent.exe'
 if (-not (Test-Path $exe)) { throw "missing $exe" }
