@@ -306,6 +306,7 @@ def _windows_manifest() -> dict:
     if msi and msi.is_file():
         data = msi.read_bytes()
         files.append({"remote": msi.name, "local": msi.name,
+                      "url": f"/api/enroll/artifacts/{msi.name}",
                       "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
     return {"version": version, "files": files, "deps": {}}
 

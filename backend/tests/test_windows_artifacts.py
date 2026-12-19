@@ -31,6 +31,7 @@ def test_windows_manifest_lists_msi(cache):
     m = build_update_manifest("windows")
     assert m == {"version": "0.1.2", "deps": {}, "files": [{
         "remote": "styx-agent-0.1.2-x64.msi", "local": "styx-agent-0.1.2-x64.msi",
+                 "url": "/api/enroll/artifacts/styx-agent-0.1.2-x64.msi",
         "sha256": hashlib.sha256(b"MSI").hexdigest(), "size": 3}]}
 
 

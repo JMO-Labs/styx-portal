@@ -732,7 +732,7 @@ Let `K = ("selkies","standby","shell","clipboard","gateway")`.
 
 1. **`lan_ip` never sent**: backend `WorkstationHeartbeatRequest.lan_ip` updates `ws.lan_ip` (and refreshes routes) but the Python heartbeat omits it (`styx_agent.py:380`); a DHCP change goes unreported. Rust agent may add it (validated `_check_lan_ip`).
 2. **`relay_reason` never sent** (always `"unknown"`); `status` is ignored by backend (always `online`); `last_error` is the only liveness-error carrier.
-3. **Windows update download path**: Windows manifest `remote` = MSI file name, but `agent_updater.download` fetches `/api/enroll/<remote>` and that router only serves the `_SERVED` allowlist (404 for an MSI); the MSI is served at `/api/enroll/artifacts/<name>` (`routers/enroll.py:60`). Rust updater must use the artifacts path (or the backend must be changed). Windows also always reports `can_self_update=True`.
+3. **Windows update download path** (resolved): Windows manifest entries carry `url` = `/api/enroll/artifacts/<msi>`; the Rust updater downloads `url` when present, else `/api/enroll/<remote>`. Windows always reports `can_self_update=True`.
 4. **`check_pin` with a bare-hex pin** raises `IndexError` (`ca_pin.split(":",1)[1]`); enroll strips an optional `sha256:` itself (`enroll.sh:145`).
 5. **Revoked + systemd `Restart=always`** would restart a revoked agent in a loop (agent exits 0); Rust service should stay idle or stop itself.
 6. **Heartbeat parse errors crash** the Python loop (`KeyError: "state"`, `JSONDecodeError`/`ValueError` not caught); treat as failed heartbeat instead.
