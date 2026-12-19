@@ -299,3 +299,18 @@ async fn engine_down_reports_error_status() {
             .starts_with("engine setup failed")
     );
 }
+
+#[tokio::test]
+async fn the_portal_hold_command_reaches_the_platform() {
+    let e = env().await;
+    let mut a = e.agent().await;
+    e.set_hb(&json!({"state":"ok","stream_settings":{},"hold":"release"}).to_string());
+    a.pass().await;
+    assert_eq!(
+        styx_core::platform::Platform::hold(&*e.platform),
+        Some("released")
+    );
+    e.set_hb(&json!({"state":"ok","stream_settings":{},"hold":"resume"}).to_string());
+    a.pass().await;
+    assert_eq!(styx_core::platform::Platform::hold(&*e.platform), None);
+}

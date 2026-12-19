@@ -241,6 +241,14 @@ impl Privacy {
         let _ = std::fs::remove_file(self.marker());
     }
 
+    /// End the session now, whatever the stream does (the console was taken back locally).
+    pub fn end_now(&self) {
+        let mut st = self.state();
+        if st.active || st.end_pending {
+            self.end(&mut st);
+        }
+    }
+
     /// Before the first engine start: undo a session a crash left behind. Lock first.
     pub fn recover(&self) {
         let (marker, record) = (self.marker().exists(), self.record().exists());

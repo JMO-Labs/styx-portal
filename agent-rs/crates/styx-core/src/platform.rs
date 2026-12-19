@@ -78,6 +78,15 @@ pub trait Platform: Send + Sync + 'static {
     /// Called by the gateway on `active_connections` 0→1 / 1→0, and with `false` when the
     /// gateway is torn down while viewers were connected. Must be idempotent.
     fn stream_active(&self, _active: bool) {}
+    /// Why streams are refused right now, as the close reason a viewer is shown (Windows: the
+    /// console was handed back to the person at the machine). `None` admits. Called on every
+    /// stream admission and about once a second per live stream, so it must not block.
+    fn hold(&self) -> Option<&'static str> {
+        None
+    }
+    /// The portal's one-shot hold command: `true` hands the console to the person at the machine
+    /// (viewers are cut and refused), `false` lets streams in again.
+    fn set_hold(&self, _release: bool) {}
     /// Once, before the first engine spawn (Windows: undo a privacy session a crash left behind).
     fn start(&self) {}
     /// Once, when the agent shuts down cleanly (Windows: end any privacy session).
