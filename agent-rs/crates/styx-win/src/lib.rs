@@ -16,4 +16,6 @@ mod platform;
 #[cfg(windows)]
 pub mod session;
 #[cfg(windows)]
+pub mod vdd;
+#[cfg(windows)]
 pub use platform::WinPlatform;
