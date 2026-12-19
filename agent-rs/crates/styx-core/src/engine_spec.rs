@@ -200,9 +200,9 @@ pub fn build_engine_spec(
     let pcrf = int_in(pick(s, "video_paintover_crf", "h264_paintover_crf"), 5, 50).unwrap_or(12);
     env.insert("SELKIES_VIDEO_PAINTOVER_CRF".into(), pcrf.to_string());
     env.extend(turn_env(s.get("turn")));
-    // Uploads land where the gateway's /files serves from; with no such folder (no one signed in)
-    // transfers are off rather than falling back to the engine account's own Desktop.
-    match platform.files_dir() {
+    // With no upload folder (no one signed in) transfers are off rather than falling back to the
+    // engine account's own Desktop.
+    match platform.upload_dir() {
         Some(dir) => {
             env.insert(FILE_MANAGER_PATH.into(), dir.display().to_string());
         }

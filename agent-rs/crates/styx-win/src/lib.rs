@@ -26,6 +26,8 @@ pub mod session;
 #[cfg(windows)]
 pub mod topology;
 #[cfg(windows)]
+pub mod transfer;
+#[cfg(windows)]
 pub mod vdd;
 #[cfg(windows)]
 pub use platform::WinPlatform;

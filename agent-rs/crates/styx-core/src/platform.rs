@@ -57,6 +57,11 @@ pub trait Platform: Send + Sync + 'static {
     fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>>;
     /// Resolved per request (Windows: the console user's Downloads).
     fn files_dir(&self) -> Option<PathBuf>;
+    /// Where the engine writes uploads (`None`: transfers off). Default: [`Self::files_dir`].
+    /// Windows stages them in a SYSTEM-only folder and moves them as the user.
+    fn upload_dir(&self) -> Option<PathBuf> {
+        self.files_dir()
+    }
     /// May the (already canonical) `path` be read (`write=false`) or written by the user this
     /// platform serves files for? Called by the files route before every access; the service
     /// is more privileged than that user, so Windows checks the user's token against the file's

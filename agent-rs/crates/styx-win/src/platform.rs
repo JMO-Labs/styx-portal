@@ -83,6 +83,9 @@ impl Platform for WinPlatform {
     fn files_dir(&self) -> Option<PathBuf> {
         files::user_downloads()
     }
+    fn upload_dir(&self) -> Option<PathBuf> {
+        files::user_downloads().map(|_| crate::transfer::staging_dir())
+    }
     fn health_extra(&self) -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("seat_shell".into(), "console".into());
@@ -93,6 +96,7 @@ impl Platform for WinPlatform {
         self.privacy.on_stream(active);
     }
     fn start(&self) {
+        crate::transfer::spawn();
         self.privacy.recover();
     }
     fn stop(&self) {
