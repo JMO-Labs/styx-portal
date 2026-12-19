@@ -11,8 +11,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::Win32::Security::{ImpersonateLoggedOnUser, RevertToSelf};
 
-/// Name prefix of the engine's in-progress upload files; they are renamed when complete.
+/// Names sweeps skip: the engine's in-progress uploads (renamed when complete), a file being
+/// moved, and one whose move failed (quarantined, never retried: a full disk or missing rights
+/// would otherwise be retried every second, each try leaving another copy behind).
 const PARTIAL_PREFIX: &str = ".selkies-upload-";
+const MOVING_PREFIX: &str = ".styx-moving-";
+const FAILED_PREFIX: &str = ".styx-failed-";
 
 /// The engine's upload folder: inside the protected state dir, so only SYSTEM/Administrators.
 pub fn staging_dir() -> PathBuf {
@@ -63,12 +67,7 @@ fn finished(base: &Path, dir: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
         let path = entry.path();
         if kind.is_dir() {
             out.extend(finished(base, &path)?);
-        } else if kind.is_file()
-            && !entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(PARTIAL_PREFIX)
-        {
+        } else if kind.is_file() && !skipped(&entry.file_name().to_string_lossy()) {
             let rel = path
                 .strip_prefix(base)
                 .map_err(io::Error::other)?
@@ -79,21 +78,51 @@ fn finished(base: &Path, dir: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
     Ok(out)
 }
 
-/// Copy `src` (opened as SYSTEM) to a new file under `root` created as the user, then delete it.
+fn skipped(name: &str) -> bool {
+    [PARTIAL_PREFIX, MOVING_PREFIX, FAILED_PREFIX]
+        .iter()
+        .any(|p| name.starts_with(p))
+}
+
+/// `src` renamed in place with a skip prefix.
+fn renamed(src: &Path, prefix: &str) -> PathBuf {
+    let name = src.file_name().unwrap_or_default().to_string_lossy();
+    src.with_file_name(format!("{prefix}{name}"))
+}
+
+/// Claim `src`, copy it into `root` as the user, then delete it. Each source is tried once.
 fn move_as_user(src: &Path, root: &Path, rel: &Path, token: &Owned) -> io::Result<PathBuf> {
-    let mut input = File::open(src)?;
-    let dst = {
-        let _as_user = Impersonation::begin(token)?;
-        let dst = unique_target(&root.join(rel));
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)?;
+    let claimed = renamed(src, MOVING_PREFIX);
+    fs::rename(src, &claimed)?;
+    match copy_as_user(&claimed, &root.join(rel), token) {
+        Ok(dst) => {
+            // A claim left behind by a failed delete is skipped, never copied again.
+            let _ = fs::remove_file(&claimed);
+            Ok(dst)
         }
-        let mut out = OpenOptions::new().write(true).create_new(true).open(&dst)?;
-        io::copy(&mut input, &mut out)?;
-        dst
-    };
-    drop(input);
-    fs::remove_file(src)?;
+        Err(e) => {
+            let _ = fs::rename(&claimed, renamed(src, FAILED_PREFIX));
+            Err(e)
+        }
+    }
+}
+
+/// Copy `src` (opened as SYSTEM) to a new file near `want`, created as the user. A partial copy
+/// is deleted.
+fn copy_as_user(src: &Path, want: &Path, token: &Owned) -> io::Result<PathBuf> {
+    let mut input = File::open(src)?;
+    let _as_user = Impersonation::begin(token)?;
+    let dst = unique_target(want);
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = OpenOptions::new().write(true).create_new(true).open(&dst)?;
+    let copied = io::copy(&mut input, &mut out).and_then(|_| out.sync_all());
+    drop(out);
+    if let Err(e) = copied {
+        let _ = fs::remove_file(&dst);
+        return Err(e);
+    }
     Ok(dst)
 }
 
@@ -140,12 +169,23 @@ mod tests {
         fs::create_dir_all(d.path().join("photos")).unwrap();
         fs::write(d.path().join("photos").join("a.jpg"), b"x").unwrap();
         fs::write(d.path().join(".selkies-upload-0123.part"), b"x").unwrap();
+        fs::write(d.path().join(".styx-moving-b.txt"), b"x").unwrap();
+        fs::write(d.path().join(".styx-failed-c.txt"), b"x").unwrap();
+        fs::write(d.path().join(".gitignore"), b"x").unwrap();
         let got: Vec<PathBuf> = finished(d.path(), d.path())
             .unwrap()
             .into_iter()
             .map(|(_, r)| r)
             .collect();
-        assert_eq!(got, [Path::new("photos").join("a.jpg")]);
+        let mut got = got;
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                PathBuf::from(".gitignore"),
+                Path::new("photos").join("a.jpg")
+            ]
+        );
         assert!(
             finished(&d.path().join("gone"), &d.path().join("gone"))
                 .unwrap()
