@@ -231,10 +231,13 @@ fn create_fresh(dir: &Path) -> io::Result<()> {
     // SAFETY: NUL-terminated path; `sa` points at the live descriptor.
     unsafe { CreateDirectoryW(PCWSTR(path.as_ptr()), Some(&sa)) }.map_err(|e| {
         if e.code() == ERROR_ALREADY_EXISTS.to_hresult() {
-            io::Error::other(format!(
-                "{} appeared while securing it; refusing to adopt",
-                dir.display()
-            ))
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} appeared while securing it; refusing to adopt",
+                    dir.display()
+                ),
+            )
         } else {
             err(e)
         }
@@ -313,6 +316,12 @@ fn verify(dir: &Path) -> io::Result<()> {
 /// Make `dir` exist, owned by SYSTEM, readable only by SYSTEM + Administrators.
 /// Anything untrusted already at that path is moved aside to `<dir>.untrusted-<ts>`.
 pub fn secure_state_dir(dir: &Path) -> io::Result<()> {
+    secure_once(dir, true)
+}
+
+/// One pass of [`secure_state_dir`]. A missing dir that another process creates first (the
+/// service and a CLI command starting together) is judged again as an existing dir, once.
+fn secure_once(dir: &Path, may_retry: bool) -> io::Result<()> {
     enable_privileges();
     match open_dir(dir) {
         Ok(h) => {
@@ -329,7 +338,16 @@ pub fn secure_state_dir(dir: &Path) -> io::Result<()> {
                 create_fresh(dir)?;
             }
         }
-        Err(e) if e.raw_os_error() == Some(2) || e.raw_os_error() == Some(3) => create_fresh(dir)?,
+        Err(e) if e.raw_os_error() == Some(2) || e.raw_os_error() == Some(3) => {
+            match create_fresh(dir) {
+                // Lost the race to create it: judge what is there now like any existing dir
+                // (owner check, untrusted moved aside), never adopt it blindly.
+                Err(c) if may_retry && c.kind() == io::ErrorKind::AlreadyExists => {
+                    return secure_once(dir, false);
+                }
+                r => r?,
+            }
+        }
         Err(e) if e.raw_os_error() == Some(5) => {
             // cannot even open it with these rights: someone else controls it
             let to = move_aside(dir)?;
