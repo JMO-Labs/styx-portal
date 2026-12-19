@@ -41,6 +41,7 @@ pub struct FakePlatform {
     stream_events: Mutex<Vec<bool>>,
     updater_targets: Mutex<Vec<String>>,
     extra: Mutex<Map<String, Value>>,
+    game_modes: Mutex<Vec<(bool, (u32, u32))>>,
 }
 
 impl FakePlatform {
@@ -54,6 +55,7 @@ impl FakePlatform {
             stream_events: Mutex::new(vec![]),
             updater_targets: Mutex::new(vec![]),
             extra: Mutex::new(Map::new()),
+            game_modes: Mutex::new(vec![]),
         }
     }
     pub fn last_engine(&self) -> Option<FakeProcessHandle> {
@@ -61,6 +63,9 @@ impl FakePlatform {
     }
     pub fn stream_events(&self) -> Vec<bool> {
         self.stream_events.lock().unwrap().clone()
+    }
+    pub fn game_modes(&self) -> Vec<(bool, (u32, u32))> {
+        self.game_modes.lock().unwrap().clone()
     }
     pub fn updater_targets(&self) -> Vec<String> {
         self.updater_targets.lock().unwrap().clone()
@@ -126,6 +131,9 @@ impl Platform for FakePlatform {
     }
     fn stream_active(&self, active: bool) {
         self.stream_events.lock().unwrap().push(active);
+    }
+    fn game_mode(&self, active: bool, size: (u32, u32)) {
+        self.game_modes.lock().unwrap().push((active, size));
     }
     fn launch_updater(&self, _config: &Path, target: &str) -> io::Result<()> {
         self.updater_targets.lock().unwrap().push(target.into());

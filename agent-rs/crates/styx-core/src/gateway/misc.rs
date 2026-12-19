@@ -42,8 +42,8 @@ fn num(v: Option<&Value>) -> Option<f64> {
 }
 
 /// `POST /styx/gamemode {active, w, h, dpr?}` or `{diag}`; the size is only validated
-/// (no seat to pin here).
-pub async fn gamemode(req: axum::extract::Request) -> Response {
+/// (no seat to pin here), then reported to the platform.
+pub async fn gamemode(sh: &Shared, req: axum::extract::Request) -> Response {
     if !origin_ok(req.headers()) {
         return text(403, "forbidden origin");
     }
@@ -58,8 +58,12 @@ pub async fn gamemode(req: axum::extract::Request) -> Response {
     if d.get("diag").is_some_and(Value::is_object) {
         return empty(204);
     }
-    let ok = size_ok(&d);
-    if ok {
+    if size_ok(&d) {
+        let dpr = num(d.get("dpr")).unwrap_or(1.0);
+        let px = |k| (num(d.get(k)).unwrap_or(0.0) * dpr).round() as u32;
+        let (active, size) = (d["active"] == true, (px("w"), px("h")));
+        let platform = sh.platform.clone();
+        tokio::task::spawn_blocking(move || platform.game_mode(active, size));
         empty(204)
     } else {
         text(400, "bad size")

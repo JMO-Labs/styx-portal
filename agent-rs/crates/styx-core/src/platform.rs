@@ -93,6 +93,8 @@ pub trait Platform: Send + Sync + 'static {
     fn secure_state_dir(&self, _dir: &Path) -> io::Result<()> {
         Ok(())
     }
+    /// Client entered/left fullscreen game mode at `size` physical pixels.
+    fn game_mode(&self, _active: bool, _size: (u32, u32)) {}
     /// Start the updater outside our own process tree.
     fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()>;
     fn updater_running(&self) -> bool;

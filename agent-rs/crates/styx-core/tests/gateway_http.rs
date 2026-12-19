@@ -278,6 +278,35 @@ async fn v11_14_switch_writes_mode() {
 }
 
 #[tokio::test]
+async fn gamemode_reports_the_physical_size_to_the_platform() {
+    let (_e, g) = gw().await;
+    let post = |body: Value| {
+        client()
+            .post(g.url("/styx/gamemode"))
+            .basic_auth(USER, Some(PASS))
+            .json(&body)
+            .send()
+    };
+    assert_eq!(post(json!({"diag":{}})).await.unwrap().status(), 204);
+    assert_eq!(
+        post(json!({"active":true,"w":0,"h":982,"dpr":2}))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let r = post(json!({"active":true,"w":1512,"h":982,"dpr":2})).await;
+    assert_eq!(r.unwrap().status(), 204);
+    for _ in 0..100 {
+        if !g.platform.game_modes().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(g.platform.game_modes(), vec![(true, (3024, 1964))]);
+}
+
+#[tokio::test]
 async fn gamemode_bad_size_400_and_origin_403() {
     let (_e, g) = gw().await;
     let post = |body: Value, origin: Option<&str>| {
