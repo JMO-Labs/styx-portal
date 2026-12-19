@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Thirteen patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Sixteen patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 
@@ -23,6 +23,9 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 | `0011` AV1/HEVC on NVENC | **Fixes PR #758 itself:** Windows `start_capture` forced every codec but H.264 to software, and `active_codec` always reported h264, so the reconciler demoted AV1 to H.264. NVENC now serves AV1 and HEVC, and the reported codec is the real one. Verified on an RTX 4090 at 5120x1440. | Yes, high priority. |
 | `0012` NVENC frame headers | **Fixes PR #758 itself:** the Windows NVENC path labelled every frame H.264 in the wire header, so a browser that negotiated AV1 or HEVC refused the stream ("A key frame is required"). Headers now carry the real codec; the capture smoke test checks it. | Yes, with 0011. |
 | `0013` Stream settings log | The Windows `Stream settings active` line said `Mode: H264` (and `Software H264`) whatever the codec; it now names the session's codec. Cosmetic. | Yes. |
+| `0014` HDR desktops | **Fixes PR #758 itself:** on an output with HDR on, 8-bit desktop duplication streamed SDR midtones too bright (grey 85 as 143, 170 as 255 at a 240-nit SDR white). HDR outputs now duplicate in FP16 and a pixel shader divides by the SDR white level and sRGB-encodes. Verified on an Odyssey G9 with HDR on: greys stream as 0/85/170/255. | Yes. |
+| `0015` Scale smoke test | The Windows scale test assumed a 16:9 desktop; it now fits the box to the desktop's aspect (failed on a 32:9 monitor). | Yes. |
+| `0016` VNC test lint | `chunks_exact_to_as_chunks` clippy lint in a VNC test. | Yes. |
 
 ## Verification (Windows 11 build 26300 VM, software x264 on WARP, selkies run as SYSTEM in session 1 through PsExec `-s -i 1`)
 

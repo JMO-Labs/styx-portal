@@ -1,0 +1,720 @@
+From 7c95e4a3ee83ad5ac29f546d1689574982ca7765 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 15:45:45 -0500
+Subject: [PATCH 14/16] fix(pixelflux): stream the SDR picture of an HDR
+ desktop on Windows
+
+Desktop duplication asked for 8-bit BGRA, which an HDR output hands back
+as scRGB clipped and gamma-encoded without dividing out the SDR white
+level, so SDR midtones streamed too bright (85 as 143, 170 as 255 at a
+240-nit white). An HDR output now duplicates in FP16, on a per-monitor
+DPI-aware thread as DuplicateOutput1 requires, and a pixel shader divides
+by the white level DisplayConfig reports, clamps, and sRGB-encodes into
+the BGRA texture the encoders read. A source that is not the FP16 frame
+the pass was built for is an error rather than a silent black picture.
+---
+ crates/pixelflux/Cargo.toml         |   3 +
+ crates/pixelflux/src/windows/dda.rs |  85 ++++-
+ crates/pixelflux/src/windows/hdr.rs | 521 ++++++++++++++++++++++++++++
+ 3 files changed, 597 insertions(+), 12 deletions(-)
+ create mode 100644 crates/pixelflux/src/windows/hdr.rs
+
+diff --git a/crates/pixelflux/Cargo.toml b/crates/pixelflux/Cargo.toml
+index 99a45b5..d3ef782 100644
+--- a/crates/pixelflux/Cargo.toml
++++ b/crates/pixelflux/Cargo.toml
+@@ -139,8 +139,10 @@ windows = { version = '0.62', features = [
+     'Storage_Streams',
+     'Wdk_Foundation',
+     'Wdk_Storage_FileSystem',
++    'Win32_Devices_Display',
+     'Win32_Foundation',
+     'Win32_Graphics_Direct3D',
++    'Win32_Graphics_Direct3D_Fxc',
+     'Win32_Graphics_Direct3D11',
+     'Win32_Graphics_Dxgi',
+     'Win32_Graphics_Dxgi_Common',
+@@ -156,6 +158,7 @@ windows = { version = '0.62', features = [
+     'Win32_System_WinRT_Direct3D11',
+     'Win32_System_WinRT_Graphics_Capture',
+     'Win32_Storage_FileSystem',
++    'Win32_UI_HiDpi',
+     'Win32_UI_Input_KeyboardAndMouse',
+     'Win32_UI_WindowsAndMessaging',
+ ] }
+diff --git a/crates/pixelflux/src/windows/dda.rs b/crates/pixelflux/src/windows/dda.rs
+index cfad3a9..7bd1224 100644
+--- a/crates/pixelflux/src/windows/dda.rs
++++ b/crates/pixelflux/src/windows/dda.rs
+@@ -18,17 +18,24 @@ use windows::Win32::Graphics::Direct3D11::{
+     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
+     D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D,
+ };
+-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
++use windows::Win32::Graphics::Dxgi::Common::{
++    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT_B8G8R8A8_UNORM,
++    DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
++};
+ use windows::Win32::Graphics::Dxgi::{
+     DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT,
+     DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5,
+-    IDXGIOutputDuplication, IDXGIResource,
++    IDXGIOutput6, IDXGIOutputDuplication, IDXGIResource,
+ };
+ use windows::Win32::Graphics::Gdi::HMONITOR;
++use windows::Win32::UI::HiDpi::{
++    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
++};
+ use windows::core::Interface;
+ 
+ use super::desktop::follow_input_desktop;
+ use super::geometry::Size;
++use super::hdr::{ToSdr, sdr_white_scale};
+ 
+ /// What one [`Dda::next`] call produced.
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -47,6 +54,8 @@ pub(super) struct Dda {
+     copy: ID3D11Texture2D,
+     copy_resource: ID3D11Resource,
+     size: Size,
++    /// Set where the output duplicates in FP16 (HDR on): draws each frame's SDR picture.
++    to_sdr: Option<ToSdr>,
+ }
+ 
+ /// The adapter and output that drive `monitor`.
+@@ -78,14 +87,32 @@ impl Dda {
+         if let Err(e) = follow_input_desktop() {
+             crate::log::debug!("[Windows] input desktop not followed: {e}");
+         }
+-        let dup = match output.cast::<IDXGIOutput5>() {
+-            Ok(output5) => {
+-                unsafe { output5.DuplicateOutput1(device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]) }
+-                    .or_else(|_| unsafe { output.DuplicateOutput(device) })
+-            }
+-            Err(_) => unsafe { output.DuplicateOutput(device) },
++        // Offered both formats, an HDR output still duplicates in 8 bits, so FP16 is asked for
++        // alone where the output reports HDR.
++        let hdr = output.cast::<IDXGIOutput6>().is_ok_and(|output6| {
++            unsafe { output6.GetDesc1() }
++                .is_ok_and(|desc| desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
++        });
++        let format = if hdr {
++            DXGI_FORMAT_R16G16B16A16_FLOAT
++        } else {
++            DXGI_FORMAT_B8G8R8A8_UNORM
++        };
++        // DuplicateOutput1 refuses a thread that is not per-monitor DPI aware.
++        unsafe {
++            let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+         }
+-        .map_err(|e| format!("DuplicateOutput: {e}"))?;
++        let (dup, fp16) = match output.cast::<IDXGIOutput5>() {
++            Ok(output5) => match unsafe { output5.DuplicateOutput1(device, 0, &[format]) } {
++                Ok(dup) => (Ok(dup), hdr),
++                Err(e) => {
++                    eprintln!("[Windows] DuplicateOutput1 failed ({e}); duplicating in 8 bits");
++                    (unsafe { output.DuplicateOutput(device) }, false)
++                }
++            },
++            Err(_) => (unsafe { output.DuplicateOutput(device) }, false),
++        };
++        let dup = dup.map_err(|e| format!("DuplicateOutput: {e}"))?;
+         let desc = unsafe { dup.GetDesc() };
+         let size = Size {
+             width: desc.ModeDesc.Width,
+@@ -113,11 +140,28 @@ impl Dda {
+         let copy_resource = copy
+             .cast()
+             .map_err(|e| format!("copy as ID3D11Resource: {e}"))?;
++        let to_sdr = if fp16 {
++            let name = unsafe { output.GetDesc() }
++                .map(|d| d.DeviceName)
++                .unwrap_or_default();
++            let white = sdr_white_scale(&name);
++            println!(
++                "[Windows] HDR output: duplicating in FP16 and streaming its SDR picture (SDR white {})",
++                white.map_or_else(
++                    || "not reported, 80 nits".to_string(),
++                    |w| format!("{:.0} nits", w * 80.0)
++                )
++            );
++            Some(ToSdr::new(device, size, &copy, white.unwrap_or(1.0))?)
++        } else {
++            None
++        };
+         Ok(Self {
+             dup,
+             copy,
+             copy_resource,
+             size,
++            to_sdr,
+         })
+     }
+ 
+@@ -151,9 +195,20 @@ impl Dda {
+                         .map_err(|e| format!("frame as ID3D11Resource: {e}"))
+                 });
+             match source {
+-                Ok(source) => unsafe {
+-                    ctx.CopyResource(&self.copy_resource, &source);
+-                },
++                Ok(source) => {
++                    let drawn = match &self.to_sdr {
++                        Some(to_sdr) => to_sdr.run(ctx, &source),
++                        None => {
++                            unsafe { ctx.CopyResource(&self.copy_resource, &source) };
++                            Ok(())
++                        }
++                    };
++                    if let Err(e) = drawn {
++                        drop(resource);
++                        let _ = unsafe { self.dup.ReleaseFrame() };
++                        return Err(e);
++                    }
++                }
+                 Err(e) => {
+                     drop(resource);
+                     let _ = unsafe { self.dup.ReleaseFrame() };
+@@ -175,6 +230,12 @@ impl Dda {
+         &self.copy
+     }
+ 
++    /// Whether frames pass through the HDR-to-SDR conversion.
++    #[cfg(test)]
++    pub(super) fn is_hdr(&self) -> bool {
++        self.to_sdr.is_some()
++    }
++
+     /// The duplicated output's size in pixels.
+     pub(super) fn size(&self) -> Size {
+         self.size
+diff --git a/crates/pixelflux/src/windows/hdr.rs b/crates/pixelflux/src/windows/hdr.rs
+new file mode 100644
+index 0000000..29dc070
+--- /dev/null
++++ b/crates/pixelflux/src/windows/hdr.rs
+@@ -0,0 +1,521 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! The SDR picture of an HDR desktop, for desktop duplication.
++//!
++//! On an output with HDR on, DWM composes in linear scRGB, where 1.0 is 80 nits and SDR
++//! content sits at the user's SDR white level (the "SDR content brightness" setting, often
++//! 200 to 300 nits). A duplication asked for 8-bit BGRA gets that scRGB clipped and gamma
++//! encoded without dividing the white level out, so every SDR midtone comes out too bright
++//! and the upper half of the range clips to white. The duplication therefore asks for FP16
++//! first. Where the output hands FP16 back, [`ToSdr`] draws each frame into the capture's BGRA
++//! texture through a pixel shader that divides by the white level ([`sdr_white_scale`]),
++//! clamps, and applies the sRGB transfer, so SDR content streams as it looks on an SDR screen.
++//! HDR content above SDR white clips there.
++
++use std::mem::size_of;
++
++use windows::Win32::Devices::Display::{
++    DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
++    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SDR_WHITE_LEVEL,
++    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
++    QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
++};
++use windows::Win32::Foundation::ERROR_SUCCESS;
++use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
++use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
++use windows::Win32::Graphics::Direct3D::ID3DBlob;
++use windows::Win32::Graphics::Direct3D11::{
++    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC,
++    D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_IMMUTABLE,
++    D3D11_VIEWPORT, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader,
++    ID3D11RenderTargetView, ID3D11Resource, ID3D11ShaderResourceView, ID3D11Texture2D,
++    ID3D11VertexShader,
++};
++use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC};
++use windows::core::{Interface, PCSTR, s};
++
++use super::geometry::Size;
++
++/// One triangle covering the target; the pixel shader reads the source texel under each pixel.
++const SHADER: &str = r"
++cbuffer C : register(b0) { float inv_white; float3 pad; };
++Texture2D<float4> src : register(t0);
++float4 vs(uint id : SV_VertexID) : SV_Position {
++    float2 uv = float2((id << 1) & 2, id & 2);
++    return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
++}
++float3 srgb(float3 l) {
++    return l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1.0 / 2.4) - 0.055;
++}
++float4 ps(float4 pos : SV_Position) : SV_Target {
++    float3 l = saturate(src.Load(int3(pos.xy, 0)).rgb * inv_white);
++    return float4(srgb(l), 1);
++}
++";
++
++/// The SDR white level of the output `device_name` names (as `DXGI_OUTPUT_DESC::DeviceName`
++/// spells it) in scRGB units, 1.0 being 80 nits, or `None` where Windows does not report one.
++pub(super) fn sdr_white_scale(device_name: &[u16]) -> Option<f32> {
++    let name_len = device_name
++        .iter()
++        .position(|&c| c == 0)
++        .unwrap_or(device_name.len());
++    let mut paths_len = 0u32;
++    let mut modes_len = 0u32;
++    // SAFETY: both out-pointers are valid u32s.
++    let sized = unsafe {
++        GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_len, &mut modes_len)
++    };
++    if sized != ERROR_SUCCESS {
++        return None;
++    }
++    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); paths_len as usize];
++    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); modes_len as usize];
++    // SAFETY: the buffers hold the counts passed with them.
++    let queried = unsafe {
++        QueryDisplayConfig(
++            QDC_ONLY_ACTIVE_PATHS,
++            &mut paths_len,
++            paths.as_mut_ptr(),
++            &mut modes_len,
++            modes.as_mut_ptr(),
++            None,
++        )
++    };
++    if queried != ERROR_SUCCESS {
++        return None;
++    }
++    paths.truncate(paths_len as usize);
++    for path in &paths {
++        let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
++        source.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
++        source.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
++        source.header.adapterId = path.sourceInfo.adapterId;
++        source.header.id = path.sourceInfo.id;
++        // SAFETY: the header names the full structure it heads.
++        if unsafe { DisplayConfigGetDeviceInfo(&mut source.header) } != 0 {
++            continue;
++        }
++        let gdi = &source.viewGdiDeviceName;
++        let gdi_len = gdi.iter().position(|&c| c == 0).unwrap_or(gdi.len());
++        if gdi[..gdi_len] != device_name[..name_len] {
++            continue;
++        }
++        let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL::default();
++        white.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
++        white.header.size = size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32;
++        white.header.adapterId = path.targetInfo.adapterId;
++        white.header.id = path.targetInfo.id;
++        // SAFETY: as above.
++        if unsafe { DisplayConfigGetDeviceInfo(&mut white.header) } != 0 {
++            return None;
++        }
++        return (white.SDRWhiteLevel > 0).then(|| white.SDRWhiteLevel as f32 / 1000.0);
++    }
++    None
++}
++
++/// The FP16 copy of a duplicated frame and the pass that writes its SDR picture.
++pub(super) struct ToSdr {
++    linear_resource: ID3D11Resource,
++    view: ID3D11ShaderResourceView,
++    target: ID3D11RenderTargetView,
++    vs: ID3D11VertexShader,
++    ps: ID3D11PixelShader,
++    constants: ID3D11Buffer,
++    size: Size,
++}
++
++fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob, String> {
++    let mut code: Option<ID3DBlob> = None;
++    let mut errors: Option<ID3DBlob> = None;
++    // SAFETY: the source pointer and length describe `SHADER`; both out-pointers are valid.
++    let result = unsafe {
++        D3DCompile(
++            SHADER.as_ptr().cast(),
++            SHADER.len(),
++            s!("hdr"),
++            None,
++            None,
++            entry,
++            target,
++            0,
++            0,
++            &mut code,
++            Some(&mut errors),
++        )
++    };
++    if let Err(e) = result {
++        let detail = errors.map_or_else(String::new, |blob| {
++            // SAFETY: an error blob is the compiler's message, `GetBufferSize` bytes long.
++            let bytes = unsafe {
++                std::slice::from_raw_parts(
++                    blob.GetBufferPointer().cast::<u8>(),
++                    blob.GetBufferSize(),
++                )
++            };
++            String::from_utf8_lossy(bytes).into_owned()
++        });
++        return Err(format!("D3DCompile: {e} {detail}"));
++    }
++    code.ok_or_else(|| "D3DCompile returned no code".to_string())
++}
++
++fn bytecode(blob: &ID3DBlob) -> &[u8] {
++    // SAFETY: a compiled blob holds `GetBufferSize` bytes of bytecode and outlives the slice.
++    unsafe {
++        std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
++    }
++}
++
++impl ToSdr {
++    /// Build the pass for `size` frames drawn into `target` (the capture's BGRA texture) at the
++    /// SDR white level `white` in scRGB units.
++    pub(super) fn new(
++        device: &ID3D11Device,
++        size: Size,
++        target: &ID3D11Texture2D,
++        white: f32,
++    ) -> Result<Self, String> {
++        let desc = D3D11_TEXTURE2D_DESC {
++            Width: size.width,
++            Height: size.height,
++            MipLevels: 1,
++            ArraySize: 1,
++            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
++            SampleDesc: DXGI_SAMPLE_DESC {
++                Count: 1,
++                Quality: 0,
++            },
++            Usage: D3D11_USAGE_DEFAULT,
++            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
++            CPUAccessFlags: 0,
++            MiscFlags: 0,
++        };
++        let mut linear = None;
++        // SAFETY: `desc` describes a plain 2D texture with no initial data.
++        unsafe { device.CreateTexture2D(&desc, None, Some(&mut linear)) }
++            .map_err(|e| format!("CreateTexture2D for the FP16 frame: {e}"))?;
++        let linear: ID3D11Texture2D = linear.ok_or("CreateTexture2D returned no texture")?;
++        let linear_resource: ID3D11Resource = linear
++            .cast()
++            .map_err(|e| format!("FP16 frame as resource: {e}"))?;
++        let mut view = None;
++        // SAFETY: the texture was created with a shader-resource binding.
++        unsafe { device.CreateShaderResourceView(&linear_resource, None, Some(&mut view)) }
++            .map_err(|e| format!("CreateShaderResourceView: {e}"))?;
++        let target_resource: ID3D11Resource = target
++            .cast()
++            .map_err(|e| format!("target as resource: {e}"))?;
++        let mut rtv = None;
++        // SAFETY: the capture texture was created with a render-target binding.
++        unsafe { device.CreateRenderTargetView(&target_resource, None, Some(&mut rtv)) }
++            .map_err(|e| format!("CreateRenderTargetView: {e}"))?;
++        let vs_code = compile(s!("vs"), s!("vs_4_0"))?;
++        let ps_code = compile(s!("ps"), s!("ps_4_0"))?;
++        let mut vs = None;
++        let mut ps = None;
++        // SAFETY: the bytecode is what D3DCompile produced for these stages.
++        unsafe {
++            device
++                .CreateVertexShader(bytecode(&vs_code), None, Some(&mut vs))
++                .map_err(|e| format!("CreateVertexShader: {e}"))?;
++            device
++                .CreatePixelShader(bytecode(&ps_code), None, Some(&mut ps))
++                .map_err(|e| format!("CreatePixelShader: {e}"))?;
++        }
++        let values = [1.0 / white.max(1.0), 0.0, 0.0, 0.0];
++        let buffer_desc = D3D11_BUFFER_DESC {
++            ByteWidth: size_of::<[f32; 4]>() as u32,
++            Usage: D3D11_USAGE_IMMUTABLE,
++            BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
++            ..Default::default()
++        };
++        let data = D3D11_SUBRESOURCE_DATA {
++            pSysMem: values.as_ptr().cast(),
++            ..Default::default()
++        };
++        let mut constants = None;
++        // SAFETY: `data` points at the 16 bytes the description sizes.
++        unsafe { device.CreateBuffer(&buffer_desc, Some(&data), Some(&mut constants)) }
++            .map_err(|e| format!("CreateBuffer: {e}"))?;
++        Ok(Self {
++            linear_resource,
++            view: view.ok_or("no shader resource view")?,
++            target: rtv.ok_or("no render target view")?,
++            vs: vs.ok_or("no vertex shader")?,
++            ps: ps.ok_or("no pixel shader")?,
++            constants: constants.ok_or("no constant buffer")?,
++            size,
++        })
++    }
++
++    /// Write the SDR picture of the FP16 duplicated frame `source` into the target.
++    ///
++    /// # Errors
++    /// A source whose format or size is not the FP16 frame the pass was built for, which
++    /// `CopyResource` would otherwise drop without a word.
++    pub(super) fn run(
++        &self,
++        ctx: &ID3D11DeviceContext,
++        source: &ID3D11Resource,
++    ) -> Result<(), String> {
++        let texture: ID3D11Texture2D = source
++            .cast()
++            .map_err(|e| format!("frame as texture: {e}"))?;
++        let mut desc = D3D11_TEXTURE2D_DESC::default();
++        // SAFETY: `desc` is a valid out-pointer.
++        unsafe { texture.GetDesc(&mut desc) };
++        if desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT
++            || desc.Width != self.size.width
++            || desc.Height != self.size.height
++        {
++            return Err(format!(
++                "HDR frame is {}x{} format {}, not {}x{} FP16 (bind {:#x}, misc {:#x}, samples {})",
++                desc.Width,
++                desc.Height,
++                desc.Format.0,
++                self.size.width,
++                self.size.height,
++                desc.BindFlags,
++                desc.MiscFlags,
++                desc.SampleDesc.Count
++            ));
++        }
++        let viewport = D3D11_VIEWPORT {
++            Width: self.size.width as f32,
++            Height: self.size.height as f32,
++            MaxDepth: 1.0,
++            ..Default::default()
++        };
++        // SAFETY: every object bound here belongs to the context's device and outlives the draw.
++        unsafe {
++            ctx.CopyResource(&self.linear_resource, source);
++            ctx.IASetInputLayout(None);
++            ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++            ctx.VSSetShader(&self.vs, None);
++            ctx.PSSetShader(&self.ps, None);
++            ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
++            ctx.PSSetShaderResources(0, Some(&[Some(self.view.clone())]));
++            ctx.OMSetRenderTargets(Some(&[Some(self.target.clone())]), None);
++            ctx.RSSetViewports(Some(&[viewport]));
++            ctx.Draw(3, 0);
++            ctx.PSSetShaderResources(0, Some(&[None]));
++            ctx.OMSetRenderTargets(None, None);
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use windows::Win32::Foundation::HMODULE;
++    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
++    use windows::Win32::Graphics::Direct3D11::{
++        D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
++        D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_USAGE_STAGING,
++        D3D11CreateDevice,
++    };
++    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
++
++    fn half(f: f32) -> u16 {
++        if f == 0.0 {
++            return 0;
++        }
++        let bits = f.to_bits();
++        let exp = ((bits >> 23) & 0xff) as i32 - 127 + 15;
++        ((exp as u16) << 10) | ((bits >> 13) & 0x3ff) as u16
++    }
++
++    fn linear(srgb: f32) -> f32 {
++        if srgb <= 0.04045 {
++            srgb / 12.92
++        } else {
++            ((srgb + 0.055) / 1.055).powf(2.4)
++        }
++    }
++
++    fn texture(
++        device: &ID3D11Device,
++        desc: &D3D11_TEXTURE2D_DESC,
++        data: Option<&[u16]>,
++    ) -> ID3D11Texture2D {
++        let initial = data.map(|d| D3D11_SUBRESOURCE_DATA {
++            pSysMem: d.as_ptr().cast(),
++            SysMemPitch: desc.Width * 8,
++            SysMemSlicePitch: 0,
++        });
++        let mut texture = None;
++        unsafe {
++            device.CreateTexture2D(
++                desc,
++                initial.as_ref().map(std::ptr::from_ref),
++                Some(&mut texture),
++            )
++        }
++        .expect("test texture");
++        texture.expect("texture object")
++    }
++
++    #[test]
++    fn sdr_greys_on_an_hdr_desktop_stream_as_their_own_values() {
++        let mut device = None;
++        let mut ctx = None;
++        unsafe {
++            D3D11CreateDevice(
++                None,
++                D3D_DRIVER_TYPE_WARP,
++                HMODULE::default(),
++                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
++                None,
++                D3D11_SDK_VERSION,
++                Some(&mut device),
++                None,
++                Some(&mut ctx),
++            )
++        }
++        .expect("WARP device");
++        let (device, ctx): (ID3D11Device, ID3D11DeviceContext) =
++            (device.expect("device"), ctx.expect("context"));
++        let white = 3.0;
++        let greys = [0u8, 85, 170, 255];
++        let pixels: Vec<u16> = greys
++            .iter()
++            .flat_map(|&g| {
++                let v = half(linear(f32::from(g) / 255.0) * white);
++                [v, v, v, half(1.0)]
++            })
++            .collect();
++        let base = D3D11_TEXTURE2D_DESC {
++            Width: 4,
++            Height: 1,
++            MipLevels: 1,
++            ArraySize: 1,
++            Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
++            SampleDesc: DXGI_SAMPLE_DESC {
++                Count: 1,
++                Quality: 0,
++            },
++            Usage: D3D11_USAGE_DEFAULT,
++            BindFlags: 0,
++            CPUAccessFlags: 0,
++            MiscFlags: 0,
++        };
++        let source: ID3D11Resource = texture(&device, &base, Some(&pixels))
++            .cast()
++            .expect("resource");
++        let target_desc = D3D11_TEXTURE2D_DESC {
++            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
++            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
++            ..base
++        };
++        let target = texture(&device, &target_desc, None);
++        let pass = ToSdr::new(
++            &device,
++            Size {
++                width: 4,
++                height: 1,
++            },
++            &target,
++            white,
++        )
++        .expect("pass");
++        pass.run(&ctx, &source).expect("run");
++        let staging_desc = D3D11_TEXTURE2D_DESC {
++            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
++            Usage: D3D11_USAGE_STAGING,
++            BindFlags: 0,
++            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
++            ..base
++        };
++        let staging = texture(&device, &staging_desc, None);
++        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
++        let out = unsafe {
++            ctx.CopyResource(&staging, &target);
++            ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
++                .expect("map");
++            let row = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), 16).to_vec();
++            ctx.Unmap(&staging, 0);
++            row
++        };
++        for (i, &g) in greys.iter().enumerate() {
++            let px = &out[i * 4..i * 4 + 3];
++            assert!(
++                px.iter().all(|&c| c.abs_diff(g) <= 2),
++                "grey {g} streamed as {px:?}"
++            );
++        }
++    }
++
++    /// Needs a desktop to duplicate (run in a signed-in session); on an HDR output it covers
++    /// the FP16 path end to end. Prints what it read; a black picture fails.
++    #[test]
++    #[ignore = "duplicates the primary output of a real desktop"]
++    fn gpu_dda_primary_output_is_not_black() {
++        use windows::Win32::Foundation::POINT;
++        use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
++        let factory: windows::Win32::Graphics::Dxgi::IDXGIFactory1 =
++            unsafe { windows::Win32::Graphics::Dxgi::CreateDXGIFactory1() }.expect("factory");
++        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
++        let (adapter, output) =
++            super::super::dda::output_for_monitor(&factory, monitor).expect("output");
++        let device = super::super::create_device_with_driver(
++            Some(&adapter),
++            windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN,
++        )
++        .expect("device");
++        let ctx = unsafe { device.GetImmediateContext() }.expect("context");
++        let mut dda = super::super::dda::Dda::open(&device, &output).expect("duplication");
++        let mut got = false;
++        for _ in 0..40 {
++            if dda.next(&ctx, 250).expect("frame") == super::super::dda::DdaFrame::New {
++                got = true;
++                break;
++            }
++        }
++        assert!(got, "no frame in 10 s");
++        let size = dda.size();
++        let mut desc = D3D11_TEXTURE2D_DESC::default();
++        unsafe { dda.texture().GetDesc(&mut desc) };
++        let staging_desc = D3D11_TEXTURE2D_DESC {
++            Usage: D3D11_USAGE_STAGING,
++            BindFlags: 0,
++            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
++            MiscFlags: 0,
++            ..desc
++        };
++        let staging = texture(&device, &staging_desc, None);
++        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
++        let (mean, centre) = unsafe {
++            ctx.CopyResource(&staging, dda.texture());
++            ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
++                .expect("map");
++            let pitch = mapped.RowPitch as usize;
++            let bytes =
++                std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * size.height as usize);
++            let mut sum = 0u64;
++            for y in (0..size.height as usize).step_by(16) {
++                for x in (0..size.width as usize).step_by(16) {
++                    sum += u64::from(bytes[y * pitch + x * 4 + 1]);
++                }
++            }
++            let n = u64::from(size.height).div_ceil(16) * u64::from(size.width).div_ceil(16);
++            let c = (size.height as usize / 2) * pitch + (size.width as usize / 2) * 4;
++            let centre = bytes[c..c + 4].to_vec();
++            ctx.Unmap(&staging, 0);
++            (sum / n, centre)
++        };
++        println!(
++            "DDA {}x{} HDR pass {} mean green {mean} centre BGRA {centre:?}",
++            size.width,
++            size.height,
++            dda.is_hdr()
++        );
++        assert!(mean > 8, "the duplicated picture is black");
++    }
++}
+-- 
+2.53.0
+

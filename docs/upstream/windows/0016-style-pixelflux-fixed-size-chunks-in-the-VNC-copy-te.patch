@@ -1,0 +1,27 @@
+From 1e9b5646347790108dd87340936ebea4535c3e74 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 15:45:45 -0500
+Subject: [PATCH 16/16] style(pixelflux): fixed-size chunks in the VNC copy
+ test
+
+Clippy's chunks_exact_to_as_chunks lint refused the test build.
+---
+ crates/pixelflux/src/vnc/mod.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crates/pixelflux/src/vnc/mod.rs b/crates/pixelflux/src/vnc/mod.rs
+index 146c025..16683c5 100644
+--- a/crates/pixelflux/src/vnc/mod.rs
++++ b/crates/pixelflux/src/vnc/mod.rs
+@@ -2079,7 +2079,7 @@ mod tests {
+         }
+         // Each pixel quad holds its row-major index in every byte but pad.
+         let mut framebuffer = vec![0u8; 4 * 4 * 4];
+-        for (i, px) in framebuffer.chunks_exact_mut(4).enumerate() {
++        for (i, px) in framebuffer.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+             px[0] = i as u8;
+             px[1] = i as u8;
+             px[2] = i as u8;
+-- 
+2.53.0
+
