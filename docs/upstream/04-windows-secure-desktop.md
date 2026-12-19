@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Four patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Five patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 
@@ -14,6 +14,7 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 | `0002` input on the input desktop | `SendInput` and `GetCursorInfo` act on the calling thread's desktop. Each injected batch and cursor read re-attaches to the input desktop at most every 250 ms, and at once when `SendInput` delivers fewer events than sent (then retries once). | Yes, with 0001. |
 | `0003` Win32 clipboard monitor | The Win32 monitor's `alive` flag was set by its own thread after spawn, so the loop saw it dead and respawned it. It is set at construction now. On Windows the xclip fallback is gone, and an unavailable clipboard (secure desktop, busy) logs one warning and retries quietly. | Yes: a bug fix, independent. |
 | `0004` Parsec virtual display | `is_dynamic_output` and the display agent also accept the Parsec Virtual Display adapter (`Root\Parsec\VDA`, or a description containing "Parsec Virtual Display"). Parsec offers many standard modes; custom ones come from `HKLM\SOFTWARE\Parsec\vdd` (not written by Selkies). | Optional. |
+| `0005` browser resize reaches virtual displays | `win32_display::outputs()` and the adapter lookup walked only 16 `EnumDisplayDevices` indices. The Parsec driver registers up to 16 detached `\\.\DISPLAYn` devices first, so the Virtual Display Driver output (and the primary) were never seen and a browser resize silently kept the old mode. Walk 256. `fit_mode` now picks the advertised mode nearest the request in log space (`ln(w/W)^2 + ln(h/H)^2`) instead of the largest that fits (which gave 800x600 for a 1280x800 window). | Yes, with 0004. |
 
 ## Verification (Windows 11 build 26300 VM, software x264 on WARP, selkies run as SYSTEM in session 1 through PsExec `-s -i 1`)
 
@@ -29,5 +30,9 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 
 - Win+L sent through the stream does not lock (Windows does not act on a synthetic Win+L); Ctrl+Alt+Del needs `SendSAS` from a service. The lock screen was reached with `LockWorkStation`.
 - NVENC with DDA (no GPU in the VM): the zero-copy path registers the persistent copy texture, as WGC registers its pool textures. Needs the RTX host.
-- The Parsec display: its driver reports monitor creation success, but the monitor disappears about three seconds after the add IOCTL in this VM even with the keepalive ping running, so no resize was run on it.
-- A browser viewport resize did not change the VDD mode in these runs; resizing was tested by changing the mode directly.
+- Resize on the Parsec display (see the P1d task 3 notes in `docs/operate/windows-workstations.md`). Parsec reads custom modes from `HKLM\SOFTWARE\Parsec\vdd` (slots 0-4, `w`/`h`/`hz` DWORDs, nomi-san/parsec-vdd) only when the adapter initialises, so they cannot be added per resize; the engine snaps to the nearest advertised mode instead.
+- (superseded, kept for history) The Parsec display: its driver reports monitor creation success, but the monitor disappears about three seconds after the add IOCTL in this VM even with the keepalive ping running, so no resize was run on it.
+
+## Browser resize (patch 0005)
+
+Playwright viewport 1920x1080 -> 800x600 -> 1280x800 -> 1600x900 -> 1024x768 against the engine as the console user (MttVDD primary, modes 800x600, 1366x768, 1920x1080, 2560x1440, 3840x2160). Two seconds after each change the canvas and the VDD mode (`Win32_VideoController`) were 1920x1080, 800x600, 1366x768 (nearest to 1280x800), 1366x768, 1366x768. The change lands in about 0.5 s (a polling run saw the canvas switch 508-608 ms after the viewport change), the capture restarts at the new size and the stream continues. A mode the driver does not advertise cannot be applied exactly: `ChangeDisplaySettingsExW` refuses it, so the output snaps. Add sizes to `C:\VirtualDisplayDriver\vdd_settings.xml` for more exact fits. `cargo test -p selkies --lib win32_display fit_tests` passes on the VM.
