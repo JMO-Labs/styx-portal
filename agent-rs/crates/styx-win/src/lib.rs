@@ -6,7 +6,11 @@ pub mod fmt;
 #[cfg(windows)]
 pub mod acl;
 #[cfg(windows)]
+pub mod display;
+#[cfg(windows)]
 pub mod files;
+#[cfg(windows)]
+pub mod hook;
 #[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
@@ -14,7 +18,11 @@ pub mod launch;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
+pub mod privacy;
+#[cfg(windows)]
 pub mod session;
+#[cfg(windows)]
+pub mod topology;
 #[cfg(windows)]
 pub mod vdd;
 #[cfg(windows)]

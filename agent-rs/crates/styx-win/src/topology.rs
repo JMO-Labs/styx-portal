@@ -1,0 +1,230 @@
+//! Display topology (CCD): snapshot the active layout, switch to "Parsec display only", restore.
+//!
+//! `restore` is the safety net of privacy mode, so it is deliberately forgiving: it replays the
+//! saved layout and, if Windows refuses (adapter ids change across reboots), falls back to
+//! `SDC_TOPOLOGY_EXTEND`, which re-enables every connected display.
+//!
+//! Neither change is saved to the display database (`SDC_SAVE_TO_DATABASE`): after a crash and
+//! reboot Windows therefore comes back with the user's own layout.
+use serde::{Deserialize, Serialize};
+use windows::Win32::Devices::Display::{
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS,
+    QUERY_DISPLAY_CONFIG_FLAGS, QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY,
+    SDC_TOPOLOGY_EXTEND, SDC_USE_SUPPLIED_DISPLAY_CONFIG, SET_DISPLAY_CONFIG_FLAGS,
+    SetDisplayConfig,
+};
+use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+
+const PATH_ACTIVE: u32 = 0x1;
+const MODE_IDX_INVALID: u32 = 0xFFFF_FFFF;
+
+/// Raw `repr(C)` CCD records, hex-encoded: the layout is the OS's own, so replaying the exact
+/// bytes is the most faithful restore. Lengths are validated on load.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Topology {
+    paths: Vec<String>,
+    modes: Vec<String>,
+}
+
+fn to_hex<T>(v: &T) -> String {
+    let mut b = vec![0u8; std::mem::size_of::<T>()];
+    // SAFETY: `v` is a live `T`; the copy is untyped so padding bytes are fine; sizes match.
+    unsafe { std::ptr::copy_nonoverlapping((v as *const T).cast::<u8>(), b.as_mut_ptr(), b.len()) };
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `None` unless `s` is exactly `size_of::<T>()` bytes of hex. `T` must be plain-old-data.
+fn from_hex<T: Default>(s: &str) -> Option<T> {
+    let n = std::mem::size_of::<T>();
+    if s.len() != n * 2 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = T::default();
+    for i in 0..n {
+        let byte = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+        // SAFETY: `i < size_of::<T>()`; every bit pattern is valid for the CCD POD structs.
+        unsafe { (&mut out as *mut T).cast::<u8>().add(i).write(byte) };
+    }
+    Some(out)
+}
+
+type Cfg = (Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>);
+
+fn query(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<Cfg, String> {
+    for _ in 0..4 {
+        let (mut np, mut nm) = (0u32, 0u32);
+        // SAFETY: valid out pointers.
+        let e = unsafe { GetDisplayConfigBufferSizes(flags, &mut np, &mut nm) };
+        if e.0 != 0 {
+            return Err(format!("GetDisplayConfigBufferSizes failed: {}", e.0));
+        }
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+        // SAFETY: buffers are sized to the counts just queried and the counts are passed in.
+        let e = unsafe {
+            QueryDisplayConfig(
+                flags,
+                &mut np,
+                paths.as_mut_ptr(),
+                &mut nm,
+                modes.as_mut_ptr(),
+                None,
+            )
+        };
+        if e == ERROR_INSUFFICIENT_BUFFER {
+            continue; // the layout changed between the two calls
+        }
+        if e.0 != 0 {
+            return Err(format!("QueryDisplayConfig failed: {}", e.0));
+        }
+        paths.truncate(np as usize);
+        modes.truncate(nm as usize);
+        return Ok((paths, modes));
+    }
+    Err("display layout kept changing while it was queried".into())
+}
+
+fn apply(
+    paths: &[DISPLAYCONFIG_PATH_INFO],
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+) -> Result<(), String> {
+    let flags: SET_DISPLAY_CONFIG_FLAGS =
+        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES;
+    // SAFETY: slices are valid for the call; SetDisplayConfig copies them.
+    let e = unsafe { SetDisplayConfig(Some(paths), (!modes.is_empty()).then_some(modes), flags) };
+    if e != 0 {
+        return Err(format!("SetDisplayConfig failed: {e}"));
+    }
+    Ok(())
+}
+
+/// The currently active layout.
+pub fn snapshot() -> Result<Topology, String> {
+    let (paths, modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    Ok(Topology {
+        paths: paths.iter().map(to_hex).collect(),
+        modes: modes.iter().map(to_hex).collect(),
+    })
+}
+
+/// Device path of the monitor on a path's target (`DISPLAY\PSCCDD0\…` for Parsec).
+fn target_device_path(p: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+    let mut t = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            size: std::mem::size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+            adapterId: p.targetInfo.adapterId,
+            id: p.targetInfo.id,
+        },
+        ..Default::default()
+    };
+    // SAFETY: `t.header` describes the full packet; the call fills it in place.
+    if unsafe { DisplayConfigGetDeviceInfo(&mut t.header) } != 0 {
+        return None;
+    }
+    let end = t.monitorDevicePath.iter().position(|&c| c == 0)?;
+    Some(String::from_utf16_lossy(&t.monitorDevicePath[..end]))
+}
+
+/// One line per active path: target monitor, source position and size. For diagnostics (`display dump`).
+pub fn describe() -> Result<Vec<String>, String> {
+    let (paths, modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    Ok(paths
+        .iter()
+        .map(|p| {
+            // SAFETY: `modeInfoIdx` is the plain u32 view of the union; any bit pattern is valid.
+            let idx = unsafe { p.sourceInfo.Anonymous.modeInfoIdx } as usize;
+            let src = modes.get(idx).map(|m| {
+                // SAFETY: `sourceMode` is the active member for source mode entries.
+                let sm = unsafe { m.Anonymous.sourceMode };
+                format!(
+                    "{}x{} at ({},{})",
+                    sm.width, sm.height, sm.position.x, sm.position.y
+                )
+            });
+            format!(
+                "{} flags={:#x} src={}",
+                target_device_path(p).unwrap_or_default(),
+                p.flags,
+                src.unwrap_or_else(|| "no mode".into())
+            )
+        })
+        .collect())
+}
+
+/// Activate only the display whose monitor device path contains `needle` (case-insensitive);
+/// every other output goes dark. Verified by re-querying.
+pub fn virtual_only(needle: &str) -> Result<(), String> {
+    let needle = needle.to_ascii_lowercase();
+    let (all, _) = query(QDC_ALL_PATHS)?;
+    let mut path = all
+        .into_iter()
+        .filter(|p| p.targetInfo.targetAvailable.as_bool())
+        .find(|p| target_device_path(p).is_some_and(|d| d.to_ascii_lowercase().contains(&needle)))
+        .ok_or_else(|| format!("no connected display matching {needle:?}"))?;
+    path.flags |= PATH_ACTIVE;
+    // Mode indexes are only meaningful for the array they came from: let Windows pick modes.
+    path.sourceInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
+    path.targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
+    apply(&[path], &[])?;
+    let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    let ok = now.len() == 1
+        && target_device_path(&now[0]).is_some_and(|d| d.to_ascii_lowercase().contains(&needle));
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "topology did not switch ({} active paths)",
+            now.len()
+        ))
+    }
+}
+
+/// Put `t` back; if Windows refuses the saved arrays, extend onto every connected display.
+pub fn restore(t: &Topology) -> Result<(), String> {
+    let paths: Option<Vec<DISPLAYCONFIG_PATH_INFO>> = t.paths.iter().map(|s| from_hex(s)).collect();
+    let modes: Option<Vec<DISPLAYCONFIG_MODE_INFO>> = t.modes.iter().map(|s| from_hex(s)).collect();
+    let replay = match (paths, modes) {
+        (Some(p), Some(m)) if !p.is_empty() => apply(&p, &m),
+        _ => Err("saved topology is unreadable".into()),
+    };
+    let Err(first) = replay else { return Ok(()) };
+    tracing::warn!("replaying the saved topology failed ({first}); extending onto all displays");
+    // SAFETY: topology-only call, no arrays.
+    let e = unsafe { SetDisplayConfig(None, None, SDC_APPLY | SDC_TOPOLOGY_EXTEND) };
+    if e == 0 {
+        Ok(())
+    } else {
+        Err(format!("{first}; extend fallback failed: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_roundtrip_and_validation() {
+        let p = DISPLAYCONFIG_PATH_INFO {
+            flags: 5,
+            ..Default::default()
+        };
+        let h = to_hex(&p);
+        let back: DISPLAYCONFIG_PATH_INFO = from_hex(&h).unwrap();
+        assert_eq!(back.flags, 5);
+        assert!(from_hex::<DISPLAYCONFIG_PATH_INFO>(&h[2..]).is_none());
+        assert!(from_hex::<DISPLAYCONFIG_PATH_INFO>(&"zz".repeat(h.len() / 2)).is_none());
+    }
+
+    /// QueryDisplayConfig needs an interactive session (it fails with 5 in SSH/session 0):
+    /// `cargo test -- --ignored` from the desktop.
+    #[test]
+    #[ignore]
+    fn snapshot_serialises() {
+        let t = snapshot().expect("snapshot");
+        let back: Topology = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(t, back);
+    }
+}

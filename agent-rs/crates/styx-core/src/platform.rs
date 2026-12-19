@@ -66,8 +66,15 @@ pub trait Platform: Send + Sync + 'static {
     }
     /// Merged last into health (privacy, `seat_shell="console"`, …).
     fn health_extra(&self) -> Map<String, Value>;
-    /// Called by the gateway on `active_connections` 0→1 / 1→0.
+    /// Called by the gateway on `active_connections` 0→1 / 1→0, and with `false` when the
+    /// gateway is torn down while viewers were connected. Must be idempotent.
     fn stream_active(&self, _active: bool) {}
+    /// Once, before the first engine spawn (Windows: undo a privacy session a crash left behind).
+    fn start(&self) {}
+    /// Once, when the agent shuts down cleanly (Windows: end any privacy session).
+    fn stop(&self) {}
+    /// The portal's stream settings, at start and whenever they change (Windows: `privacy_mode`).
+    fn apply_settings(&self, _settings: &Value) {}
     /// The platform's own state directory, secured at start regardless of `--config`.
     fn state_dir(&self) -> Option<PathBuf> {
         None

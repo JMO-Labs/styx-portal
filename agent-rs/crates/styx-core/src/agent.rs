@@ -103,6 +103,9 @@ impl Agent {
             pick_free_port()?,
         );
         let hostname = platform.host_info().hostname;
+        platform.apply_settings(&cfg.stream_settings);
+        let p = platform.clone();
+        let _ = tokio::task::spawn_blocking(move || p.start()).await;
         Ok(Agent {
             platform,
             interval: opts.timing.default_interval,
@@ -149,14 +152,22 @@ impl Agent {
     }
 
     async fn stop_gateway(&mut self) {
+        let had_viewers = self.viewers();
         if let Some(g) = self.gateway.take() {
             g.stop().await;
+            if had_viewers {
+                // The gateway can't report its viewers leaving once it is gone.
+                let p = self.platform.clone();
+                let _ = tokio::task::spawn_blocking(move || p.stream_active(false)).await;
+            }
         }
     }
 
     pub(crate) async fn shutdown(&mut self) {
         self.stop_gateway().await;
         self.sup.terminate(TERMINATE_GRACE).await;
+        let p = self.platform.clone();
+        let _ = tokio::task::spawn_blocking(move || p.stop()).await;
     }
 
     /// The gateway asked for an engine restart (idle / max-session cut).
@@ -297,6 +308,7 @@ impl Agent {
     }
 
     fn settings_changed(&mut self, new: Value) {
+        self.platform.apply_settings(&new);
         let old = std::mem::replace(&mut self.cfg.stream_settings, new.clone());
         if transport_changed(&old, &new) {
             let _ = std::fs::remove_file(self.cfg.state_dir().join("stream-mode"));

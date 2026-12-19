@@ -1,4 +1,5 @@
 //! `WinPlatform`: the `styx_core::platform::Platform` implementation for Windows.
+use crate::privacy::Privacy;
 use crate::{files, fmt, host, launch};
 use serde_json::{Map, Value};
 use std::io;
@@ -6,9 +7,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
 
-#[derive(Default)]
 pub struct WinPlatform {
     updater: Mutex<Option<std::process::Child>>,
+    privacy: Privacy,
+}
+
+impl Default for WinPlatform {
+    fn default() -> Self {
+        WinPlatform {
+            updater: Mutex::default(),
+            privacy: Privacy::new(state_dir()),
+        }
+    }
 }
 
 /// `%ProgramData%\Styx`: config, state, logs.
@@ -59,7 +69,23 @@ impl Platform for WinPlatform {
         files::user_downloads()
     }
     fn health_extra(&self) -> Map<String, Value> {
-        Map::new()
+        let mut m = Map::new();
+        m.insert("seat_shell".into(), "console".into());
+        m.insert("privacy".into(), self.privacy.status().into());
+        m
+    }
+    fn stream_active(&self, active: bool) {
+        self.privacy.on_stream(active);
+    }
+    fn start(&self) {
+        self.privacy.recover();
+    }
+    fn stop(&self) {
+        self.privacy.stop();
+    }
+    fn apply_settings(&self, settings: &Value) {
+        let on = settings.get("privacy_mode").and_then(Value::as_bool);
+        self.privacy.set_enabled(on.unwrap_or(true));
     }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())

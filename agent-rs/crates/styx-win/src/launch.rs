@@ -38,7 +38,8 @@ pub const SESSION_CHANGED: i32 = -2;
 enum Inner {
     Win {
         process: Owned,
-        _job: Owned,
+        /// `None` for helpers that must outlive the service (the privacy hook).
+        _job: Option<Owned>,
         pid: u32,
         session: u32,
     },
@@ -95,6 +96,17 @@ fn running_as_system() -> bool {
 /// Start `spec` on the console desktop as SYSTEM, stdout/stderr appended to `log`.
 /// Not SYSTEM (debug run): a plain child process with the same env and log.
 pub fn spawn_in_console(spec: &EngineSpec, log: &Path) -> io::Result<WinProcess> {
+    spawn_impl(spec, log, true)
+}
+
+/// Like [`spawn_in_console`] but the child is NOT killed when the service dies. For the privacy
+/// input hook, which must outlive a crashed agent so it can lock the console before letting go.
+/// Stopping it is then explicit (`kill`).
+pub fn spawn_in_console_persistent(spec: &EngineSpec, log: &Path) -> io::Result<WinProcess> {
+    spawn_impl(spec, log, false)
+}
+
+fn spawn_impl(spec: &EngineSpec, log: &Path, kill_with_service: bool) -> io::Result<WinProcess> {
     let logf = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -184,12 +196,16 @@ pub fn spawn_in_console(spec: &EngineSpec, log: &Path) -> io::Result<WinProcess>
     .map_err(werr)?;
     let process = Owned(pi.hProcess);
     let thread = Owned(pi.hThread);
-    let job = job_kill_on_close(&process).inspect_err(|_| {
-        // SAFETY: never leave an engine running that could outlive the service.
-        unsafe {
-            let _ = TerminateProcess(process.0, 1);
-        }
-    })?;
+    let job = if kill_with_service {
+        Some(job_kill_on_close(&process).inspect_err(|_| {
+            // SAFETY: never leave an engine running that could outlive the service.
+            unsafe {
+                let _ = TerminateProcess(process.0, 1);
+            }
+        })?)
+    } else {
+        None
+    };
     // SAFETY: `thread` is the suspended primary thread.
     unsafe { ResumeThread(thread.0) };
     Ok(WinProcess(Inner::Win {
@@ -277,4 +293,61 @@ impl EngineProcess for WinProcess {
             Inner::Child(c) => c.kill(),
         }
     }
+}
+
+/// Run a short-lived program as the logged-on console user (not SYSTEM), e.g. `LockWorkStation`,
+/// which only affects the calling process's own session. `program` is always one of our own
+/// constants (never config or network input). Returns `Ok(false)` when nobody is logged on
+/// (nothing to lock); waits up to `wait` for the program and reports whether it exited 0.
+pub fn spawn_as_console_user(
+    program: &Path,
+    args: &[String],
+    wait: std::time::Duration,
+) -> io::Result<bool> {
+    use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+    let Some(token) = crate::session::console_user_token() else {
+        return Ok(false);
+    };
+    let mut env: *mut c_void = std::ptr::null_mut();
+    // SAFETY: valid out pointer and a live primary token; destroyed below on every path.
+    unsafe { CreateEnvironmentBlock(&mut env, Some(token.0), false) }.map_err(werr)?;
+    let prog = wide(program.as_os_str());
+    let mut cmd = wide(OsStr::new(&command_line(&program.to_string_lossy(), args)));
+    let mut desktop = wide(OsStr::new("winsta0\\default"));
+    let si = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        lpDesktop: PWSTR(desktop.as_mut_ptr()),
+        ..Default::default()
+    };
+    let mut pi = PROCESS_INFORMATION::default();
+    // SAFETY: as in `spawn_in_console`; `env` is the block CreateEnvironmentBlock returned.
+    let created = unsafe {
+        CreateProcessAsUserW(
+            Some(token.0),
+            PCWSTR(prog.as_ptr()),
+            Some(PWSTR(cmd.as_mut_ptr())),
+            None,
+            None,
+            false,
+            CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+            Some(env.cast_const()),
+            PCWSTR::null(),
+            &si,
+            &mut pi,
+        )
+    };
+    // SAFETY: `env` came from CreateEnvironmentBlock and is freed once.
+    unsafe {
+        let _ = DestroyEnvironmentBlock(env);
+    }
+    created.map_err(werr)?;
+    let (process, _thread) = (Owned(pi.hProcess), Owned(pi.hThread));
+    // SAFETY: live process handle.
+    let done = unsafe { WaitForSingleObject(process.0, wait.as_millis() as u32) } == WAIT_OBJECT_0;
+    let mut code = 1u32;
+    if done {
+        // SAFETY: live handle, valid out pointer.
+        unsafe { GetExitCodeProcess(process.0, &mut code) }.map_err(werr)?;
+    }
+    Ok(done && code == 0)
 }

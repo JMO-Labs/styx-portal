@@ -3,6 +3,8 @@
 mod dev_platform;
 mod enroll;
 #[cfg(windows)]
+mod hook_win;
+#[cfg(windows)]
 mod service_win;
 
 use std::path::PathBuf;
@@ -189,6 +191,10 @@ fn main() -> ExitCode {
             println!("styx-agent {VERSION}");
             ExitCode::SUCCESS
         }
+        #[cfg(windows)]
+        "privacy-hook" => hook_win::run(&args),
+        #[cfg(windows)]
+        "display" => hook_win::display(&args),
         "run" | "status" | "update" | "enroll" | "deregister" | "service" => {
             let Some(p) = platform() else {
                 eprintln!("no platform implementation for this OS yet");
