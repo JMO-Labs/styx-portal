@@ -114,25 +114,37 @@ if (-not $Upgrade) {
     # folder is created with its DACL in place (same rule as the agent's secure_state_dir).
     $sd = Split-Path $tokenFile
     $sddl = 'O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
-    if (Test-Path -LiteralPath $sd) {
-        $item = Get-Item -LiteralPath $sd -Force
-        $acl = Get-Acl -LiteralPath $sd
-        $trusted = -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-            $item.PSIsContainer -and $acl.AreAccessRulesProtected -and
-            @('BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM') -contains $acl.Owner
-        if (-not $trusted) {
-            $aside = "$sd.untrusted-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
-            Move-Item -LiteralPath $sd -Destination $aside -Force
-            Note "WARNING: moved an untrusted $sd aside to $aside"
+    $ok = @('S-1-5-18', 'S-1-5-32-544')   # SYSTEM, Administrators (SIDs: names are localized)
+    function Test-Trusted($path) {
+        $item = Get-Item -LiteralPath $path -Force
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        $acl = Get-Acl -LiteralPath $path
+        $sid = [Security.Principal.SecurityIdentifier]
+        if (-not $acl.AreAccessRulesProtected) { return $false }
+        if ($ok -notcontains $acl.GetOwner($sid).Value) { return $false }
+        foreach ($r in $acl.GetAccessRules($true, $true, $sid)) {
+            if ($ok -notcontains $r.IdentityReference.Value) { return $false }
         }
+        return $true
+    }
+    if ((Test-Path -LiteralPath $sd) -and -not (Test-Trusted $sd)) {
+        $aside = "$sd.untrusted-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
+        Move-Item -LiteralPath $sd -Destination $aside -Force
+        Note "WARNING: moved an untrusted $sd aside to $aside"
     }
     if (-not (Test-Path -LiteralPath $sd)) {
         $ds = New-Object Security.AccessControl.DirectorySecurity
         $ds.SetSecurityDescriptorSddlForm($sddl)
         [void][IO.Directory]::CreateDirectory($sd, $ds)
     }
+    # Re-check after creating: a racing standard user could have made the folder in between.
+    if (-not (Test-Trusted $sd)) { Fail 7 "$sd is not a SYSTEM/Administrators-only folder; refusing to write the enroll token." }
     Remove-Item -LiteralPath $tokenFile -Force -ErrorAction SilentlyContinue
-    $fs = [IO.File]::Open($tokenFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    # The file carries its own protected DACL, so it never inherits from the parent; CreateNew fails on any existing file.
+    $fsec = New-Object Security.AccessControl.FileSecurity
+    $fsec.SetSecurityDescriptorSddlForm('O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)')
+    $fs = New-Object IO.FileStream($tokenFile, [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write,
+        [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $fsec)
     try { $b = [Text.Encoding]::UTF8.GetBytes($Token); $fs.Write($b, 0, $b.Length) } finally { $fs.Dispose() }
     $msiArgs += "STYX_SERVER=`"$Server`""
     if ($CaPin) { $msiArgs += "STYX_CA_PIN=`"$CaPin`"" }
