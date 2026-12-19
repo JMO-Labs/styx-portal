@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Sixteen patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Seventeen patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 
@@ -26,6 +26,7 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 | `0014` HDR desktops | **Fixes PR #758 itself:** on an output with HDR on, 8-bit desktop duplication streamed SDR midtones too bright (grey 85 as 143, 170 as 255 at a 240-nit SDR white). HDR outputs now duplicate in FP16 and a pixel shader divides by the SDR white level and sRGB-encodes. Verified on an Odyssey G9 with HDR on: greys stream as 0/85/170/255. | Yes. |
 | `0015` Scale smoke test | The Windows scale test assumed a 16:9 desktop; it now fits the box to the desktop's aspect (failed on a 32:9 monitor). | Yes. |
 | `0016` VNC test lint | `chunks_exact_to_as_chunks` clippy lint in a VNC test. | Yes. |
+| `0017` Fallback log once | The 8-bit duplication fallback line prints only when that fallback opens, not on every retry of a lost output. | Yes. |
 
 ## Verification (Windows 11 build 26300 VM, software x264 on WARP, selkies run as SYSTEM in session 1 through PsExec `-s -i 1`)
 
