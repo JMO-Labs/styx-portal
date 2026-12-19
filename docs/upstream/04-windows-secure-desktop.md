@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Twelve patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Thirteen patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 
@@ -22,6 +22,7 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 | `0010` NVENC H.264 width | **Fixes PR #758 itself:** a desktop wider than 4096 (a 5120x1440 super-ultrawide) opened NVENC H.264 at native width, which the driver refuses, so capture fell back to x264. The fitted output now stays within 4096 for H.264 and 8192 for HEVC/AV1. Verified on an RTX 4090. | Yes. |
 | `0011` AV1/HEVC on NVENC | **Fixes PR #758 itself:** Windows `start_capture` forced every codec but H.264 to software, and `active_codec` always reported h264, so the reconciler demoted AV1 to H.264. NVENC now serves AV1 and HEVC, and the reported codec is the real one. Verified on an RTX 4090 at 5120x1440. | Yes, high priority. |
 | `0012` NVENC frame headers | **Fixes PR #758 itself:** the Windows NVENC path labelled every frame H.264 in the wire header, so a browser that negotiated AV1 or HEVC refused the stream ("A key frame is required"). Headers now carry the real codec; the capture smoke test checks it. | Yes, with 0011. |
+| `0013` Stream settings log | The Windows `Stream settings active` line said `Mode: H264` (and `Software H264`) whatever the codec; it now names the session's codec. Cosmetic. | Yes. |
 
 ## Verification (Windows 11 build 26300 VM, software x264 on WARP, selkies run as SYSTEM in session 1 through PsExec `-s -i 1`)
 
