@@ -2,6 +2,7 @@
 //! logic so it is unit-tested on every OS and the crate compiles to (almost) nothing elsewhere.
 pub mod cmdline;
 pub mod fmt;
+pub mod parsec_modes;
 
 #[cfg(windows)]
 pub mod acl;
