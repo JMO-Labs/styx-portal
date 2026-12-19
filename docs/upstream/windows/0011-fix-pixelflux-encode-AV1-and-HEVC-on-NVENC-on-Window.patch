@@ -1,0 +1,122 @@
+From 85080ed23e0160706f159508a353fa7e5fddbf91 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 10:51:29 -0500
+Subject: [PATCH 11/11] fix(pixelflux): encode AV1 and HEVC on NVENC on Windows
+
+Windows start_capture still forced every codec but H.264 to software ("the NVENC wrapper codes
+H.264 only"), although the wrapper serves H.264, HEVC and AV1, so an RTX 4090 encoded AV1 in
+SVT-AV1 at 5120x1440 (about 0.5 GB of commit and eight encode threads per start). The Windows
+active_codec also always reported h264, so the reconciler took an AV1 capture for a fallback
+and demoted the display to H.264. The gate now follows nvenc_serves, and active_codec reports
+the codec the stream report recorded (None before the first encoder opens).
+
+Verified on game01 (RTX 4090, 5120x1440): AV1 and HEVC stream on NVENC at full width with no
+demotion; before, SVT-AV1 then a restart as x264.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/pixelflux/src/lib.rs         | 27 +++++++++++++++++----------
+ crates/pixelflux/src/windows/mod.rs | 23 ++++++++++++++++++++++-
+ 2 files changed, 39 insertions(+), 11 deletions(-)
+
+diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
+index 4ee7a26..7198d2c 100644
+--- a/crates/pixelflux/src/lib.rs
++++ b/crates/pixelflux/src/lib.rs
+@@ -11023,15 +11023,22 @@ impl ScreenCapture {
+         Ok(Codec::from_id(id).map(|c| c.name().to_string()))
+     }
+ 
+-    /// A running Windows capture streams H.264 on either its NVENC or software path; a
+-    /// VNC capture encodes through the same software rung.
++    /// The codec a running Windows capture streams, as its stream report recorded it (NVENC
++    /// or software, H.264, HEVC or AV1); None before its first encoder opens. A VNC capture
++    /// encodes through the software H.264 rung.
+     #[cfg(target_os = "windows")]
+     pub fn active_codec(&self) -> Result<Option<String>, Error> {
+-        let active = {
+-            let st = self.inner.lock().unwrap();
+-            st.backend == 3 || st.backend == 4
+-        };
+-        Ok(active.then(|| Codec::H264.name().to_string()))
++        let st = self.inner.lock().unwrap();
++        Ok(match st.backend {
++            3 => st
++                .win_controls
++                .as_ref()
++                .map(|c| c.report.info().codec)
++                .filter(|c| !c.is_empty())
++                .map(str::to_string),
++            4 => Some(Codec::H264.name().to_string()),
++            _ => None,
++        })
+     }
+ 
+     /// No capture runs elsewhere to name the codec of, so the read reports none.
+@@ -12466,9 +12473,9 @@ impl ScreenCapture {
+             return self.start_vnc_capture(sink, settings);
+         }
+         let mut rs = settings;
+-        // The Windows NVENC wrapper codes H.264 only. Every other codec takes the shared
+-        // software pipeline, which selects the encoder the build actually links.
+-        if rs.codec != Codec::H264 {
++        // NVENC serves H.264, HEVC and AV1; every other codec takes the shared software
++        // pipeline, which selects the encoder the build actually links.
++        if !crate::windows::nvenc_serves(rs.codec) {
+             rs.use_cpu = true;
+         }
+         // CRF is served by the software pipeline; the hardware path keeps its CBR budget.
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index dd976fa..88a4643 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -764,6 +764,11 @@ fn nvenc_codec_guid(codec: Codec) -> Option<GUID> {
+     }
+ }
+ 
++/// Whether NVENC has an encoder for `codec` (H.264, HEVC, AV1).
++pub(crate) fn nvenc_serves(codec: Codec) -> bool {
++    nvenc_codec_guid(codec).is_some()
++}
++
+ /// Whether the settings and adapter permit an NVENC session: H.264, HEVC or AV1 at 8-bit
+ /// 4:2:0 (10-bit and full-color requests take the software path, which carries them).
+ ///
+@@ -1694,6 +1699,12 @@ mod tests {
+         assert!(!live_monitors().lock().unwrap().contains_key(&id));
+     }
+ 
++    #[test]
++    fn nvenc_serves_h264_hevc_and_av1_only() {
++        assert!(nvenc_serves(Codec::H264) && nvenc_serves(Codec::H265) && nvenc_serves(Codec::Av1));
++        assert!(!nvenc_serves(Codec::Jpeg) && !nvenc_serves(Codec::Vp8) && !nvenc_serves(Codec::Vp9));
++    }
++
+     #[test]
+     fn automatic_windows_routing_keeps_nvenc_while_the_software_node_refuses_it() {
+         let automatic = CaptureSettings {
+@@ -1794,9 +1805,19 @@ mod tests {
+             state.backend = 3;
+             state.win_controls = Some(controls);
+         }
++        assert_eq!(capture.active_codec().expect("before the encoder opens"), None);
++        {
++            let controls = capture.inner.lock().unwrap().win_controls.clone().unwrap();
++            let _report = crate::report::enter(&controls.report);
++            let settings = CaptureSettings {
++                codec: Codec::Av1,
++                ..Default::default()
++            };
++            record_encoder_path(&settings, false, "test GPU");
++        }
+         assert_eq!(
+             capture.active_codec().expect("active codec").as_deref(),
+-            Some("h264")
++            Some("av1")
+         );
+         capture.inner.lock().unwrap().backend = 0;
+         assert_eq!(capture.active_codec().expect("stopped codec"), None);
+-- 
+2.53.0
+

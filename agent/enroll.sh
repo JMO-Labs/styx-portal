@@ -266,7 +266,8 @@ for pair in "agent.py styx_agent.py" "engine.py engine.py" "engine_rs.py engine_
             "seat_labwc.py seat_labwc.py" "health.py health.py" \
             "refit.py refit.py" "seat_scale.py seat_scale.py" "shallow_pipe.py shallow_pipe.py" "viewers.py viewers.py" "seat_portal.py seat_portal.py" "seat_clipboard.py seat_clipboard.py" "portal_api.py portal_api.py" \
             "clipboard_bridge.py clipboard_bridge.py" "favicon.py favicon.py" "seat_thumb.py seat_thumb.py" "seat_thumb_grab.py seat_thumb_grab.py" "seat_scopes.py seat_scopes.py" "seat_hold.py seat_hold.py" "seat_input.py seat_input.py" "seat_monitor.py seat_monitor.py" \
-            "agent_update.py agent_update.py" "agent_updater.py agent_updater.py" "uninstall uninstall.sh"; do
+            "agent_update.py agent_update.py" "agent_updater.py agent_updater.py" \
+            "shim_codec_auto.js shim_codec_auto.js" "shim_codecpref.js shim_codecpref.js" "shim_favicon.js shim_favicon.js" "shim_gamemode.js shim_gamemode.js" "shim_idle.js shim_idle.js" "shim_lockcursor.js shim_lockcursor.js" "shim_refit.js shim_refit.js" "shim_title.js shim_title.js" "shim_touch_scroll.js shim_touch_scroll.js" "shim_webrtc.js shim_webrtc.js" "uninstall uninstall.sh"; do
   read -r remote local_name <<<"$pair"
   fetch "$SERVER/api/enroll/$remote" -o "$INSTALL_DIR/$local_name" \
     || fail E05 "Could not download $remote from $SERVER/api/enroll/. Server may be mid-restart or missing its ./agent mount (AGENT_DIR) — retry, then check server logs."

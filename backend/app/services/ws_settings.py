@@ -33,7 +33,7 @@ STREAM_SYS_KEYS = (
     "WORKSTATION_IDLE_TIMEOUT_ENABLED", "WORKSTATION_SEAT_WIDTH", "WORKSTATION_SEAT_HEIGHT",
     "WORKSTATION_TRANSPORT", "WORKSTATION_ENGINE", "WEBRTC_TURN_PROVIDER", "WEBRTC_MAX_SESSION_H",
     "CLOUDFLARE_TURN_TOKEN_ID", "CLOUDFLARE_TURN_API_TOKEN", "TURN_HOST", "TURN_PORT",
-    "TURN_PROTOCOL", "TURN_TLS",
+    "TURN_PROTOCOL", "TURN_TLS", "WORKSTATION_PRIVACY_MODE",
     "WORKSTATION_DEFAULT_ENCODER", "WORKSTATION_DEFAULT_FRAMERATE", "WORKSTATION_DEFAULT_BITRATE_KBPS",
     "WORKSTATION_DEFAULT_CRF", "WORKSTATION_DEFAULT_PAINT_OVER", "WORKSTATION_DEFAULT_STREAMING_MODE",
     "WORKSTATION_DEFAULT_FULLCOLOR", "TURN_SHARED_SECRET", "TURN_USERNAME", "TURN_PASSWORD",
@@ -88,17 +88,21 @@ def _apply_defaults(eff: dict, sys: Mapping[str, Any]) -> None:
         eff[out] = v
 
 
+_LINUX_ONLY = ("seat_shell", "seat_x11", "seat_width", "seat_height", "engine")
+
+
 def resolve_stream_settings(ws_ss: dict | None, sys: Mapping[str, Any],
-                            agent_version: str | None) -> dict:
+                            agent_version: str | None, platform: str = "linux") -> dict:
+    win = platform == "windows"   # own 0.x version stream: bypass the Linux version gates
     ss = dict(ws_ss or {})
     eff = {**ss,
            "idle_timeout_s": ss.get("idle_timeout_s", sys.get("WORKSTATION_IDLE_TIMEOUT_S")),
            "idle_warn_lead_s": ss.get("idle_warn_lead_s", sys.get("WORKSTATION_IDLE_WARN_LEAD_S")),
            "idle_timeout_enabled": ss.get("idle_timeout_enabled",
                                           sys.get("WORKSTATION_IDLE_TIMEOUT_ENABLED"))}
-    if not is_v2_agent(agent_version):
+    if not win and not is_v2_agent(agent_version):
         return eff
-    if supports_webrtc(agent_version):
+    if win or supports_webrtc(agent_version):
         want = ss.get("transport")
         transport = want if want in ("websockets", "webrtc") else \
             sys.get("WORKSTATION_TRANSPORT") or "websockets"
@@ -115,6 +119,13 @@ def resolve_stream_settings(ws_ss: dict | None, sys: Mapping[str, Any],
     for old, new in _VIDEO_ALIASES.items():
         if new not in eff and old in eff:
             eff[new] = eff[old]
+    if win:
+        eff.setdefault("encoder", "auto")
+        for k in _LINUX_ONLY:
+            eff.pop(k, None)
+        pm = ss.get("privacy_mode", sys.get("WORKSTATION_PRIVACY_MODE", True))
+        eff["privacy_mode"] = pm if isinstance(pm, bool) else True
+        return eff
     want = ss.get("engine")
     sysv = sys.get("WORKSTATION_ENGINE")
     eff["engine"] = want if want in _ENGINES else sysv if sysv in _ENGINES else "rs"

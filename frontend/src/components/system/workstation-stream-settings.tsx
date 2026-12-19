@@ -47,6 +47,8 @@ export function WorkstationStreamSettings({
   const [seatX11, setSeatX11] = useState<string>(
     ss.seat_x11 === "off" ? "off" : "auto"
   );
+  const isWindows = ws.platform === "windows";
+  const [privacy, setPrivacy] = useState<boolean>(ss.privacy_mode !== false);
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
@@ -58,8 +60,8 @@ export function WorkstationStreamSettings({
       use_paint_over_quality: paintOver,
       video_fullcolor: fullColor,
       transport,
-      seat_x11: seatX11,
     };
+    if (isWindows) next.privacy_mode = privacy; else next.seat_x11 = seatX11;
     if (encoder === "auto") delete next.encoder; else next.encoder = encoder;
     const crfNum = parseInt(crf, 10);
     if (!Number.isNaN(crfNum) && crfNum >= 5 && crfNum <= 50) {
@@ -129,25 +131,41 @@ export function WorkstationStreamSettings({
               <option value="webrtc">WebRTC</option>
             </select>
           </label>
-          <label
-            className="flex items-center gap-1.5"
-            title="Lets X11-only apps such as Steam run. Some GNOME 50 hosts deadlock with it; Auto detects that and turns it off on that host."
-          >
-            X11 apps (Xwayland)
-            <select
-              aria-label="X11 apps (Xwayland)"
-              className="rounded border border-border bg-surface px-1 py-0.5"
-              value={seatX11}
-              onChange={(e) => setSeatX11(e.target.value)}
+          {isWindows ? (
+            <>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={privacy}
+                       onChange={(e) => setPrivacy(e.target.checked)} />
+                Privacy mode
+              </label>
+              <span className="basis-full text-xs text-muted-foreground">
+                Physical monitors go dark and local input is blocked while you stream;
+                the PC locks when the stream ends.
+              </span>
+            </>
+          ) : (
+            <>
+            <label
+              className="flex items-center gap-1.5"
+              title="Lets X11-only apps such as Steam run. Some GNOME 50 hosts deadlock with it; Auto detects that and turns it off on that host."
             >
-              <option value="auto">Auto (falls back if the seat hangs)</option>
-              <option value="off">Off</option>
-            </select>
-          </label>
-          <span className="basis-full text-xs text-muted-foreground">
-            Lets X11-only apps such as Steam run. Some GNOME 50 hosts deadlock
-            with it; Auto detects that and turns it off on that host.
-          </span>
+              X11 apps (Xwayland)
+              <select
+                aria-label="X11 apps (Xwayland)"
+                className="rounded border border-border bg-surface px-1 py-0.5"
+                value={seatX11}
+                onChange={(e) => setSeatX11(e.target.value)}
+              >
+                <option value="auto">Auto (falls back if the seat hangs)</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <span className="basis-full text-xs text-muted-foreground">
+              Lets X11-only apps such as Steam run. Some GNOME 50 hosts deadlock
+              with it; Auto detects that and turns it off on that host.
+            </span>
+            </>
+          )}
           <label
             className="flex items-center gap-1.5"
             title="Preferred codec, if this GPU encodes it in hardware. Other hardware codecs stay as fallbacks for browsers that cannot decode it. Pick HEVC for viewers without AV1 hardware decode."

@@ -7,6 +7,7 @@
 | Frontend types | `npm run build` (`tsc -b`) | `frontend/` | yes |
 | Traefik plugin | `go test` | `traefik/plugins-local/src/github.com/styx-portal/styxlocation` | yes |
 | Agent | pytest | `agent/tests/` | not in CI |
+| Agent (Rust) | cargo test | `agent-rs/` | yes (ubuntu + windows) |
 | Full stack | Playwright | `e2e/` | not in CI (run locally) |
 | Stream quality | A/B harness | `e2e/stream-ab/` | no (needs real hardware) |
 
@@ -57,6 +58,15 @@ cd agent && ../backend/.venv/bin/python -m pytest tests -q
 
 `test_packaging.py` checks that every locally imported agent module is served for self-update and that `enroll --upgrade` is atomic and self-restoring.
 
+## Agent (Rust)
+
+```bash
+cd agent-rs
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-features
+```
+
 ## End-to-end (Playwright)
 
 `e2e/run.sh` builds and starts an isolated compose project (`styx-e2e`) with real
@@ -97,7 +107,7 @@ Both pipelines run the same stages; see [Releases](releases.md#ci-stage-graph).
 | Stage | GitHub Actions (`.github/workflows/ci.yml`) | GitLab (`.gitlab-ci.yml`) |
 |-------|-----------|--------|
 | Quality | `commitlint`, `quality` (ruff, mypy, `npm run build`) | `commitlint`, `ruff`, `mypy`, `frontend-build` |
-| Test | `test` (pytest, vitest), `plugin-test` | `pytest`, `vitest`, `plugin-test` |
+| Test | `test` (pytest, vitest), `plugin-test`, `agent-rs` (cargo, ubuntu + windows; GitHub only) | `pytest`, `vitest`, `plugin-test` |
 | Security | `security` (bandit, Trivy fs) | `bandit`, `trivy-fs` |
 
 **Run before every commit:** the checks for the area you touched, matching the

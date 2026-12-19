@@ -16,6 +16,7 @@ export function WorkstationsPanel() {
   const [enroll, setEnroll] = useState<EnrollToken | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"lan" | "public" | null>(null);
+  const [enrollOs, setEnrollOs] = useState<"linux" | "windows">("linux");
   const [revokeTarget, setRevokeTarget] = useState<Workstation | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<Workstation | null>(null);
   const [updateCmd, setUpdateCmd] = useState<WorkstationUpdateCommand | null>(null);
@@ -43,6 +44,8 @@ export function WorkstationsPanel() {
     setCopied(which);
     setTimeout(() => setCopied(null), 1500);
   };
+  const lanCmd = enrollOs === "windows" ? enroll?.windows_lan_command : enroll?.lan_command;
+  const pubCmd = enrollOs === "windows" ? enroll?.windows_public_command : enroll?.public_command;
   const openUpdate = async (ws: Workstation) => {
     setUpdateCmd(await api.workstationUpdateCommand(ws.id));
   };
@@ -99,7 +102,18 @@ export function WorkstationsPanel() {
         <div className="rounded-lg border border-border bg-surface p-4 space-y-3">
           <p className="text-sm">Run this on the workstation (token valid until{" "}
             {new Date(enroll.expires_at).toLocaleString()}, single use):</p>
-          {enroll.lan_command ? (
+          <div className="inline-flex gap-1" role="group" aria-label="Operating system">
+            {(["linux", "windows"] as const).map((os) => (
+              <Button key={os} size="sm" variant={enrollOs === os ? "secondary" : "ghost"}
+                      aria-pressed={enrollOs === os} onClick={() => setEnrollOs(os)}>
+                {os === "linux" ? "Linux" : "Windows"}
+              </Button>
+            ))}
+          </div>
+          {enrollOs === "windows" && (
+            <p className="text-xs text-muted-foreground">Run in an elevated PowerShell.</p>
+          )}
+          {lanCmd ? (
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">
                 Same network (LAN)
@@ -108,10 +122,10 @@ export function WorkstationsPanel() {
               </p>
               <div className="flex items-start gap-2">
                 <code className="flex-1 break-all rounded bg-muted px-2 py-1 text-xs">
-                  {enroll.lan_command}
+                  {lanCmd}
                 </code>
                 <Button
-                  onClick={() => copy(enroll.lan_command!, "lan")}
+                  onClick={() => copy(lanCmd!, "lan")}
                   variant="secondary"
                   size="sm"
                   title="Copy to clipboard"
@@ -133,10 +147,10 @@ export function WorkstationsPanel() {
             </p>
             <div className="flex items-start gap-2">
               <code className="flex-1 break-all rounded bg-muted px-2 py-1 text-xs">
-                {enroll.public_command}
+                {pubCmd}
               </code>
               <Button
-                onClick={() => copy(enroll.public_command, "public")}
+                onClick={() => copy(pubCmd!, "public")}
                 variant="secondary"
                 size="sm"
                 title="Copy to clipboard"
@@ -151,7 +165,7 @@ export function WorkstationsPanel() {
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             No workstations enrolled. Click "Enroll a workstation" and run the command
-            on a physical Linux machine on the same network.
+            on a physical Linux or Windows machine on the same network.
           </p>
         ) : rows.map((ws) => (
           <WorkstationRow key={ws.id} ws={ws} onManage={() => setManageId(ws.id)}

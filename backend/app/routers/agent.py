@@ -61,14 +61,14 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
     if isinstance(ver, str) and ver:
         ws.agent_version = ver
     _apply_update_report(ws, body.health.get("update"))
-    latest = get_latest_agent_version()
+    latest = get_latest_agent_version(ws.platform)
     if (ws.update_target and ws.agent_version == ws.update_target
             and ws.update_state != "ok"):
         ws.update_state = "ok"
         ws.update_at = datetime.now(timezone.utc)
     elif (_sys_settings.get("AGENT_AUTO_UPDATE") and latest
             and ws.agent_version not in ("", latest)
-            and can_self_update(ws.agent_version)
+            and can_self_update(ws.agent_version, ws.platform)
             and not (ws.update_target == latest
                      and ws.update_state in ("requested", "updating", "rolled_back", "failed"))):
         request_agent_update(ws, latest)
@@ -93,7 +93,7 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
     sys_settings_dict = stream_sys_settings(_sys_settings)
     sys_settings_dict["TURN_OVER_BUDGET"] = await turn_over_budget(session)
     effective_ss = resolve_stream_settings(ws.stream_settings, sys_settings_dict,
-                                           ws.agent_version)
+                                           ws.agent_version, ws.platform)
     idle_timeout = effective_ss["idle_timeout_s"]
     idle_enabled = effective_ss["idle_timeout_enabled"]
     # Idle disconnect backstop: the agent reports seconds since the last
@@ -141,6 +141,12 @@ def _apply_update_report(ws: Workstation, rep) -> None:
     state = rep.get("state")
     if state not in ("updating", "ok", "rolled_back", "failed"):
         return
+    # A retry re-requests the same target: the agent's report of the last try predates it.
+    at = rep.get("at")
+    if ws.update_state == "requested" and ws.update_at and isinstance(at, (int, float)):
+        asked = ws.update_at if ws.update_at.tzinfo else ws.update_at.replace(tzinfo=timezone.utc)
+        if at < asked.timestamp():
+            return
     err = rep.get("error")
     ws.update_state = state
     ws.update_error = str(err)[:500] if err else None
@@ -149,7 +155,7 @@ def _apply_update_report(ws: Workstation, rep) -> None:
 
 @router.get("/update-manifest")
 async def update_manifest(ws: Workstation = Depends(get_agent_workstation)):
-    return build_update_manifest()
+    return build_update_manifest(ws.platform)
 
 
 @router.get("/icon")

@@ -32,8 +32,8 @@ async def _ws(session, sub="a", *, ver="0.9.31", status="online", token=None, **
 def _latest(monkeypatch):
     import app.routers.agent as ar
     import app.routers.workstation_update as wu
-    monkeypatch.setattr(ar, "get_latest_agent_version", lambda: LATEST)
-    monkeypatch.setattr(wu, "get_latest_agent_version", lambda: LATEST)
+    monkeypatch.setattr(ar, "get_latest_agent_version", lambda *a, **k: LATEST)
+    monkeypatch.setattr(wu, "get_latest_agent_version", lambda *a, **k: LATEST)
 
 
 def _auth(t="a"):
@@ -67,7 +67,7 @@ async def test_request_update_409_when_current(admin_client, session):
 @pytest.mark.asyncio
 async def test_request_update_409_when_no_latest(admin_client, session, monkeypatch):
     import app.routers.workstation_update as wu
-    monkeypatch.setattr(wu, "get_latest_agent_version", lambda: "")
+    monkeypatch.setattr(wu, "get_latest_agent_version", lambda *a, **k: "")
     ws = await _ws(session)
     assert (await admin_client.post(f"/api/workstations/{ws.id}/agent-update")).status_code == 409
 
@@ -207,3 +207,76 @@ def test_manifest_lists_rs_engine(tmp_path, monkeypatch):
     assert d["selkies-rs"] == "2.3.0" and d["selkies"] == "2.2.1"
     (cache / "selkies-web-2.3.0-styx1.tar.gz").write_bytes(b"x")
     assert sw.build_update_manifest()["deps"]["selkies-web"] == "2.3.0-styx1"
+
+
+WIN_LATEST = "0.1.2"
+
+
+def _per_platform_latest(monkeypatch):
+    import app.routers.agent as ar
+    import app.routers.workstation_update as wu
+    f = lambda platform="linux", *a, **k: WIN_LATEST if platform == "windows" else "1.0.1"  # noqa: E731
+    monkeypatch.setattr(ar, "get_latest_agent_version", f)
+    monkeypatch.setattr(wu, "get_latest_agent_version", f)
+
+
+def test_can_self_update_windows_any_version():
+    from app.services.workstations import can_self_update
+    assert can_self_update("0.1.0", "windows") is True
+    assert can_self_update("0.1.0") is False
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_offers_windows_latest_to_windows_only(client, session, monkeypatch):
+    _per_platform_latest(monkeypatch)
+    await _auto_on()
+    await _ws(session, "w", ver="0.1.0", platform="windows", display_server="console")
+    await _ws(session, "l", ver="1.0.0")
+    assert (await _hb(client, "w"))["update"] == {"version": WIN_LATEST}
+    assert (await _hb(client, "l"))["update"] == {"version": "1.0.1"}
+
+
+@pytest.mark.asyncio
+async def test_update_outdated_is_per_platform(admin_client, session, monkeypatch):
+    _per_platform_latest(monkeypatch)
+    w = await _ws(session, "w", ver="0.1.0", platform="windows", display_server="console")
+    lin = await _ws(session, "l", ver="1.0.0")
+    done = await _ws(session, "d", ver=WIN_LATEST, platform="windows", display_server="console")
+    r = await admin_client.post("/api/workstations/agent-update-outdated")
+    assert r.json() == {"requested": 2}
+    await session.refresh(w)
+    await session.refresh(lin)
+    await session.refresh(done)
+    assert w.update_target == WIN_LATEST and lin.update_target == "1.0.1"
+    assert done.update_state == ""
+
+
+@pytest.mark.asyncio
+async def test_update_manifest_route_uses_caller_platform(client, session, tmp_path, monkeypatch):
+    import app.services.workstations as sw
+    monkeypatch.setattr(sw._settings, "ARTIFACT_CACHE_DIR", str(tmp_path))
+    sw._version_cache.clear()
+    (tmp_path / "styx-agent-windows.version").write_text("0.1.2\n")
+    (tmp_path / "styx-agent-0.1.2-x64.msi").write_bytes(b"MSI")
+    await _ws(session, "w", ver="0.1.0", platform="windows", display_server="console")
+    r = await client.get("/api/agent/update-manifest", headers=_auth("w"))
+    assert r.status_code == 200
+    assert [f["remote"] for f in r.json()["files"]] == ["styx-agent-0.1.2-x64.msi"]
+
+
+@pytest.mark.asyncio
+async def test_retry_after_rollback_is_not_cleared_by_the_stale_report(client, session):
+    """A re-request after a rollback survives the agent's old report for the same target."""
+    import time
+    from datetime import datetime, timezone
+    ws = await _ws(session, update_target=LATEST, update_state="requested",
+                   update_at=datetime.now(timezone.utc))
+    stale = {"state": "rolled_back", "from": "0.9.31", "to": LATEST, "error": "x",
+             "at": time.time() - 600}
+    assert (await _hb(client, health={"update": stale}))["update"] == {"version": LATEST}
+    await session.refresh(ws)
+    assert ws.update_state == "requested"
+    fresh = {**stale, "state": "updating", "at": time.time() + 1}
+    await _hb(client, health={"update": fresh})
+    await session.refresh(ws)
+    assert ws.update_state == "updating"

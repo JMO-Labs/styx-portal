@@ -16,16 +16,21 @@ from app.services.settings_store import settings as _sys_settings
 _settings = Settings()
 
 ENROLL_SCRIPT_PATH = "/api/enroll/script"
+ENROLL_PS1_PATH = "/api/enroll/script.ps1"
 SELKIES_USER = "styx"
 
 _version_cache: dict[str, tuple[float, str]] = {}
 
 
-def get_latest_agent_version(agent_dir: str | None = None) -> str:
-    """The AGENT_VERSION of the styx_agent.py this server serves — the build a
-    fresh enrollment would install. Cached per path+mtime. Empty when the file
-    is missing/unparseable (callers then flag nothing as outdated)."""
-    path = Path(agent_dir or _settings.AGENT_DIR) / "styx_agent.py"
+def get_latest_agent_version(platform: str = "linux", agent_dir: str | None = None) -> str:
+    """The agent version this server serves for a platform — the build a fresh
+    enrollment would install. Linux: AGENT_VERSION of styx_agent.py. Windows:
+    ARTIFACT_CACHE_DIR/styx-agent-windows.version. Cached per path+mtime. Empty
+    when missing/unparseable (callers then flag nothing as outdated)."""
+    if platform == "windows":
+        path = Path(_settings.ARTIFACT_CACHE_DIR) / "styx-agent-windows.version"
+    else:
+        path = Path(agent_dir or _settings.AGENT_DIR) / "styx_agent.py"
     try:
         mtime = path.stat().st_mtime
     except OSError:
@@ -33,8 +38,12 @@ def get_latest_agent_version(agent_dir: str | None = None) -> str:
     cached = _version_cache.get(str(path))
     if cached and cached[0] == mtime:
         return cached[1]
-    m = re.search(r'AGENT_VERSION\s*=\s*"([^"]+)"', path.read_text())
-    version = m.group(1) if m else ""
+    if platform == "windows":
+        lines = path.read_text().split()
+        version = lines[0] if lines else ""
+    else:
+        m = re.search(r'AGENT_VERSION\s*=\s*"([^"]+)"', path.read_text())
+        version = m.group(1) if m else ""
     _version_cache[str(path)] = (mtime, version)
     return version
 
@@ -119,9 +128,30 @@ def lan_ca_pin(lan_base: str) -> tuple[str | None, str | None, bool]:
     return f"sha256:{fp}", pubkey_pin, created
 
 
+def _windows_command(base: str, args: str, ca_pin: str | None,
+                     pubkey_pin: str | None) -> str:
+    """Elevated-PowerShell line for enroll.ps1. Same trust model as Linux:
+    curl.exe (Schannel, built into Windows 10 1803+) pins the public key for
+    the bootstrap fetch, then the script re-verifies the cert via -CaPin.
+    A ServerCertificateValidationCallback scriptblock cannot be used: Windows
+    PowerShell 5.1 runs it on a thread without a runspace, so it always fails."""
+    head = "curl.exe -fsSL"
+    if pubkey_pin:
+        head += f" --pinnedpubkey '{pubkey_pin}' -k"
+    if ca_pin:
+        args += f" -CaPin {ca_pin}"
+    dest = '"$env:TEMP\\styx-enroll.ps1"'
+    return (f"{head} {base}{ENROLL_PS1_PATH} -o {dest}; "
+            "if ($LASTEXITCODE -eq 0) { & powershell -NoProfile -ExecutionPolicy Bypass "
+            f"-File {dest} {args} }}")
+
+
 def build_enroll_command(raw_token: str, base: str,
                          ca_pin: str | None = None,
-                         pubkey_pin: str | None = None) -> str:
+                         pubkey_pin: str | None = None,
+                         platform: str = "linux") -> str:
+    if platform == "windows":
+        return _windows_command(base, f"-Server {base} -Token {raw_token}", ca_pin, pubkey_pin)
     # --pinnedpubkey pins the server's public key so the bootstrap fetch is
     # MITM-safe over self-signed TLS; -k only skips CA-chain validation (the
     # cert is a self-signed root) — identity is still cryptographically
@@ -172,15 +202,28 @@ AGENT_UPDATE_FILES = [
     ("seat_hold.py", "seat_hold.py"),
     ("seat_input.py", "seat_input.py"),
     ("seat_monitor.py", "seat_monitor.py"),
+    ("shim_codec_auto.js", "shim_codec_auto.js"),
+    ("shim_codecpref.js", "shim_codecpref.js"),
+    ("shim_favicon.js", "shim_favicon.js"),
+    ("shim_gamemode.js", "shim_gamemode.js"),
+    ("shim_idle.js", "shim_idle.js"),
+    ("shim_lockcursor.js", "shim_lockcursor.js"),
+    ("shim_refit.js", "shim_refit.js"),
+    ("shim_title.js", "shim_title.js"),
+    ("shim_touch_scroll.js", "shim_touch_scroll.js"),
+    ("shim_webrtc.js", "shim_webrtc.js"),
 ]
 
 
 def build_update_command(base: str, *, ca_pin: str | None = None,
-                         pubkey_pin: str | None = None) -> str:
+                         pubkey_pin: str | None = None,
+                         platform: str = "linux") -> str:
     """Copy-paste one-liner that runs the full enroll-script upgrade
     (--upgrade): new venv/wheels/artifacts, previous install kept as .prev and
     restored on failure. No enrollment token needed. Reuses the enroll pin
     logic so pinned (LAN self-signed) installs stay pinned."""
+    if platform == "windows":
+        return _windows_command(base, f"-Upgrade -Server {base}", ca_pin, pubkey_pin)
     head = "curl -fsSL"
     if pubkey_pin:
         head += f" --pinnedpubkey '{pubkey_pin}' -k"
@@ -265,8 +308,23 @@ def agent_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "agent"
 
 
-def build_update_manifest() -> dict:
+def _windows_manifest() -> dict:
+    from app.services.artifacts import windows_msi_name
+    version = get_latest_agent_version("windows")
+    files = []
+    msi = Path(_settings.ARTIFACT_CACHE_DIR) / windows_msi_name(version) if version else None
+    if msi and msi.is_file():
+        data = msi.read_bytes()
+        files.append({"remote": msi.name, "local": msi.name,
+                      "url": f"/api/enroll/artifacts/{msi.name}",
+                      "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+    return {"version": version, "files": files, "deps": {}}
+
+
+def build_update_manifest(platform: str = "linux") -> dict:
     """Files (sha256+size) and pinned deps an agent needs to self-update."""
+    if platform == "windows":
+        return _windows_manifest()
     d = agent_dir()
     files = []
     for remote, local in [*AGENT_UPDATE_FILES, ("uninstall", "uninstall.sh")]:
@@ -288,14 +346,17 @@ def build_update_manifest() -> dict:
     web = deps.get("selkies-web")
     if web and not (Path(_settings.ARTIFACT_CACHE_DIR) / f"selkies-web-{web}.tar.gz").is_file():
         del deps["selkies-web"]
-    return {"version": get_latest_agent_version(), "files": files, "deps": deps}
+    return {"version": get_latest_agent_version("linux"), "files": files, "deps": deps}
 
 
 MIN_SELF_UPDATE = (0, 9, 31)   # first agent that ships agent_updater.py
 
 
-def can_self_update(version: str) -> bool:
-    """Older agents have no updater: they need the one-liner once."""
+def can_self_update(version: str, platform: str = "linux") -> bool:
+    """Older agents have no updater: they need the one-liner once. The Windows
+    agent (own 0.x stream) always updates itself."""
+    if platform == "windows":
+        return True
     try:
         return tuple(int(x) for x in version.split(".")[:3]) >= MIN_SELF_UPDATE
     except ValueError:

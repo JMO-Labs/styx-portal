@@ -1,0 +1,212 @@
+//! `WinPlatform`: the `styx_core::platform::Platform` implementation for Windows.
+use crate::privacy::Privacy;
+use crate::{files, fmt, host, launch, parsec_modes};
+use serde_json::{Map, Value};
+use std::io;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
+
+pub struct WinPlatform {
+    updater: Mutex<Option<std::process::Child>>,
+    privacy: Privacy,
+    framerate: AtomicU32,
+}
+
+impl Default for WinPlatform {
+    fn default() -> Self {
+        WinPlatform {
+            updater: Mutex::default(),
+            privacy: Privacy::new(state_dir()),
+            framerate: AtomicU32::new(60),
+        }
+    }
+}
+
+/// `%ProgramData%\Styx`: config, state, logs.
+pub fn state_dir() -> PathBuf {
+    host::program_data().join("Styx")
+}
+
+/// Directory of the running exe (`%ProgramFiles%\Styx\Agent`); the engine lives in `engine\`.
+fn install_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_default()
+}
+
+/// Windows ships gamepads (ViGEmBus) and the microphone (into the VB-Audio Virtual Cable,
+/// installed by enroll): the shared spec locks both off for Linux, where they are not wired yet.
+/// Gamepads are on; the microphone stays the viewer's toggle, off until they turn it on.
+fn unlock_devices(args: &mut [String]) {
+    for a in args {
+        match a.as_str() {
+            "--microphone-enabled=false|locked" => *a = "--microphone-enabled=false".into(),
+            "--gamepad-enabled=false|locked" => *a = "--gamepad-enabled=true".into(),
+            _ => {}
+        }
+    }
+}
+
+impl Platform for WinPlatform {
+    fn platform(&self) -> &'static str {
+        "windows"
+    }
+    fn display_server(&self) -> &'static str {
+        "console"
+    }
+    fn host_info(&self) -> HostInfo {
+        host::host_info()
+    }
+    fn default_config_path(&self) -> PathBuf {
+        state_dir().join("config.json")
+    }
+    fn hw_encoders(&self) -> Vec<String> {
+        fmt::encoders_for(&host::gpus())
+    }
+    fn engine_id(&self) -> String {
+        "rs".into()
+    }
+    fn decorate_engine(&self, spec: &mut EngineSpec) {
+        spec.program = std::env::var_os("STYX_ENGINE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| install_dir().join("engine").join("selkies.exe"));
+        spec.env.insert("SELKIES_WIN_CAPTURE".into(), "auto".into());
+        unlock_devices(&mut spec.args);
+    }
+    fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>> {
+        Ok(Box::new(launch::spawn_in_console(spec, log)?))
+    }
+    fn file_access_ok(&self, path: &Path, write: bool) -> bool {
+        files::access_ok(path, write)
+    }
+    fn files_dir(&self) -> Option<PathBuf> {
+        files::user_downloads()
+    }
+    fn upload_dir(&self) -> Option<PathBuf> {
+        files::user_downloads().map(|_| crate::transfer::staging_dir())
+    }
+    fn uploads_pending(&self) -> bool {
+        crate::transfer::pending(&crate::transfer::staging_dir())
+    }
+    fn health_extra(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("seat_shell".into(), "console".into());
+        m.insert("privacy".into(), self.privacy.status().into());
+        m
+    }
+    fn stream_active(&self, active: bool) {
+        self.privacy.on_stream(active);
+    }
+    fn start(&self) {
+        crate::transfer::spawn();
+        self.privacy.recover();
+    }
+    fn stop(&self) {
+        self.privacy.stop();
+    }
+    fn apply_settings(&self, settings: &Value) {
+        let on = settings.get("privacy_mode").and_then(Value::as_bool);
+        self.privacy.set_enabled(on.unwrap_or(true));
+        if let Some(fps) = parsec_modes::framerate(settings) {
+            self.framerate.store(fps, Ordering::Relaxed);
+        }
+    }
+    fn game_mode(&self, active: bool, size: (u32, u32)) {
+        if active {
+            let hz = self.framerate.load(Ordering::Relaxed).max(60);
+            let marker = state_dir().join(parsec_modes::PENDING_FILE);
+            parsec_modes::remember(size, hz, &marker);
+        }
+    }
+    fn state_dir(&self) -> Option<PathBuf> {
+        Some(state_dir())
+    }
+    fn validate_state_dir(&self, dir: &Path) -> Result<(), String> {
+        let want = state_dir().to_string_lossy().to_lowercase();
+        let got = dir.to_string_lossy().to_lowercase();
+        if got.trim_end_matches('\\') == want || got.starts_with(&format!("{want}\\")) {
+            Ok(())
+        } else {
+            Err(format!(
+                "state dir {} must be under {}",
+                dir.display(),
+                state_dir().display()
+            ))
+        }
+    }
+    fn secure_state_dir(&self, dir: &Path) -> io::Result<()> {
+        crate::acl::secure_state_dir(dir)
+    }
+    fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()> {
+        // The version string comes from the portal: allow only what a version can contain.
+        if target.is_empty()
+            || !target
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+        {
+            return Err(io::Error::other("refusing a malformed update target"));
+        }
+        // A private copy in the protected state dir: the MSI replaces and deletes the installed
+        // exe (and stops the service), but the updater has to outlive both.
+        let dir = state_dir().join("updater");
+        std::fs::create_dir_all(&dir)?;
+        let copy = dir.join("styx-agent.exe");
+        std::fs::copy(std::env::current_exe()?, &copy)?;
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(state_dir().join("logs").join("updater.log"))?;
+        let spawn = |flags: u32| {
+            std::process::Command::new(&copy)
+                .args(["update", "--config"])
+                .arg(config)
+                .args(["--target", target])
+                .stdin(std::process::Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log.try_clone()?)
+                .creation_flags(flags)
+                .spawn()
+        };
+        const DETACHED_PROCESS: u32 = 0x8;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        // Breakaway is refused when the job doesn't allow it; then plain detached still works.
+        let child = spawn(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+            .or_else(|_| spawn(DETACHED_PROCESS))?;
+        *self.updater.lock().unwrap() = Some(child);
+        Ok(())
+    }
+    fn updater_running(&self) -> bool {
+        self.updater
+            .lock()
+            .unwrap()
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn microphone_and_gamepad_are_unlocked_and_the_rest_stay_locked() {
+        let mut args: Vec<String> = [
+            "--microphone-enabled=false|locked",
+            "--gamepad-enabled=false|locked",
+            "--webcam-enabled=false|locked",
+        ]
+        .map(String::from)
+        .into();
+        super::unlock_devices(&mut args);
+        assert_eq!(
+            args,
+            [
+                "--microphone-enabled=false",
+                "--gamepad-enabled=true",
+                "--webcam-enabled=false|locked"
+            ]
+        );
+    }
+}

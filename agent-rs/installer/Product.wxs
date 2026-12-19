@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Styx Agent MSI (WiX v5). Build with installer\build-msi.ps1; defines:
+    Version   x.y.z, must equal the version `styx-agent.exe` reports
+    AgentExe  path to the release styx-agent.exe
+    EngineDir directory holding the selkies engine and web client (installed to ...\Agent\engine)
+    ServiceArgs (optional) arguments of the service command, default "service"
+  Public properties: STYX_SERVER, STYX_TOKEN, STYX_CA_PIN, STYX_PORT (default 8443).
+-->
+<?ifndef ServiceArgs?>
+<?define ServiceArgs="service"?>
+<?endif?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="Styx Agent" Manufacturer="Styx" Version="$(Version)"
+           UpgradeCode="828A6662-4699-4FB5-9802-F13D7E8AFD34"
+           Scope="perMachine" InstallerVersion="500" Compressed="yes">
+    <!-- AllowDowngrades: the self-updater rolls back by installing the previous (older) MSI over
+         the new one; without it that reinstall is refused as a downgrade. -->
+    <MajorUpgrade AllowDowngrades="yes" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="STYX_SERVER" Secure="yes" />
+    <!-- Hidden: masked in the verbose MSI log. -->
+    <Property Id="STYX_TOKEN" Secure="yes" Hidden="yes" />
+    <Property Id="STYX_CA_PIN" Secure="yes" />
+    <Property Id="STYX_PORT" Value="8443" Secure="yes" />
+
+    <!-- enroll.ps1 drops the one-time token here (protected dir) instead of on a command line. -->
+    <Property Id="STYX_TOKENFILE">
+      <DirectorySearch Id="TokenDir" Path="[CommonAppDataFolder]Styx" Depth="0">
+        <FileSearch Id="TokenFile" Name="enroll.token" />
+      </DirectorySearch>
+    </Property>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="StyxDir" Name="Styx">
+        <Directory Id="INSTALLFOLDER" Name="Agent">
+          <Directory Id="ENGINEDIR" Name="engine" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Styx Agent" Level="1">
+      <ComponentGroupRef Id="AgentFiles" />
+      <ComponentGroupRef Id="EngineFiles" />
+    </Feature>
+
+    <!-- Enroll before the service starts (token from STYX_TOKEN, or from the token file); a non-zero exit aborts and rolls back the install.
+         The exit code is the E-code number (E05 -> 5), visible in the MSI log. -->
+    <CustomAction Id="EnrollAgent" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="check"
+      ExeCommand="&quot;[INSTALLFOLDER]styx-agent.exe&quot; enroll --server &quot;[STYX_SERVER]&quot; --token &quot;[STYX_TOKEN]&quot; --ca-pin &quot;[STYX_CA_PIN]&quot; --port &quot;[STYX_PORT]&quot;" />
+    <CustomAction Id="EnrollAgentFile" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="check"
+      ExeCommand="&quot;[INSTALLFOLDER]styx-agent.exe&quot; enroll --server &quot;[STYX_SERVER]&quot; --token-file --ca-pin &quot;[STYX_CA_PIN]&quot; --port &quot;[STYX_PORT]&quot;" />
+    <!-- Best effort: an uninstall never fails because the portal is unreachable. -->
+    <CustomAction Id="DeregisterAgent" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
+      ExeCommand="&quot;[INSTALLFOLDER]styx-agent.exe&quot; deregister" />
+    <InstallExecuteSequence>
+      <Custom Action="EnrollAgent" After="InstallFiles" Condition="NOT Installed AND STYX_TOKEN" />
+      <Custom Action="EnrollAgentFile" After="EnrollAgent" Condition="NOT Installed AND NOT STYX_TOKEN AND STYX_TOKENFILE" />
+      <Custom Action="DeregisterAgent" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AgentFiles" Directory="INSTALLFOLDER">
+      <Component Id="AgentExe" Bitness="always64">
+        <File Id="StyxAgentExe" Source="$(AgentExe)" Name="styx-agent.exe" KeyPath="yes" />
+        <ServiceInstall Id="StyxAgentSvc" Name="StyxAgent" DisplayName="Styx Agent"
+                        Description="Styx workstation agent: streams this desktop to the Styx portal."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem"
+                        Arguments="$(ServiceArgs)" Vital="yes">
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart" RestartServiceDelayInSeconds="5"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="StyxAgentCtl" Name="StyxAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        <fw:FirewallException Id="StyxGatewayFw" Name="Styx Agent gateway" Port="[STYX_PORT]"
+                              Protocol="tcp" Profile="private" Scope="any" />
+        <!-- Windows can leave a Private network under the Public firewall profile (seen with a
+             Hyper-V Default Switch present), so the portal on the same subnet is let in there too. -->
+        <fw:FirewallException Id="StyxGatewayFwSubnet" Name="Styx Agent gateway (local subnet)"
+                              Port="[STYX_PORT]" Protocol="tcp" Profile="public" Scope="localSubnet" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+
+  <Fragment>
+    <ComponentGroup Id="EngineFiles" Directory="ENGINEDIR">
+      <Files Include="$(EngineDir)\**" />
+    </ComponentGroup>
+  </Fragment>
+</Wix>

@@ -1,5 +1,5 @@
 // Input-to-photon latency of the live seat stream, one run. Prints raw JSON (latstats.py derives the stats).
-//   STYX_USER=U STYX_PASS=P node latency.mjs --url=http://127.0.0.1:18443/ [--n=100] [--fullscreen]
+//   STYX_USER=U STYX_PASS=P node latency.mjs --url=http://127.0.0.1:18443/ [--n=100] [--fullscreen] [--vw=1280 --vh=720]
 // Per input (key F8, mouse button, pointer motion) and sample: t0 = performance.now() when the page
 // receives THAT input type (capture listener; Firefox's synthetic mousemoves do not start a key sample),
 // `dec` = first decoded VideoFrame, `pres` = first frame presented by the <video> sink
@@ -15,7 +15,8 @@ import { chromium } from 'playwright';
 const a = Object.fromEntries(process.argv.slice(2).map(s => s.replace(/^--/, '').split(/=(.*)/s).slice(0, 2)));
 const N = Number(a.n || 100), sleep = ms => new Promise(r => setTimeout(r, ms));
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);   // 150-400 ms: never locked to the frame clock
-const VW = 1280, VH = 720, GREY = [0, 85, 170, 255], TOL = 30, TIMEOUT = 3000;
+// --vw/--vh: match the host desktop's aspect (a fixed 32:9 monitor letterboxes in 16:9 and every point misses).
+const VW = Number(a.vw || 1280), VH = Number(a.vh || 720), GREY = [0, 85, 170, 255], TOL = 30, TIMEOUT = 3000;
 const PT = { key: [0.05, 0.61], mouse: [0.05, 0.76], mA: [0.70, 0.45], mB: [0.80, 0.75] };   // fractions
 const bit = (r, i) => [(1 + 1.6 * i + 0.6) / 100, (86 + 4 * r + 1.5) / 100];
 
@@ -38,13 +39,22 @@ await ctx.addInitScript(([TOL]) => {
     } catch (e) { return null; }                           // closed frame
   };
   const hit = (A, l) => l !== null && Math.abs(l - A.exp) <= TOL;
+  // `recv`: when the matched frame's bytes reached VideoDecoder.decode(), splitting the host's share
+  // (t0 -> recv: network, injection, the app, capture, encode) from the client's decode (recv -> dec).
+  self.__rx = new Map();
+  const decode = VideoDecoder.prototype.decode;
+  VideoDecoder.prototype.decode = function (chunk) {
+    self.__rx.set(chunk.timestamp, performance.now());
+    if (self.__rx.size > 512) self.__rx.delete(self.__rx.keys().next().value);
+    return decode.call(this, chunk);
+  };
   const write = WritableStreamDefaultWriter.prototype.write;
   WritableStreamDefaultWriter.prototype.write = function (chunk) {
     // selkies re-writes its last frame about every 1.2 s when idle: only a new timestamp is a new frame.
     if (chunk instanceof VideoFrame && chunk.timestamp !== self.__lastTs) {
       self.__lastTs = chunk.timestamp; self.__nDec++;
       const A = self.__A;
-      if (A && A.t0 !== null && A.dec === null && hit(A, luma(chunk, chunk.displayWidth, chunk.displayHeight, A.pt))) A.dec = performance.now();
+      if (A && A.t0 !== null && A.dec === null && hit(A, luma(chunk, chunk.displayWidth, chunk.displayHeight, A.pt))) { A.dec = performance.now(); A.recv = self.__rx.get(chunk.timestamp) ?? null; }
     }
     return write.call(this, chunk);
   };
@@ -82,8 +92,8 @@ await ctx.addInitScript(([TOL]) => {
     return { ok: false, last };
   };
   self.__arm = (pt, evType, exp, timeout) => new Promise(res => {
-    const A = { pt, evType, exp, t0: null, dec: null, pres: null, presCb: null };
-    A.done = () => { clearTimeout(A.to); if (self.__A === A) self.__A = null; res({ t0: A.t0, dec: A.dec, pres: A.pres, presCb: A.presCb }); };
+    const A = { pt, evType, exp, t0: null, recv: null, dec: null, pres: null, presCb: null };
+    A.done = () => { clearTimeout(A.to); if (self.__A === A) self.__A = null; res({ t0: A.t0, recv: A.recv, dec: A.dec, pres: A.pres, presCb: A.presCb }); };
     A.to = setTimeout(A.done, timeout);
     self.__A = A;
   });

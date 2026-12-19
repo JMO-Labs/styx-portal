@@ -1,0 +1,170 @@
+From a5cd903030c269bf51f6330dd6bab8d18a342a2b Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 06:38:19 -0500
+Subject: [PATCH 06/11] feat(pcmflux): play the microphone into an installed
+ VB-Audio Virtual Cable on Windows
+
+Windows has no virtual microphone, so with no device named the client's voice played on the
+host's speakers and no application could record it. Where the VB-Audio Virtual Cable is
+installed and is not the default render endpoint, playback now goes into its render side and
+applications record it from CABLE Output. Without the cable nothing changes.
+
+Verified on a Windows 11 VM: the cable is found and is not the default endpoint
+(an_installed_virtual_cable_is_found_and_is_not_the_default_endpoint), and the existing
+WASAPI tests pass.
+---
+ crates/pcmflux/Cargo.toml                  |  1 +
+ crates/pcmflux/src/wasapi.rs               | 88 +++++++++++++++++++++-
+ crates/selkies/src/audio/microphone_win.rs |  5 +-
+ 3 files changed, 89 insertions(+), 5 deletions(-)
+
+diff --git a/crates/pcmflux/Cargo.toml b/crates/pcmflux/Cargo.toml
+index 317c8a8..1a9b188 100644
+--- a/crates/pcmflux/Cargo.toml
++++ b/crates/pcmflux/Cargo.toml
+@@ -54,6 +54,7 @@ windows = { version = "0.62", features = [
+     "Win32_System_Com_StructuredStorage",
+     "Win32_System_Variant",
+     "Win32_System_Threading",
++    "Win32_UI_Shell_PropertiesSystem",
+ ] }
+ 
+ [dev-dependencies]
+diff --git a/crates/pcmflux/src/wasapi.rs b/crates/pcmflux/src/wasapi.rs
+index f4aa88a..268b351 100644
+--- a/crates/pcmflux/src/wasapi.rs
++++ b/crates/pcmflux/src/wasapi.rs
+@@ -21,9 +21,13 @@ use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+ use windows::Win32::Media::Audio::{
+     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+     AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, EDataFlow,
+-    IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
+-    WAVEFORMATEX, eMultimedia, eRender,
++    DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice,
++    IMMDeviceEnumerator, WAVEFORMATEX, eMultimedia, eRender,
+ };
++use windows::Win32::Foundation::PROPERTYKEY;
++use windows::Win32::System::Com::STGM_READ;
++use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
++use windows::Win32::System::Variant::VT_LPWSTR;
+ use windows::Win32::System::Com::{
+     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+ };
+@@ -100,6 +104,67 @@ fn endpoint(flow: EDataFlow, name: Option<&str>) -> Result<IMMDevice, String> {
+         .map_err(|e| format!("no default WASAPI endpoint: {e:?}"))
+ }
+ 
++/// `PKEY_DeviceInterface_FriendlyName`: the name of the audio adapter an endpoint belongs to.
++const PKEY_DEVICE_INTERFACE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
++    fmtid: GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
++    pid: 2,
++};
++
++/// The adapter name the VB-Audio Virtual Cable driver gives its endpoints.
++const VIRTUAL_CABLE_ADAPTER: &str = "VB-Audio Virtual Cable";
++
++/// The render endpoint of a VB-Audio Virtual Cable, where one is installed and is not the
++/// default render endpoint.
++///
++/// Windows has no virtual microphone of its own, so with no device named the client's voice
++/// goes into the cable's render side and host applications record it from the cable's
++/// capture side (`CABLE Output`), the way the PulseAudio backend's virtual source serves it.
++/// The cable is taken only when it is present: without it the voice plays on the default
++/// endpoint as before. A cable that is itself the default render endpoint is passed over,
++/// because desktop audio is captured from that endpoint by loopback and the voice would be
++/// streamed back to the client.
++fn virtual_cable() -> Option<IMMDevice> {
++    let enumerator: IMMDeviceEnumerator =
++        unsafe { CoCreateInstance(&CLSID_MMDEVICE_ENUMERATOR, None, CLSCTX_ALL) }.ok()?;
++    let default_id = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }
++        .ok()
++        .and_then(|d| device_id(&d));
++    let all = unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) }.ok()?;
++    let count = unsafe { all.GetCount() }.ok()?;
++    (0..count)
++        .filter_map(|i| unsafe { all.Item(i) }.ok())
++        .find(|device| {
++            adapter_name(device).is_some_and(|n| n.contains(VIRTUAL_CABLE_ADAPTER))
++                && device_id(device).is_some_and(|id| Some(&id) != default_id.as_ref())
++        })
++        .inspect(|_| elog!("[pcmflux] WASAPI playback into the VB-Audio Virtual Cable."))
++}
++
++/// An endpoint's id string.
++fn device_id(device: &IMMDevice) -> Option<String> {
++    let id = unsafe { device.GetId() }.ok()?;
++    // SAFETY: GetId returns a NUL-terminated string the caller owns and frees with
++    // CoTaskMemFree.
++    let text = unsafe { id.to_string() }.ok();
++    unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(id.0 as _)) };
++    text
++}
++
++/// The name of the adapter an endpoint belongs to, read from its property store.
++fn adapter_name(device: &IMMDevice) -> Option<String> {
++    let store = unsafe { device.OpenPropertyStore(STGM_READ) }.ok()?;
++    let mut value = unsafe { store.GetValue(&PKEY_DEVICE_INTERFACE_FRIENDLY_NAME) }.ok()?;
++    // SAFETY: the union is read as a wide string only when its tag says it holds one.
++    let name = unsafe {
++        let inner = &value.Anonymous.Anonymous;
++        (inner.vt == VT_LPWSTR)
++            .then(|| inner.Anonymous.pwszVal.to_string().ok())
++            .flatten()
++    };
++    let _ = unsafe { PropVariantClear(&mut value) };
++    name
++}
++
+ /// How long the client is alive but no data arrives. A bounded wait lets the worker's stop
+ /// state finish a run instead of leaving `AudioCapture::stop` or `AudioPlayback::stop` blocked
+ /// on a silent or removed endpoint.
+@@ -224,7 +289,13 @@ impl PlaybackSession {
+         latency_ms: i32,
+     ) -> Result<Self, String> {
+         let com = Com::new()?;
+-        let device = endpoint(eRender, name)?;
++        let device = match name.filter(|n| !n.is_empty()) {
++            Some(name) => endpoint(eRender, Some(name))?,
++            None => match virtual_cable() {
++                Some(cable) => cable,
++                None => endpoint(eRender, None)?,
++            },
++        };
+         let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
+             .map_err(|e| format!("WASAPI render client unavailable: {e:?}"))?;
+         let format = wave_format(sample_rate, channels);
+@@ -672,4 +743,15 @@ mod tests {
+         assert!(!playback.is_running());
+         assert_eq!(playback.state(), crate::State::Idle);
+     }
++
++    #[test]
++    #[ignore = "requires the VB-Audio Virtual Cable"]
++    fn an_installed_virtual_cable_is_found_and_is_not_the_default_endpoint() {
++        let _com = Com::new().expect("COM");
++        let cable = virtual_cable().expect("a VB-Audio Virtual Cable render endpoint");
++        let name = adapter_name(&cable).expect("adapter name");
++        assert!(name.contains(VIRTUAL_CABLE_ADAPTER), "{name}");
++        let default = endpoint(eRender, None).expect("default render endpoint");
++        assert_ne!(device_id(&cable), device_id(&default));
++    }
+ }
+diff --git a/crates/selkies/src/audio/microphone_win.rs b/crates/selkies/src/audio/microphone_win.rs
+index 41c2423..0d518fa 100644
+--- a/crates/selkies/src/audio/microphone_win.rs
++++ b/crates/selkies/src/audio/microphone_win.rs
+@@ -12,8 +12,9 @@
+ //! into the render endpoint the settings name (`audio_device_name`), or the system default
+ //! where they name none, and hands every packet to it — `write` for the WebSockets uplink's
+ //! bare Opus, `write_red` for the RED framing of the WebRTC uplink. A deployment that wants
+-//! host applications to record the forwarded voice points the setting at a virtual cable
+-//! endpoint; against the default endpoint the voice is simply heard on the host. The playback
++//! host applications to record the forwarded voice installs the VB-Audio Virtual Cable, which
++//! the playback takes when no device is named (`pcmflux`'s WASAPI backend), or points the
++//! setting at another endpoint; without either the voice is simply heard on the host. The playback
+ //! decodes on the caller's thread and queues PCM for its own thread, never blocking the
+ //! transport; a write that fails tears the playback down so the next packet reopens a fresh
+ //! one. What the uplink does not decide is who may speak: the transport gates a viewer's
+-- 
+2.53.0
+
