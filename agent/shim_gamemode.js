@@ -11,6 +11,7 @@ function post(b){try{fetch('styx/gamemode',{method:'POST',headers:{'Content-Type
 addEventListener('message',function(e){try{if(e.source!==window||!e.data||e.data.type!=='gamingModeUpdate')return;
 on=!!e.data.active;var d=devicePixelRatio||1;if(on){T0=performance.now();esc=[];setTimeout(kb,2500)}
 post(on?{active:true,w:screen.width,h:screen.height,dpr:d}:{active:false,w:innerWidth,h:innerHeight,dpr:d})}catch(x){}});
+post({active:false,w:innerWidth,h:innerHeight,dpr:devicePixelRatio||1});
 var esc=[],T0=0;function rel(){return Math.round(performance.now()-T0)}
 addEventListener('keydown',function(e){if(on&&e.key==='Escape'&&!e.repeat){esc.push('d'+rel());esc=esc.slice(-6)}},true);
 addEventListener('keyup',function(e){if(on&&e.key==='Escape'){esc.push('u'+rel());esc=esc.slice(-6)}},true);

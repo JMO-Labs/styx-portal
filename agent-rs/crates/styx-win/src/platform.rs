@@ -115,12 +115,12 @@ impl Platform for WinPlatform {
             self.framerate.store(fps, Ordering::Relaxed);
         }
     }
-    fn game_mode(&self, active: bool, size: (u32, u32)) {
-        if active {
-            let hz = self.framerate.load(Ordering::Relaxed).max(60);
-            let marker = state_dir().join(parsec_modes::PENDING_FILE);
-            parsec_modes::remember(size, hz, &marker);
-        }
+    /// The page reports its viewport on load and its screen on game mode: either size is kept as
+    /// a Parsec custom mode, so the next privacy start (adapter restart) streams it natively.
+    fn game_mode(&self, _active: bool, size: (u32, u32)) {
+        let hz = self.framerate.load(Ordering::Relaxed).max(60);
+        let marker = state_dir().join(parsec_modes::PENDING_FILE);
+        parsec_modes::remember(size, hz, &marker);
     }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())
