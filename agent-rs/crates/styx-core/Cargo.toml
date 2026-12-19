@@ -9,12 +9,15 @@ license.workspace = true
 test-util = []
 
 [dependencies]
+base64 = "0.22"
 futures-util = "0.3.34"
+percent-encoding = "2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
 rustls = "0.23"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
+subtle = "2"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "fs", "process", "signal", "sync", "io-util"] }
 tracing = "0.1.45"

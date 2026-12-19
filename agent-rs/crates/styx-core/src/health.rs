@@ -43,7 +43,7 @@ pub fn idle_seconds(gw: Option<&Value>, gateway_alive: bool, now: f64) -> Option
     Some((now - ts).max(0.0))
 }
 
-fn truthy(v: &Value) -> bool {
+pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,

@@ -5,6 +5,7 @@ pub mod config;
 pub mod engine_spec;
 pub mod favicon;
 pub mod fsutil;
+pub mod gateway;
 pub mod health;
 pub mod platform;
 pub mod portal;
