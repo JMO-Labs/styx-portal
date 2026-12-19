@@ -15,10 +15,11 @@ fn unknown_command_exits_2() {
     let o = bin().arg("bogus").output().unwrap();
     assert_eq!(o.status.code(), Some(2));
     assert!(
-        String::from_utf8_lossy(&o.stderr)
-            .contains("Unknown command: bogus (expected run|status|update)")
-            || String::from_utf8_lossy(&o.stdout)
-                .contains("Unknown command: bogus (expected run|status|update)")
+        String::from_utf8_lossy(&o.stderr).contains(
+            "Unknown command: bogus (expected run|status|update|enroll|deregister|service)"
+        ) || String::from_utf8_lossy(&o.stdout).contains(
+            "Unknown command: bogus (expected run|status|update|enroll|deregister|service)"
+        )
     );
 }
 
@@ -100,4 +101,24 @@ fn update_missing_config_exits_1() {
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1));
+}
+
+#[test]
+fn enroll_requires_server_and_token() {
+    let o = bin().arg("enroll").output().unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("E00: --token and --server are required."));
+}
+
+#[test]
+fn deregister_without_config_is_ok() {
+    let d = std::env::temp_dir().join(format!("styx-dereg-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let o = bin()
+        .args(["deregister", "--config"])
+        .arg(d.join("none.json"))
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0));
+    let _ = std::fs::remove_dir_all(&d);
 }

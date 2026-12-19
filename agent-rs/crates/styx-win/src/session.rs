@@ -1,11 +1,30 @@
 //! Console session discovery and per-session facts.
-use std::path::PathBuf;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::RemoteDesktop::{
     ProcessIdToSessionId, WTSGetActiveConsoleSessionId, WTSQueryUserToken,
 };
-use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+
+/// Owned kernel handle.
+pub(crate) struct Owned(pub HANDLE);
+// SAFETY: kernel handles are process-wide ids, usable from any thread.
+unsafe impl Send for Owned {}
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: we own the handle and close it exactly once.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Primary token of the console user. Needs SeTcbPrivilege (SYSTEM); `None` otherwise or
+/// when nobody is logged on.
+pub(crate) fn console_user_token() -> Option<Owned> {
+    let mut token = HANDLE::default();
+    // SAFETY: valid out pointer; owned by the returned guard.
+    unsafe { WTSQueryUserToken(console_session()?, &mut token) }.ok()?;
+    Some(Owned(token))
+}
 
 /// The session attached to the physical console / VM display (`0xFFFFFFFF` = none).
 pub fn console_session() -> Option<u32> {
@@ -22,23 +41,4 @@ pub fn process_session(pid: u32) -> Option<u32> {
     unsafe { ProcessIdToSessionId(pid, &mut sid) }
         .ok()
         .map(|()| sid)
-}
-
-/// The console user's Downloads folder. Needs SeTcbPrivilege (SYSTEM); `None` otherwise or
-/// when nobody is logged on.
-pub fn console_user_downloads() -> Option<PathBuf> {
-    let session = console_session()?;
-    let mut token = HANDLE::default();
-    // SAFETY: `token` is a valid out pointer; closed below.
-    unsafe { WTSQueryUserToken(session, &mut token) }.ok()?;
-    // SAFETY: `token` is a live user token; the returned string is CoTaskMem, freed once.
-    let path = unsafe {
-        let r = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, Some(token));
-        let _ = CloseHandle(token);
-        let p = r.ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s
-    };
-    path.map(PathBuf::from)
 }

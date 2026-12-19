@@ -4,6 +4,14 @@ use serde_json::{Value, json};
 pub const NVIDIA: u32 = 0x10DE;
 pub const AMD: u32 = 0x1002;
 pub const INTEL: u32 = 0x8086;
+/// Microsoft: "Microsoft Basic Render Driver" (WARP). Not a real GPU even when DXGI omits the
+/// software flag (seen in VMs).
+pub const MICROSOFT: u32 = 0x1414;
+
+pub fn is_real_gpu(vendor_id: u32, flags: u32) -> bool {
+    const DXGI_ADAPTER_FLAG_SOFTWARE: u32 = 2;
+    flags & DXGI_ADAPTER_FLAG_SOFTWARE == 0 && vendor_id != MICROSOFT
+}
 
 /// Windows 11 still reports `ProductName` "Windows 10 …" in the registry; builds >= 22000 are 11.
 pub fn product_name(registry_name: &str, build: u32) -> String {
@@ -72,6 +80,13 @@ mod tests {
         assert_eq!(product_name("Windows 10 Pro", 26100), "Windows 11 Pro");
         assert_eq!(product_name("Windows 10 Pro", 19045), "Windows 10 Pro");
         assert_eq!(product_name("Windows 11 Pro", 26100), "Windows 11 Pro");
+    }
+
+    #[test]
+    fn warp_is_not_a_gpu() {
+        assert!(!is_real_gpu(MICROSOFT, 0));
+        assert!(!is_real_gpu(NVIDIA, 2));
+        assert!(is_real_gpu(NVIDIA, 0));
     }
 
     #[test]

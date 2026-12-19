@@ -57,6 +57,13 @@ pub trait Platform: Send + Sync + 'static {
     fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>>;
     /// Resolved per request (Windows: the console user's Downloads).
     fn files_dir(&self) -> Option<PathBuf>;
+    /// May the (already canonical) `path` be read (`write=false`) or written by the user this
+    /// platform serves files for? Called by the files route before every access; the service
+    /// is more privileged than that user, so Windows checks the user's token against the file's
+    /// ACL. Default: allow.
+    fn file_access_ok(&self, _path: &Path, _write: bool) -> bool {
+        true
+    }
     /// Merged last into health (privacy, `seat_shell="console"`, …).
     fn health_extra(&self) -> Map<String, Value>;
     /// Called by the gateway on `active_connections` 0→1 / 1→0.

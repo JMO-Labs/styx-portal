@@ -36,6 +36,7 @@ pub struct FakePlatform {
     files_dir: Option<PathBuf>,
     spawns: AtomicUsize,
     fail_spawn: AtomicBool,
+    deny_files: AtomicBool,
     last: Mutex<Option<FakeProcessHandle>>,
     stream_events: Mutex<Vec<bool>>,
     updater_targets: Mutex<Vec<String>>,
@@ -48,6 +49,7 @@ impl FakePlatform {
             files_dir,
             spawns: AtomicUsize::new(0),
             fail_spawn: AtomicBool::new(false),
+            deny_files: AtomicBool::new(false),
             last: Mutex::new(None),
             stream_events: Mutex::new(vec![]),
             updater_targets: Mutex::new(vec![]),
@@ -65,6 +67,10 @@ impl FakePlatform {
     }
     pub fn spawns(&self) -> usize {
         self.spawns.load(Ordering::SeqCst)
+    }
+    /// Make `file_access_ok` refuse everything.
+    pub fn deny_files(&self, deny: bool) {
+        self.deny_files.store(deny, Ordering::SeqCst);
     }
     pub fn fail_spawn(&self, fail: bool) {
         self.fail_spawn.store(fail, Ordering::SeqCst);
@@ -111,6 +117,9 @@ impl Platform for FakePlatform {
     }
     fn files_dir(&self) -> Option<PathBuf> {
         self.files_dir.clone()
+    }
+    fn file_access_ok(&self, _path: &Path, _write: bool) -> bool {
+        !self.deny_files.load(Ordering::SeqCst)
     }
     fn health_extra(&self) -> Map<String, Value> {
         self.extra.lock().unwrap().clone()

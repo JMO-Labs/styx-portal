@@ -5,7 +5,7 @@
 //! where it can capture the desktop and still follow the Winlogon/secure desktop.
 //! The token is only ever our own (never a user's) and is closed right after the spawn.
 use crate::cmdline::{command_line, env_block};
-use crate::session::console_session;
+use crate::session::{Owned, console_session};
 use std::ffi::{OsStr, c_void};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -13,7 +13,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use styx_core::platform::{EngineProcess, EngineSpec};
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
+    HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::{
     DuplicateTokenEx, GetTokenInformation, IsWellKnownSid, SecurityImpersonation,
@@ -34,19 +34,6 @@ use windows::core::{PCWSTR, PWSTR};
 
 /// Exit code reported when we killed the engine because the console moved to another session.
 pub const SESSION_CHANGED: i32 = -2;
-
-/// Owned kernel handle.
-struct Owned(HANDLE);
-// SAFETY: kernel handles are process-wide ids, usable from any thread.
-unsafe impl Send for Owned {}
-impl Drop for Owned {
-    fn drop(&mut self) {
-        // SAFETY: we own the handle and close it exactly once.
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
 
 enum Inner {
     Win {

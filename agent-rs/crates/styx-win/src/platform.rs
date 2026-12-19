@@ -1,5 +1,5 @@
 //! `WinPlatform`: the `styx_core::platform::Platform` implementation for Windows.
-use crate::{fmt, host, launch, session};
+use crate::{files, fmt, host, launch};
 use serde_json::{Map, Value};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -52,8 +52,11 @@ impl Platform for WinPlatform {
     fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>> {
         Ok(Box::new(launch::spawn_in_console(spec, log)?))
     }
+    fn file_access_ok(&self, path: &Path, write: bool) -> bool {
+        files::access_ok(path, write)
+    }
     fn files_dir(&self) -> Option<PathBuf> {
-        session::console_user_downloads()
+        files::user_downloads()
     }
     fn health_extra(&self) -> Map<String, Value> {
         Map::new()

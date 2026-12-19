@@ -208,6 +208,18 @@ async fn files_listing_and_escape() {
 }
 
 #[tokio::test]
+async fn files_denied_by_platform_acl_is_404() {
+    let e = fake_engine().await;
+    let fd = files_gw_dir();
+    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
+    assert_eq!(get(&g, "/files/b.txt").send().await.unwrap().status(), 200);
+    g.platform.deny_files(true);
+    for p in ["/files/b.txt", "/files/", "/files/sub/in.txt"] {
+        assert_eq!(get(&g, p).send().await.unwrap().status(), 404, "{p}");
+    }
+}
+
+#[tokio::test]
 async fn files_root_without_slash_redirects() {
     let e = fake_engine().await;
     let fd = files_gw_dir();

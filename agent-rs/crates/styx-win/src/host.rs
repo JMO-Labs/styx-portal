@@ -4,9 +4,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use styx_core::platform::HostInfo;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
-use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
-};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
@@ -107,7 +105,7 @@ pub fn gpus() -> Vec<Gpu> {
         let Ok(d) = (unsafe { adapter.GetDesc1() }) else {
             continue;
         };
-        if d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+        if !fmt::is_real_gpu(d.VendorId, d.Flags) {
             continue;
         }
         let n = d

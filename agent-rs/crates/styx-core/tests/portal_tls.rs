@@ -244,3 +244,20 @@ async fn expired_pinned_cert_rejected() {
         Err(PortalError::Http(_))
     ));
 }
+
+#[tokio::test]
+async fn fetch_server_cert_returns_the_presented_leaf() {
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
+    use styx_core::portal::pin::{der_to_pem, fetch_server_cert};
+    let portal = support::start_tls().await;
+    let addr = portal.url("https");
+    let port: u16 = addr.rsplit(':').next().unwrap().parse().unwrap();
+    let der = tokio::task::spawn_blocking(move || fetch_server_cert("127.0.0.1", port))
+        .await
+        .unwrap()
+        .unwrap();
+    let want = CertificateDer::from_pem_slice(portal.cert_pem.as_bytes()).unwrap();
+    assert_eq!(der, want.as_ref());
+    let back = CertificateDer::from_pem_slice(der_to_pem(&der).as_bytes()).unwrap();
+    assert_eq!(back.as_ref(), want.as_ref());
+}

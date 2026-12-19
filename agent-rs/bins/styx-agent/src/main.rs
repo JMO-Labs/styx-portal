@@ -1,6 +1,9 @@
 //! `styx-agent` entry point. Commands are parsed by hand (no clap).
 #[cfg(not(windows))]
 mod dev_platform;
+mod enroll;
+#[cfg(windows)]
+mod service_win;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,7 +16,8 @@ use styx_core::platform::Platform;
 use tokio_util::sync::CancellationToken;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const USAGE: &str = "usage: styx-agent run|status|update [--config <path>]";
+const USAGE: &str =
+    "usage: styx-agent run|status|update|enroll|deregister|service [--config <path>]";
 
 /// The platform this binary drives: the real Windows one, or the Linux dev stand-in.
 fn platform() -> Option<Arc<dyn Platform>> {
@@ -24,7 +28,7 @@ fn platform() -> Option<Arc<dyn Platform>> {
 }
 
 /// `--flag value` from the argument list.
-fn flag(args: &[String], name: &str) -> Option<String> {
+pub(crate) fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter()
         .position(|a| a == name)
         .and_then(|i| args.get(i + 1).cloned())
@@ -70,7 +74,7 @@ async fn wait_for_signal() {
 
 /// Own and lock the config's directory, the platform state dir and the configured state dir
 /// before anything is read or written there. Fails closed: a directory we cannot secure is not used.
-fn secure_dirs(config: &std::path::Path, p: &dyn Platform) -> Result<(), String> {
+pub(crate) fn secure_dirs(config: &std::path::Path, p: &dyn Platform) -> Result<(), String> {
     let secure = |d: &std::path::Path| {
         p.secure_state_dir(d)
             .map_err(|e| format!("cannot secure {}: {e} — refusing to start", d.display()))
@@ -185,7 +189,7 @@ fn main() -> ExitCode {
             println!("styx-agent {VERSION}");
             ExitCode::SUCCESS
         }
-        "run" | "status" | "update" => {
+        "run" | "status" | "update" | "enroll" | "deregister" | "service" => {
             let Some(p) = platform() else {
                 eprintln!("no platform implementation for this OS yet");
                 return ExitCode::from(1);
@@ -194,6 +198,15 @@ fn main() -> ExitCode {
             match cmd {
                 "run" => run(path, p),
                 "status" => status(path),
+                "enroll" => enroll::enroll(&args, path, p, VERSION),
+                "deregister" => enroll::deregister(path),
+                #[cfg(windows)]
+                "service" => service_win::run(path, p),
+                #[cfg(not(windows))]
+                "service" => {
+                    eprintln!("`service` is Windows-only; use `run`");
+                    ExitCode::from(2)
+                }
                 _ => match flag(&args, "--target") {
                     Some(t) => update(path, t),
                     None => {
@@ -204,7 +217,9 @@ fn main() -> ExitCode {
             }
         }
         other => {
-            eprintln!("Unknown command: {other} (expected run|status|update)");
+            eprintln!(
+                "Unknown command: {other} (expected run|status|update|enroll|deregister|service)"
+            );
             ExitCode::from(2)
         }
     }

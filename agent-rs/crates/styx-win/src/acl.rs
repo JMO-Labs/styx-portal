@@ -16,7 +16,8 @@ use windows::Win32::Security::Authorization::{
     SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows::Win32::Security::{
-    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+    ACL, ACL_SIZE_INFORMATION, AclSizeInformation, AdjustTokenPrivileges,
+    DACL_SECURITY_INFORMATION, GetAclInformation, GetSecurityDescriptorControl,
     GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, IsWellKnownSid, LookupPrivilegeValueW,
     OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
     SE_DACL_PROTECTED, SE_PRIVILEGE_ENABLED, SECURITY_ATTRIBUTES, TOKEN_ADJUST_PRIVILEGES,
@@ -165,7 +166,32 @@ fn owner_trusted(owner: PSID) -> bool {
     }
 }
 
-/// Real directory (not a reparse point) with a trusted owner, judged on the open handle.
+fn ace_count(dacl: *mut ACL) -> Option<u32> {
+    let mut ai = ACL_SIZE_INFORMATION::default();
+    // SAFETY: `dacl` points into a live descriptor; `ai` is a correctly sized out buffer.
+    unsafe {
+        GetAclInformation(
+            dacl,
+            (&mut ai as *mut ACL_SIZE_INFORMATION).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    }
+    .ok()
+    .map(|()| ai.AceCount)
+}
+
+fn dacl_protected(info: &Info) -> io::Result<bool> {
+    let mut control = 0u16;
+    let mut rev = 0u32;
+    // SAFETY: descriptor from `security_info`.
+    unsafe { GetSecurityDescriptorControl(info.sd.0, &mut control, &mut rev) }.map_err(err)?;
+    Ok(control & SE_DACL_PROTECTED.0 != 0)
+}
+
+/// One we made: a real directory, trusted owner, protected DACL with exactly our two ACEs.
+/// An admin-owned directory with inherited `%ProgramData%` ACLs is *not* ours (users may
+/// have planted children in it), so it is replaced rather than adopted.
 fn trusted(h: &Handle) -> io::Result<bool> {
     let mut fi = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: live handle, valid out pointer.
@@ -174,7 +200,8 @@ fn trusted(h: &Handle) -> io::Result<bool> {
     if a & FILE_ATTRIBUTE_DIRECTORY == 0 || a & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Ok(false);
     }
-    Ok(owner_trusted(security_info(h)?.owner))
+    let info = security_info(h)?;
+    Ok(owner_trusted(info.owner) && dacl_protected(&info)? && ace_count(info.dacl) == Some(2))
 }
 
 fn now_unix() -> u64 {
@@ -268,17 +295,13 @@ fn apply(h: &Handle) -> io::Result<()> {
     Ok(())
 }
 
-/// Re-open and check: real directory, owner SYSTEM, DACL protected.
+/// Re-open and check: ours, owned by SYSTEM.
 fn verify(dir: &Path) -> io::Result<()> {
     let h = open_dir(dir)?;
     let info = security_info(&h)?;
-    let mut control = 0u16;
-    let mut rev = 0u32;
-    // SAFETY: descriptor from `security_info`.
-    unsafe { GetSecurityDescriptorControl(info.sd.0, &mut control, &mut rev) }.map_err(err)?;
     // SAFETY: `owner` points into the descriptor.
     let system = unsafe { IsWellKnownSid(info.owner, WinLocalSystemSid) }.as_bool();
-    if !trusted(&h)? || !system || control & SE_DACL_PROTECTED.0 == 0 || info.dacl.is_null() {
+    if !trusted(&h)? || !system {
         return Err(io::Error::other(format!(
             "{} is not secured as expected",
             dir.display()
@@ -326,30 +349,18 @@ pub fn secure_state_dir(dir: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use windows::Win32::Security::Authorization::{ConvertStringSidToSidW, SetNamedSecurityInfoW};
-    use windows::Win32::Security::{ACL_SIZE_INFORMATION, AclSizeInformation, GetAclInformation};
 
     /// (protected, ace_count, owner_is_system)
     fn read_back(dir: &Path) -> (bool, u32, bool) {
         let h = open_dir(dir).unwrap();
         let info = security_info(&h).unwrap();
-        let mut control = 0u16;
-        let mut rev = 0u32;
-        // SAFETY: descriptor from `security_info`.
-        unsafe { GetSecurityDescriptorControl(info.sd.0, &mut control, &mut rev) }.unwrap();
-        let mut ai = ACL_SIZE_INFORMATION::default();
-        // SAFETY: `dacl` points into the descriptor; `ai` is a correctly sized out buffer.
-        unsafe {
-            GetAclInformation(
-                info.dacl,
-                (&mut ai as *mut ACL_SIZE_INFORMATION).cast(),
-                std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
-                AclSizeInformation,
-            )
-        }
-        .unwrap();
         // SAFETY: owner points into the descriptor.
         let sys = unsafe { IsWellKnownSid(info.owner, WinLocalSystemSid) }.as_bool();
-        (control & SE_DACL_PROTECTED.0 != 0, ai.AceCount, sys)
+        (
+            dacl_protected(&info).unwrap(),
+            ace_count(info.dacl).unwrap(),
+            sys,
+        )
     }
 
     fn untrusted_siblings(parent: &Path, name: &str) -> Vec<PathBuf> {
@@ -406,6 +417,21 @@ mod tests {
         assert_eq!(read_back(&dir), (true, 2, true));
         assert!(!dir.join("planted.txt").exists());
         let moved = untrusted_siblings(tmp.path(), "pre");
+        assert_eq!(moved.len(), 1);
+        assert!(moved[0].join("planted.txt").exists());
+    }
+
+    /// An admin-created dir inherits ProgramData-style ACLs: not ours, so it is replaced.
+    #[test]
+    fn admin_owned_dir_with_inherited_dacl_is_moved_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("inh");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("planted.txt"), "x").unwrap();
+        secure_state_dir(&dir).unwrap();
+        assert_eq!(read_back(&dir), (true, 2, true));
+        assert!(!dir.join("planted.txt").exists());
+        let moved = untrusted_siblings(tmp.path(), "inh");
         assert_eq!(moved.len(), 1);
         assert!(moved[0].join("planted.txt").exists());
     }

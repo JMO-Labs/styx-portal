@@ -115,6 +115,9 @@ async fn serve_inner(sh: &Shared, req: axum::extract::Request) -> Response {
     if !target.starts_with(&base) {
         return empty(403); // symlink out of the base
     }
+    if !sh.platform.file_access_ok(&target, false) {
+        return empty(404);
+    }
     let head = req.method() == Method::HEAD;
     if target.is_file() {
         return match tokio::fs::read(&target).await {

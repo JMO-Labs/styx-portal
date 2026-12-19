@@ -6,6 +6,8 @@ pub mod fmt;
 #[cfg(windows)]
 pub mod acl;
 #[cfg(windows)]
+pub mod files;
+#[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
 pub mod launch;
