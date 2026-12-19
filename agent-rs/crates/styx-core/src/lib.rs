@@ -5,6 +5,7 @@ pub mod config;
 pub mod engine_spec;
 pub mod fsutil;
 pub mod platform;
+pub mod portal;
 pub mod settings;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
