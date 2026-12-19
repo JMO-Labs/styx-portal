@@ -78,6 +78,10 @@
         <ServiceControl Id="StyxAgentCtl" Name="StyxAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
         <fw:FirewallException Id="StyxGatewayFw" Name="Styx Agent gateway" Port="[STYX_PORT]"
                               Protocol="tcp" Profile="private" Scope="any" />
+        <!-- Windows can leave a Private network under the Public firewall profile (seen with a
+             Hyper-V Default Switch present), so the portal on the same subnet is let in there too. -->
+        <fw:FirewallException Id="StyxGatewayFwSubnet" Name="Styx Agent gateway (local subnet)"
+                              Port="[STYX_PORT]" Protocol="tcp" Profile="public" Scope="localSubnet" />
       </Component>
     </ComponentGroup>
   </Fragment>
