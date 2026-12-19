@@ -328,6 +328,11 @@ class Workstation(SQLModel, table=True):
     disconnect_pending: bool = False
     # Why: "idle" | "logout" | "access"; consumed with the flag.
     disconnect_reason: str | None = None
+    # Windows privacy mode handed back to the workstation: "local" (Ctrl+Alt+Del there) or
+    # "admin" (release-to-local), as the agent last reported it. None = remote streams allowed.
+    local_hold: str | None = None
+    # One-shot order for the next heartbeat: "release" | "resume".
+    hold_cmd: str | None = None
     # Latch so an idle force-disconnect fires once per session, not every
     # heartbeat. Without it, an idle browser that auto-reconnects keeps
     # active_connections > 0 while idle, so the backend re-issues a disconnect

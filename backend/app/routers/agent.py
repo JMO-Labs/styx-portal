@@ -112,6 +112,9 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
         # that auto-reconnects keeps conns > 0, so without this the gateway
         # would be told to restart every heartbeat (502 loop).
         ws.idle_disconnect_sent = True
+    hold = body.health.get("local_hold")
+    ws.local_hold = hold if hold in ("local", "admin") else None
+    hold_cmd, ws.hold_cmd = ws.hold_cmd, None   # one-shot, like disconnect below
     # One-shot disconnect: consume the flag set by logout teardown.
     disconnect = ws.disconnect_pending
     reason = ws.disconnect_reason if disconnect else None
@@ -128,6 +131,7 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
         heartbeat_interval_s=_settings.WORKSTATION_HEARTBEAT_S,
         disconnect_clients=disconnect,
         disconnect_reason=reason,
+        hold=hold_cmd,
         icon_etag=ws_icon.icon_etag(ws.icon, ws.name, ws.id),
         update=({"version": ws.update_target}
                 if ws.update_state == "requested"

@@ -148,7 +148,8 @@ def _out(ws: Workstation, allowed: list[str],
         icon_kind=ws_icon.icon_kind(ws.icon),
         icon_etag=ws_icon.icon_etag(ws.icon, ws.name, ws.id),
         update_state=ws.update_state, update_error=ws.update_error,
-        update_target=ws.update_target)
+        update_target=ws.update_target,
+        local_hold=ws.local_hold, hold_cmd=ws.hold_cmd)
 
 
 async def _occupant(session, ws: Workstation) -> User | None:
