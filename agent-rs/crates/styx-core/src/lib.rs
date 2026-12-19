@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! OS-neutral core of the Styx workstation agent.
 
+pub mod agent;
+pub mod agent_run;
 pub mod config;
 pub mod engine_spec;
 pub mod favicon;
