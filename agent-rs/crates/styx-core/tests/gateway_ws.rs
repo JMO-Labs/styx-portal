@@ -1,0 +1,208 @@
+#![cfg(feature = "test-util")]
+mod support;
+use std::time::Duration;
+use support::engine::*;
+
+const MS: fn(u64) -> Duration = Duration::from_millis;
+
+async fn gw_with(
+    tweak: impl FnOnce(&mut styx_core::gateway::config::GatewayConfig),
+) -> (FakeEngine, Gw) {
+    let e = fake_engine().await;
+    let g = start_gw(e.addr.port(), None, |c| {
+        c.timing.connect_quiet = Duration::ZERO;
+        tweak(c);
+    })
+    .await;
+    (e, g)
+}
+
+#[tokio::test]
+async fn v11_9_busy_refused_4003() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=A").await;
+    send_echo(&mut a, "m2,10,10,0,0").await;
+    let mut b = ws_connect(&g, "styx_vid=B").await;
+    assert_eq!(
+        expect_close(&mut b, MS(2000)).await,
+        (4003, "superseded: in use on another device".into())
+    );
+    send_echo(&mut a, "kd,65").await;
+}
+
+#[tokio::test]
+async fn v11_9_viewer_role_and_same_vid_ok() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=A").await;
+    send_echo(&mut a, "m2,10,10,0,0").await;
+    let mut v = ws_connect(&g, "styx_vid=V&role=viewer").await;
+    send_echo(&mut v, "hello").await;
+    let mut a2 = ws_connect(&g, "styx_vid=A").await;
+    send_echo(&mut a2, "kd,1").await;
+    send_echo(&mut a, "kd,2").await;
+}
+
+#[tokio::test]
+async fn same_vid_reconnect_not_busy() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=T").await;
+    send_echo(&mut a, "kd,65").await;
+    let mut a2 = ws_connect(&g, "styx_vid=T").await;
+    send_echo(&mut a2, "kd,66").await;
+}
+
+#[tokio::test]
+async fn v11_9_hold_expires() {
+    let (_e, g) = gw_with(|c| c.timing.busy_hold = MS(200)).await;
+    let mut a = ws_connect(&g, "styx_vid=A").await;
+    send_echo(&mut a, "m2,10,10,0,0").await;
+    tokio::time::sleep(MS(300)).await;
+    let mut b = ws_connect(&g, "styx_vid=B").await;
+    send_echo(&mut b, "kd,1").await;
+}
+
+#[tokio::test]
+async fn v11_9_idle_per_tab() {
+    let (_e, g) = gw_with(|c| {
+        c.idle_enabled = true;
+        c.idle_timeout_s = 1;
+    })
+    .await;
+    let mut a = ws_connect(&g, "styx_vid=A&role=viewer").await;
+    let mut b = ws_connect(&g, "styx_vid=B&role=viewer").await;
+    for _ in 0..8 {
+        send_echo(&mut b, "kd,65").await;
+        tokio::time::sleep(MS(200)).await;
+    }
+    assert_eq!(
+        expect_close(&mut a, MS(2000)).await,
+        (4001, "idle timeout".into())
+    );
+    send_echo(&mut b, "kd,65").await;
+}
+
+#[tokio::test]
+async fn v11_9_connect_quiet() {
+    let (_e, g) = gw_with(|c| {
+        c.timing.connect_quiet = MS(500);
+        c.timing.busy_hold = MS(900);
+    })
+    .await;
+    let mut a = ws_connect(&g, "styx_vid=A").await;
+    tokio::time::sleep(MS(600)).await;
+    send_echo(&mut a, "kd,65").await; // counts: after the quiet window
+    drop(a);
+    tokio::time::sleep(MS(1000)).await; // hold expires
+    let mut a = ws_connect(&g, "styx_vid=A").await;
+    send_echo(&mut a, "r,1920x1080").await; // connect burst: does not renew
+    let mut b = ws_connect(&g, "styx_vid=B").await;
+    send_echo(&mut b, "kd,1").await;
+}
+
+#[tokio::test]
+async fn v11_9_sub_without_owner_4003() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut s = ws_connect(&g, "styx_sub=unknown").await;
+    assert_eq!(
+        expect_close(&mut s, MS(2000)).await,
+        (4003, "no owner session".into())
+    );
+}
+
+#[tokio::test]
+async fn sub_closed_when_owner_leaves() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut o = ws_connect(&g, "styx_vid=O").await;
+    send_echo(&mut o, "hi").await;
+    let mut s = ws_connect(&g, "styx_sub=O&x=1").await;
+    send_echo(&mut s, "kd,1").await;
+    drop(o);
+    assert_eq!(
+        expect_close(&mut s, MS(3000)).await,
+        (4003, "owner closed".into())
+    );
+    assert_eq!(g.state()["active_connections"], 0);
+}
+
+#[tokio::test]
+async fn ws_max_session_closes_4001() {
+    let (_e, g) = gw_with(|c| c.max_session_s = 1).await;
+    let t0 = std::time::Instant::now();
+    let mut a = ws_connect(&g, "styx_vid=M").await;
+    assert_eq!(
+        expect_close(&mut a, MS(3000)).await,
+        (4001, "max-session".into())
+    );
+    assert!(t0.elapsed() >= MS(900), "{:?}", t0.elapsed());
+    drop(a);
+    let mut r = ws_connect(&g, "styx_vid=M").await;
+    assert_eq!(
+        expect_close(&mut r, MS(2000)).await,
+        (4001, "session ended".into())
+    );
+}
+
+#[tokio::test]
+async fn starvation_state() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=S").await;
+    send_echo(&mut a, "hello").await;
+    assert_eq!(g.state()["stream_starving"], true);
+    send_echo(&mut a, "bin:0").await; // video frame
+    wait_for("frame seen", || g.state()["stream_starving"] == false).await;
+    drop(a);
+    wait_for("closed", || g.state()["active_connections"] == 0).await;
+    let mut a = ws_connect(&g, "styx_vid=S").await;
+    send_echo(&mut a, "bin:1").await; // audio only
+    tokio::time::sleep(MS(150)).await;
+    assert_eq!(g.state()["stream_starving"], true);
+    assert_eq!(g.state()["active_connections"], 1);
+}
+
+#[tokio::test]
+async fn styx_params_not_forwarded() {
+    let (e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "a=1&styx_vid=x").await;
+    send_echo(&mut a, "hi").await;
+    assert_eq!(*e.state.ws_queries.lock().unwrap(), vec!["a=1".to_string()]);
+}
+
+#[tokio::test]
+async fn stream_active_transitions() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=x").await;
+    send_echo(&mut a, "hi").await;
+    assert_eq!(g.platform.stream_events(), vec![true]);
+    drop(a);
+    wait_for("false event", || {
+        g.platform.stream_events() == vec![true, false]
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn cross_origin_403() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let err = ws_connect_at(&g, "/api/websockets", "", Some("https://evil.example"))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        tokio_tungstenite::tungstenite::Error::Http(r) if r.status() == 403
+    ));
+}
+
+#[tokio::test]
+async fn upstream_down_is_502() {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    drop(l);
+    let g = start_gw(port, None, |_| {}).await;
+    let err = ws_connect_at(&g, "/api/websockets", "", None)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        tokio_tungstenite::tungstenite::Error::Http(r) if r.status() == 502
+    ));
+}

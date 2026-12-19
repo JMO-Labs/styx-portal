@@ -81,6 +81,10 @@ impl Viewers {
         self.by_vid.get(vid).is_some_and(|r| !r.socks.is_empty())
     }
 
+    pub fn last_input(&self, vid: &str) -> f64 {
+        self.by_vid.get(vid).map_or(0.0, |r| r.last_input)
+    }
+
     pub fn mark_input(&mut self, vid: &str, now: f64) {
         if let Some(r) = self.by_vid.get_mut(vid) {
             r.last_input = now;

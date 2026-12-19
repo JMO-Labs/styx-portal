@@ -32,7 +32,7 @@ pub struct GwRuntime {
     pub last_frame: f64,
     pub flushed: f64,
     /// Sub-display windows by owner vid, closed when the owner's last socket goes.
-    pub subs: std::collections::HashMap<String, Vec<CancellationToken>>,
+    pub subs: std::collections::HashMap<String, Vec<(u64, CancellationToken)>>,
 }
 
 pub struct Shared {

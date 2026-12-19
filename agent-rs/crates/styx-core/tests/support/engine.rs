@@ -186,3 +186,85 @@ pub fn client() -> reqwest::Client {
         .build()
         .unwrap()
 }
+
+pub type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+pub use tokio_tungstenite::tungstenite::Message as WMsg;
+
+/// Connect to `path?query` on the gateway with basic auth (and an optional Origin).
+pub async fn ws_connect_at(
+    gw: &Gw,
+    path: &str,
+    query: &str,
+    origin: Option<&str>,
+) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
+    use base64::Engine;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let q = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{query}")
+    };
+    let mut req = format!("ws://{}{path}{q}", gw.addr())
+        .into_client_request()
+        .unwrap();
+    let auth = base64::engine::general_purpose::STANDARD.encode(format!("{USER}:{PASS}"));
+    req.headers_mut()
+        .insert("authorization", format!("Basic {auth}").parse().unwrap());
+    if let Some(o) = origin {
+        req.headers_mut().insert("origin", o.parse().unwrap());
+    }
+    tokio_tungstenite::connect_async(req).await.map(|(s, _)| s)
+}
+
+pub async fn ws_connect(gw: &Gw, query: &str) -> Ws {
+    ws_connect_at(gw, "/api/websockets", query, None)
+        .await
+        .unwrap()
+}
+
+/// Next text message, skipping binary frames.
+pub async fn recv_text(ws: &mut Ws) -> String {
+    use futures_util::StreamExt;
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await {
+            Ok(Some(Ok(WMsg::Text(t)))) => return t.to_string(),
+            Ok(Some(Ok(WMsg::Binary(_) | WMsg::Ping(_) | WMsg::Pong(_)))) => {}
+            other => panic!("expected text, got {other:?}"),
+        }
+    }
+}
+
+/// Wait for the peer's close frame: `(code, reason)`.
+pub async fn expect_close(ws: &mut Ws, within: std::time::Duration) -> (u16, String) {
+    use futures_util::StreamExt;
+    let end = tokio::time::Instant::now() + within;
+    loop {
+        match tokio::time::timeout_at(end, ws.next()).await {
+            Ok(Some(Ok(WMsg::Close(Some(f))))) => return (f.code.into(), f.reason.to_string()),
+            Ok(Some(Ok(_))) => {}
+            other => panic!("expected close, got {other:?}"),
+        }
+    }
+}
+
+pub async fn send(ws: &mut Ws, t: &str) {
+    use futures_util::SinkExt;
+    ws.send(WMsg::text(t)).await.unwrap();
+}
+
+/// Send and wait for the echo so the gateway has processed it.
+pub async fn send_echo(ws: &mut Ws, t: &str) {
+    send(ws, t).await;
+    assert_eq!(recv_text(ws).await, t);
+}
+
+pub async fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
