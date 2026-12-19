@@ -1,0 +1,104 @@
+# Windows workstations
+
+You will enroll a Windows PC with the Styx agent, check that it is healthy, and learn how privacy mode, updates and removal behave. Viewers should read [Use: Workstations](../use/workstations.md). Linux machines are covered in [Enroll workstations](workstations-enroll.md).
+
+**Prerequisites:** a running portal reachable from the PC's LAN ([Install](install.md)), admin rights on the portal and local administrator rights on the PC. Windows is a preview: the MSI is unsigned, so SmartScreen may warn (*More info → Run anyway*).
+
+## Requirements
+
+- **Windows 10 1809 (build 17763) or newer, or Windows 11, x64**, a console session (someone signed in or at the lock screen; headless without a display driver is not supported).
+- **Network:** the PC reaches the portal's LAN address (`SERVER_LAN_URL`) and the portal reaches **TCP 8443** on the PC. The installer opens 8443 for the **Private** network profile only; set the network to Private or add your own rule.
+- **Drivers (optional, best effort):** the enroll script tries `winget` for **ViGEm Bus** (virtual gamepad) and **Parsec VDD** (virtual display, needed for privacy mode). A failure is a warning (`E03`); the agent still installs. Install them by hand if `winget` is unavailable.
+- Port 8443 free on the PC.
+
+## Enroll (one-liner)
+
+1. **Admin → Infrastructure → Workstations → Enroll workstation**, pick the **Windows** tab, copy the command.
+2. Paste it into an **elevated PowerShell** on the PC.
+
+The script runs eight steps and prints the error code of any failure (same codes as `enroll.sh`):
+
+| Code | Meaning |
+|---|---|
+| `E00` | bad arguments |
+| `E01` | not admin / unsupported Windows |
+| `E03` | optional driver install failed (warning only) |
+| `E05` | portal unreachable, download or register failed |
+| `E06` | TLS pin mismatch (wrong `-CaPin`, or the portal certificate changed) |
+| `E07` | `msiexec` failed; the message names the enroll step or the MSI log |
+
+It downloads `styx-agent-<version>-x64.msi`, checks its SHA-256 against `styx-agent-windows.version`, installs it, waits for the service and prints `status`. The one-time token travels through a file in the protected state directory, never a command line, so it does not appear in the MSI log.
+
+## Manual MSI install
+
+Download the MSI from `https://<portal>/api/enroll/artifacts/styx-agent-<version>-x64.msi`, then:
+
+```powershell
+msiexec /i styx-agent-0.1.0-x64.msi /qn STYX_SERVER=https://10.0.0.10 STYX_TOKEN=<token> STYX_CA_PIN=sha256:<fp> STYX_PORT=8443 /l*v install.log
+```
+
+`STYX_TOKEN` is a hidden property (masked in the log). `STYX_PORT` defaults to 8443. Omit `STYX_TOKEN` to install without enrolling.
+
+## What gets installed
+
+- `C:\Program Files\Styx\Agent\` — `styx-agent.exe` and the streaming engine (`engine\`).
+- Windows service **StyxAgent** (LocalSystem, automatic, restarts after 5 s on failure). It launches the engine into the signed-in console session.
+- Firewall rule **Styx Agent gateway** (TCP, Private profile).
+- State in `%ProgramData%\Styx` (config, certificate pin, logs). Only SYSTEM and Administrators can read it.
+
+## Check health
+
+```powershell
+Get-Service StyxAgent
+& "C:\Program Files\Styx\Agent\styx-agent.exe" status
+```
+
+`status` prints the last heartbeat. The workstation shows **online** in the portal within ~30 s.
+
+## Privacy mode
+
+On by default (toggle per workstation under *Stream settings*). While someone streams:
+
+1. The agent adds a virtual display (Parsec VDD, or an already-present virtual display such as MttVDD) and makes it the **only** active display. Physical monitors go dark.
+2. A low-level hook swallows local keyboard and mouse input. Input injected by the stream still works.
+3. When the last viewer leaves, the agent **locks the console first**, then removes the hook, restores the original display layout and removes the virtual display.
+
+**Fails to locked.** If anything goes wrong (agent crash, service stop, restore error) the console ends locked, never open. The input hook runs as its own process, locks the console if the agent dies, and exits once the console is locked. On restart the agent finishes any interrupted privacy session before doing anything else.
+
+### Privacy mode limits
+
+- **Touch and pen input is not blocked.** Low-level hooks do not see `WM_POINTER` input. Planned for a later phase.
+- **Other software that injects input is not blocked** (remote tools, macro software). Only genuine local input is swallowed.
+- **If blanking fails**, the stream continues with `privacy=degraded` and the viewer sees a toast. The console is still locked at the end.
+- **Ctrl+Alt+Del cannot be blocked** by low-level hooks. A local one opens the Windows security screen, which appears only on the virtual display while the local screens stay dark. Its options (lock, sign out, switch user) end or lock the session, and any of them ends the stream. The console is locked at the end anyway.
+
+## Updates
+
+The portal's **Update** button (or *Auto-update workstation agents*) tells the agent to fetch the newest MSI. The agent copies itself to `%ProgramData%\Styx\updater\`, runs `msiexec /i` on the downloaded MSI (log: `logs\msi-upgrade.log`) and waits up to 3 minutes for the new agent to report healthy. If it does not, the previous MSI (cached in `msi-cache\previous.msi`) is reinstalled (`logs\msi-rollback.log`) and the workstation shows **rolled back** with the log tail. The portal does not retry a version that rolled back.
+
+Publish a new Windows build with `scripts/build_windows_agent.ps1 -Artifacts <ARTIFACT_CACHE_DIR>` (needs the .NET SDK and WiX v5 on a Windows build machine).
+
+## Uninstall
+
+```powershell
+msiexec /x {<product code>} /qn      # or Settings → Apps → Styx Agent
+```
+
+Uninstall deregisters the workstation, stops and removes the service, the firewall rule and `Program Files\Styx`. `%ProgramData%\Styx` keeps only logs and the cached MSI (config and pin are deleted); remove it by hand if you want it gone. A plain upgrade never deregisters.
+
+## Troubleshooting
+
+Logs are in `%ProgramData%\Styx\logs`:
+
+| File | Content |
+|---|---|
+| `agent.log` | service, heartbeats, privacy transitions |
+| `selkies.log` | streaming engine |
+| `enroll.log` | failed enroll steps with their `E` code |
+| `privacy-hook.log`, `privacy-display.log` | input hook and display helper |
+| `updater.log`, `msi-upgrade.log`, `msi-rollback.log` | updates |
+
+- **Workstation stays offline:** check the firewall rule and that the network profile is Private; confirm `SERVER_LAN_URL` is reachable from the PC.
+- **`E06`:** the portal certificate changed; mint a new command.
+- **Black screen after a stream:** the console is locked on purpose; sign in again.
+- **Privacy `degraded`:** install Parsec VDD and check `privacy-display.log`.

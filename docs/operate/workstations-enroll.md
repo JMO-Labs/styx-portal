@@ -424,6 +424,8 @@ Agent daemon startup, crashes, restarts.
 
 ## Windows (preview)
 
+Full guide: [Windows workstations](windows-workstations.md).
+
 Pick the **Windows** tab in *Enroll a workstation*, then paste the one-liner into an
 **elevated PowerShell** on the PC. It downloads `enroll.ps1` from the portal and installs
 the Styx agent MSI.
