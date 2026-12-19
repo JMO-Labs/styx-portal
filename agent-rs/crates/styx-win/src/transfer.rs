@@ -78,6 +78,22 @@ fn finished(base: &Path, dir: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
     Ok(out)
 }
 
+/// Whether `dir` holds a finished upload or one being moved: the listing waits for these so an
+/// upload shows up as soon as the dashboard refreshes. Partial and quarantined files do not count.
+pub fn pending(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| match e.file_type() {
+        Ok(k) if k.is_dir() => pending(&e.path()),
+        Ok(k) if k.is_file() => {
+            let name = e.file_name().to_string_lossy().to_string();
+            !name.starts_with(PARTIAL_PREFIX) && !name.starts_with(FAILED_PREFIX)
+        }
+        _ => false,
+    })
+}
+
 fn skipped(name: &str) -> bool {
     [PARTIAL_PREFIX, MOVING_PREFIX, FAILED_PREFIX]
         .iter()
@@ -162,6 +178,18 @@ impl Drop for Impersonation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_finished_or_moving_uploads_are_pending() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!pending(&d.path().join("missing")));
+        fs::create_dir_all(d.path().join("sub")).unwrap();
+        fs::write(d.path().join(".selkies-upload-1.part"), b"x").unwrap();
+        fs::write(d.path().join("sub").join(".styx-failed-a.txt"), b"x").unwrap();
+        assert!(!pending(d.path()));
+        fs::write(d.path().join("sub").join(".styx-moving-b.txt"), b"x").unwrap();
+        assert!(pending(d.path()));
+    }
 
     #[test]
     fn partial_uploads_wait_and_finished_ones_keep_their_folders() {

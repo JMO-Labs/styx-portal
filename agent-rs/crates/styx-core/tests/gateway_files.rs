@@ -263,3 +263,43 @@ async fn staged_uploads_make_the_gateway_answer_the_dashboard_file_manager() {
         404
     );
 }
+
+#[tokio::test]
+async fn the_listing_waits_for_an_upload_still_being_moved() {
+    let e = fake_engine().await;
+    let fd = files_gw_dir();
+    let staging = tempfile::tempdir().unwrap();
+    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
+    g.platform.stage_uploads(staging.path().to_path_buf());
+    g.platform.set_uploads_pending(true);
+    let p = g.platform.clone();
+    let dir = fd.path().to_path_buf();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        std::fs::write(dir.join("moved.txt"), "m").unwrap();
+        p.set_uploads_pending(false);
+    });
+    let t = std::time::Instant::now();
+    let r: Value = get(&g, "/api/file-manager/browse")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(t.elapsed() >= std::time::Duration::from_millis(300));
+    assert!(
+        r["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "moved.txt")
+    );
+
+    // A move that never finishes delays the listing by at most about two seconds.
+    g.platform.set_uploads_pending(true);
+    let t = std::time::Instant::now();
+    let r = get(&g, "/api/file-manager/browse").send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(t.elapsed() < std::time::Duration::from_secs(4));
+}

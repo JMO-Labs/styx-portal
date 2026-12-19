@@ -62,6 +62,10 @@ pub trait Platform: Send + Sync + 'static {
     fn upload_dir(&self) -> Option<PathBuf> {
         self.files_dir()
     }
+    /// Whether a finished upload still waits to be moved out of [`Self::upload_dir`].
+    fn uploads_pending(&self) -> bool {
+        false
+    }
     /// May the (already canonical) `path` be read (`write=false`) or written by the user this
     /// platform serves files for? Called by the files route before every access; the service
     /// is more privileged than that user, so Windows checks the user's token against the file's

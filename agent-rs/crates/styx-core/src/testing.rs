@@ -35,6 +35,7 @@ impl EngineProcess for FakeProcess {
 pub struct FakePlatform {
     files_dir: Option<PathBuf>,
     staged_uploads: Mutex<Option<PathBuf>>,
+    uploads_pending: AtomicBool,
     spawns: AtomicUsize,
     fail_spawn: AtomicBool,
     deny_files: AtomicBool,
@@ -50,6 +51,7 @@ impl FakePlatform {
         Self {
             files_dir,
             staged_uploads: Mutex::new(None),
+            uploads_pending: AtomicBool::new(false),
             spawns: AtomicUsize::new(0),
             fail_spawn: AtomicBool::new(false),
             deny_files: AtomicBool::new(false),
@@ -78,6 +80,10 @@ impl FakePlatform {
     /// Stage uploads in `dir`, apart from the files dir (as Windows does).
     pub fn stage_uploads(&self, dir: PathBuf) {
         *self.staged_uploads.lock().unwrap() = Some(dir);
+    }
+    /// What `uploads_pending` answers.
+    pub fn set_uploads_pending(&self, pending: bool) {
+        self.uploads_pending.store(pending, Ordering::SeqCst);
     }
     /// Make `file_access_ok` refuse everything.
     pub fn deny_files(&self, deny: bool) {
@@ -128,6 +134,9 @@ impl Platform for FakePlatform {
     }
     fn files_dir(&self) -> Option<PathBuf> {
         self.files_dir.clone()
+    }
+    fn uploads_pending(&self) -> bool {
+        self.uploads_pending.load(Ordering::SeqCst)
     }
     fn upload_dir(&self) -> Option<PathBuf> {
         self.staged_uploads

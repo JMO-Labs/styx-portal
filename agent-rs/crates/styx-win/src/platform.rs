@@ -89,6 +89,9 @@ impl Platform for WinPlatform {
     fn upload_dir(&self) -> Option<PathBuf> {
         files::user_downloads().map(|_| crate::transfer::staging_dir())
     }
+    fn uploads_pending(&self) -> bool {
+        crate::transfer::pending(&crate::transfer::staging_dir())
+    }
     fn health_extra(&self) -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("seat_shell".into(), "console".into());

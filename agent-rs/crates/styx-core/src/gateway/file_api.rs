@@ -46,6 +46,19 @@ pub async fn browse(sh: &Shared, req: axum::extract::Request) -> Response {
                 .to_string()
         })
         .unwrap_or_default();
+    // An upload's end refreshes the dashboard before the agent has moved the file out of
+    // staging: wait for that (moves take well under a second) so the new file is listed.
+    // ponytail: polled, 2 s cap; a move notification if listings ever need to be instant.
+    for _ in 0..20 {
+        let platform = sh.platform.clone();
+        if !tokio::task::spawn_blocking(move || platform.uploads_pending())
+            .await
+            .unwrap_or(false)
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     let Some(dir) = sh.platform.files_dir() else {
         return refuse(StatusCode::NOT_FOUND, "No one is signed in");
     };
