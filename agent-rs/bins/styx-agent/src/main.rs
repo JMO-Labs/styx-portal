@@ -18,7 +18,7 @@ const USAGE: &str = "usage: styx-agent run|status|update [--config <path>]";
 /// The platform this binary drives. Windows gets its own in P1c.
 fn platform() -> Option<Arc<dyn Platform>> {
     #[cfg(not(windows))]
-    return Some(Arc::new(dev_platform::DevPlatform));
+    return Some(Arc::new(dev_platform::DevPlatform::default()));
     #[cfg(windows)]
     return None;
 }

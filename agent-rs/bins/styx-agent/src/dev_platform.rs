@@ -3,10 +3,33 @@
 use serde_json::{Map, Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
 
-pub struct DevPlatform;
+#[derive(Default)]
+pub struct DevPlatform {
+    /// The updater we started; `updater_running` checks this exact child.
+    updater: Mutex<Option<Child>>,
+}
+
+/// Fresh private copy of `src` at `dest`: any existing entry (a planted symlink included)
+/// is removed first, then created exclusively, without following links, mode 0700.
+pub fn copy_private(src: &Path, dest: &Path) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    match std::fs::remove_file(dest) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dest)?;
+    io::copy(&mut std::fs::File::open(src)?, &mut out)?;
+    Ok(())
+}
 
 fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/".into()))
@@ -80,13 +103,21 @@ impl Platform for DevPlatform {
         Map::new()
     }
     fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         use std::os::unix::process::CommandExt;
-        let dir = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "/tmp".into());
+        // never a shared directory: the copy lives in the agent's own state dir
+        let state_dir = styx_core::config::Config::load(config)
+            .map_err(io::Error::other)?
+            .install_dir;
+        let dir = state_dir.join("updater");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         let copy = dir.join("styx-agent-updater");
-        std::fs::copy(std::env::current_exe()?, &copy)?;
-        Command::new(&copy)
+        copy_private(&std::env::current_exe()?, &copy)?;
+        let child = Command::new(&copy)
             .arg("update")
             .arg("--config")
             .arg(config)
@@ -97,9 +128,61 @@ impl Platform for DevPlatform {
             .stderr(Stdio::null())
             .process_group(0) // outside our own process group
             .spawn()?;
+        *self.updater.lock().unwrap() = Some(child);
         Ok(())
     }
     fn updater_running(&self) -> bool {
-        false
+        let mut g = self.updater.lock().unwrap();
+        match g.as_mut().map(Child::try_wait) {
+            Some(Ok(None)) => true,
+            Some(_) => {
+                *g = None;
+                false
+            }
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, symlink};
+
+    #[test]
+    fn planted_symlink_is_not_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        std::fs::write(&src, "binary").unwrap();
+        let victim = d.path().join("victim");
+        std::fs::write(&victim, "precious").unwrap();
+        let dest = d.path().join("updater");
+        symlink(&victim, &dest).unwrap();
+        copy_private(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+        assert!(
+            !std::fs::symlink_metadata(&dest)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "binary");
+        assert_eq!(std::fs::metadata(&dest).unwrap().mode() & 0o777, 0o700);
+    }
+
+    #[test]
+    fn existing_file_is_replaced() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        std::fs::write(&src, "new").unwrap();
+        let dest = d.path().join("u");
+        std::fs::write(&dest, "attacker").unwrap();
+        copy_private(&src, &dest).unwrap();
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
+    }
+
+    #[test]
+    fn no_updater_is_not_running() {
+        assert!(!DevPlatform::default().updater_running());
     }
 }
