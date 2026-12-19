@@ -1,7 +1,7 @@
 From d92164c918a267f6c9f0d33d7ef96c2d02640fcb Mon Sep 17 00:00:00 2001
 From: styx-agent <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 23:57:46 -0500
-Subject: [PATCH 4/9] feat(selkies): treat the Parsec virtual display as a
+Subject: [PATCH 04/10] feat(selkies): treat the Parsec virtual display as a
  virtual output
 
 Accept the Parsec Virtual Display adapter (hardware id Root\Parsec\VDA or a

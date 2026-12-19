@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Nine patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Ten patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 
@@ -19,6 +19,7 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 | `0007` desktop audio + mic routing | **Fixes PR #758 itself:** Windows desktop audio was silent on both transports. WASAPI loopback asked for 16-bit PCM, but the encoder reads `f32`, so the samples were garbage that Opus encoded as near-silence. Capture now asks for IEEE float32. The mic also treats a non-WASAPI `audio_device_name` (the shared default is PulseAudio's `output.monitor`) as unset, so the VB-Cable from `0006` is actually chosen. | Yes, high priority. |
 | `0008` WebRTC mic on Windows | Skip the sound-server mic provisioning on Windows. It logged an error on every WebRTC mic start; WASAPI needs no provisioning. | Yes. |
 | `0009` UI scaling on Windows | `set_dpi` sets the Windows display scale (100–500% ladder) of virtual-display outputs through the DisplayConfig DPI calls. Before, the density was only recorded. Physical monitors are never changed. | Yes. |
+| `0010` NVENC H.264 width | **Fixes PR #758 itself:** a desktop wider than 4096 (a 5120x1440 super-ultrawide) opened NVENC H.264 at native width, which the driver refuses, so capture fell back to x264. The fitted output now stays within 4096 for H.264 and 8192 for HEVC/AV1. Verified on an RTX 4090. | Yes. |
 
 ## Verification (Windows 11 build 26300 VM, software x264 on WARP, selkies run as SYSTEM in session 1 through PsExec `-s -i 1`)
 

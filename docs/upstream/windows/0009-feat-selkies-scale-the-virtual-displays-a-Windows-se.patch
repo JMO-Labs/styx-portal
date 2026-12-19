@@ -1,7 +1,7 @@
 From 49adc8055e206f9eea588be4172162b0bedb292f Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 19 Dec 2026 08:13:33 -0500
-Subject: [PATCH 9/9] feat(selkies): scale the virtual displays a Windows
+Subject: [PATCH 09/10] feat(selkies): scale the virtual displays a Windows
  session streams to its density
 
 The client's DPI was only recorded on Windows, so a HiDPI browser saw a 100% desktop. set_dpi now

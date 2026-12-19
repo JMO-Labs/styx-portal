@@ -1,8 +1,8 @@
 From bc6e70bb98bede6e44b9936308844488565218f2 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 19 Dec 2026 08:13:33 -0500
-Subject: [PATCH 7/9] fix(pcmflux): capture Windows desktop audio as float and
- route the mic past PulseAudio names
+Subject: [PATCH 07/10] fix(pcmflux): capture Windows desktop audio as float
+ and route the mic past PulseAudio names
 
 Desktop audio on Windows streamed as silence on both transports. The loopback asked WASAPI for
 16-bit PCM, but the encoder's feed reads f32 samples, as the PulseAudio backend records F32le.
