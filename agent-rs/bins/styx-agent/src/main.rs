@@ -104,6 +104,51 @@ fn run(path: PathBuf, platform: Arc<dyn Platform>) -> ExitCode {
     ExitCode::from(exit_code(&result) as u8)
 }
 
+/// `update --config <path> --target <v>`: Linux dev updater over the directory of this exe.
+/// Restarts through a user systemd unit `styx-agent-rs`; without one the gate fails and rolls back.
+fn update(path: PathBuf, target: String) -> ExitCode {
+    use styx_core::portal::PortalClient;
+    use styx_core::update::dirswap::DirSwapInstaller;
+    use styx_core::update::runner::{GateTiming, run_update};
+    let go = || -> anyhow::Result<()> {
+        let cfg = Config::load(&path)?;
+        let client = PortalClient::from_config(&cfg)?;
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
+        let restart = Box::new(|| {
+            let ok = std::process::Command::new("systemctl")
+                .args(["--user", "restart", "styx-agent-rs"])
+                .status()
+                .is_ok_and(|s| s.success());
+            if ok {
+                Ok(())
+            } else {
+                Err("systemctl --user restart styx-agent-rs failed".into())
+            }
+        });
+        let installer = DirSwapInstaller::new(dir, VERSION, restart);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(run_update(
+            &client,
+            cfg.state_dir(),
+            VERSION,
+            &target,
+            &installer,
+            GateTiming::default(),
+        ))
+        .map_err(anyhow::Error::msg)
+    };
+    match go() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("update failed: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
@@ -115,16 +160,22 @@ fn main() -> ExitCode {
             println!("styx-agent {VERSION}");
             ExitCode::SUCCESS
         }
-        "run" | "status" => {
+        "run" | "status" | "update" => {
             let Some(p) = platform() else {
                 eprintln!("no platform implementation for this OS yet");
                 return ExitCode::from(1);
             };
             let path = config_path(&args, &*p);
-            if cmd == "run" {
-                run(path, p)
-            } else {
-                status(path)
+            match cmd {
+                "run" => run(path, p),
+                "status" => status(path),
+                _ => match flag(&args, "--target") {
+                    Some(t) => update(path, t),
+                    None => {
+                        eprintln!("{USAGE} (update needs --target <version>)");
+                        ExitCode::from(2)
+                    }
+                },
             }
         }
         other => {

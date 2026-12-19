@@ -77,3 +77,27 @@ fn status_reports_last_heartbeat() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("FAILED: boom"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn update_requires_target() {
+    let o = bin()
+        .args(["update", "--config", "/nonexistent/x.json"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn update_missing_config_exits_1() {
+    let o = bin()
+        .args([
+            "update",
+            "--config",
+            "/nonexistent/x.json",
+            "--target",
+            "0.2.0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+}
