@@ -38,6 +38,14 @@ impl ServerCertVerifier for PinnedVerifier {
             Err(Error::InvalidCertificate(
                 CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
             )) => Ok(ServerCertVerified::assertion()),
+            // The portal's LAN cert is a self-signed CA:TRUE certificate (its own trust root);
+            // webpki refuses a CA as an end entity. Validity dates are checked before that rule,
+            // and the exact-leaf pin above already fixes the identity, so this is safe to accept.
+            Err(Error::InvalidCertificate(CertificateError::Other(e)))
+                if format!("{e:?}").contains("CaUsedAsEndEntity") =>
+            {
+                Ok(ServerCertVerified::assertion())
+            }
             other => other,
         }
     }

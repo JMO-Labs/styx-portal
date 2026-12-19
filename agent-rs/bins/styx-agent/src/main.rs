@@ -135,29 +135,16 @@ fn run(path: PathBuf, platform: Arc<dyn Platform>) -> ExitCode {
     ExitCode::from(exit_code(&result) as u8)
 }
 
-/// `update --config <path> --target <v>`: Linux dev updater over the directory of this exe.
-/// Restarts through a user systemd unit `styx-agent-rs`; without one the gate fails and rolls back.
+/// `update --config <path> --target <v>`: run the update state machine over this platform's
+/// installer. Linux dev build: directory swap + a user systemd unit `styx-agent-rs`. Windows: MSI
+/// major upgrade with rollback to the previous MSI (the updater is a protected copy of the exe).
 fn update(path: PathBuf, target: String) -> ExitCode {
     use styx_core::portal::PortalClient;
-    use styx_core::update::dirswap::DirSwapInstaller;
-    use styx_core::update::runner::{GateTiming, run_update};
+    use styx_core::update::runner::{GateTiming, Installer, run_update};
     let go = || -> anyhow::Result<()> {
         let cfg = Config::load(&path)?;
         let client = PortalClient::from_config(&cfg)?;
-        let exe = std::env::current_exe()?;
-        let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
-        let restart = Box::new(|| {
-            let ok = std::process::Command::new("systemctl")
-                .args(["--user", "restart", "styx-agent-rs"])
-                .status()
-                .is_ok_and(|s| s.success());
-            if ok {
-                Ok(())
-            } else {
-                Err("systemctl --user restart styx-agent-rs failed".into())
-            }
-        });
-        let installer = DirSwapInstaller::new(dir, VERSION, restart);
+        let installer: Box<dyn Installer> = installer(&cfg)?;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -166,7 +153,7 @@ fn update(path: PathBuf, target: String) -> ExitCode {
             cfg.state_dir(),
             VERSION,
             &target,
-            &installer,
+            &*installer,
             GateTiming::default(),
         ))
         .map_err(anyhow::Error::msg)
@@ -178,6 +165,30 @@ fn update(path: PathBuf, target: String) -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+#[cfg(windows)]
+fn installer(cfg: &Config) -> anyhow::Result<Box<dyn styx_core::update::runner::Installer>> {
+    Ok(Box::new(styx_win::msi::MsiInstaller::new(cfg.state_dir())))
+}
+
+#[cfg(not(windows))]
+fn installer(_cfg: &Config) -> anyhow::Result<Box<dyn styx_core::update::runner::Installer>> {
+    use styx_core::update::dirswap::DirSwapInstaller;
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().map(PathBuf::from).unwrap_or_default();
+    let restart = Box::new(|| {
+        let ok = std::process::Command::new("systemctl")
+            .args(["--user", "restart", "styx-agent-rs"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            Ok(())
+        } else {
+            Err("systemctl --user restart styx-agent-rs failed".into())
+        }
+    });
+    Ok(Box::new(DirSwapInstaller::new(dir, VERSION, restart)))
 }
 
 fn main() -> ExitCode {

@@ -3,6 +3,7 @@ use crate::privacy::Privacy;
 use crate::{files, fmt, host, launch};
 use serde_json::{Map, Value};
 use std::io;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
@@ -106,8 +107,43 @@ impl Platform for WinPlatform {
     fn secure_state_dir(&self, dir: &Path) -> io::Result<()> {
         crate::acl::secure_state_dir(dir)
     }
-    fn launch_updater(&self, _config: &Path, _target: &str) -> io::Result<()> {
-        Err(io::Error::other("windows updater not implemented yet"))
+    fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()> {
+        // The version string comes from the portal: allow only what a version can contain.
+        if target.is_empty()
+            || !target
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+        {
+            return Err(io::Error::other("refusing a malformed update target"));
+        }
+        // A private copy in the protected state dir: the MSI replaces and deletes the installed
+        // exe (and stops the service), but the updater has to outlive both.
+        let dir = state_dir().join("updater");
+        std::fs::create_dir_all(&dir)?;
+        let copy = dir.join("styx-agent.exe");
+        std::fs::copy(std::env::current_exe()?, &copy)?;
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(state_dir().join("logs").join("updater.log"))?;
+        let spawn = |flags: u32| {
+            std::process::Command::new(&copy)
+                .args(["update", "--config"])
+                .arg(config)
+                .args(["--target", target])
+                .stdin(std::process::Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log.try_clone()?)
+                .creation_flags(flags)
+                .spawn()
+        };
+        const DETACHED_PROCESS: u32 = 0x8;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        // Breakaway is refused when the job doesn't allow it; then plain detached still works.
+        let child = spawn(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+            .or_else(|_| spawn(DETACHED_PROCESS))?;
+        *self.updater.lock().unwrap() = Some(child);
+        Ok(())
     }
     fn updater_running(&self) -> bool {
         self.updater

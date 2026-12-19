@@ -67,7 +67,8 @@ async def artifact(name: str):
     except Exception:   # detail (paths, exception class) goes to the log, not the caller
         log.warning("enroll artifact %s unavailable", name, exc_info=True)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Enrollment files unavailable")
-    media = "application/x-msi" if name.endswith(".msi") else "application/gzip"
+    media = ("application/x-msi" if name.endswith(".msi")
+             else "text/plain" if name.endswith(".version") else "application/gzip")
     return FileResponse(path, media_type=media, filename=name)
 
 

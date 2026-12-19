@@ -227,6 +227,43 @@ async fn leaf_signed_by_pinned_ca_rejected() {
     ));
 }
 
+/// The portal's real LAN cert is a self-signed CA:TRUE certificate (it is its own trust root).
+/// webpki refuses a CA as an end entity; the exact-leaf pin must still accept it.
+#[tokio::test]
+async fn pinned_self_signed_ca_cert_accepted() {
+    use rcgen::{BasicConstraints, IsCa};
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut p = params(&["192.168.122.1"]);
+    p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let cert = p.self_signed(&key).unwrap();
+    let portal = support::start_tls_with(cert.pem(), key.serialize_pem()).await;
+    portal.state.set_json("/api/agent/heartbeat", HB_OK);
+    let d = tempfile::tempdir().unwrap();
+    let pem = write_pem(&d, "lan.pem", &cert.pem());
+    let c = PortalClient::new(&portal.url("https"), "t", Some(&pem)).unwrap();
+    assert_eq!(c.heartbeat(&hb()).await.unwrap().state, "ok");
+}
+
+#[tokio::test]
+async fn expired_pinned_ca_cert_rejected() {
+    use rcgen::{BasicConstraints, IsCa};
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut p = params(&["portal.invalid"]);
+    p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    p.not_before = rcgen::date_time_ymd(2000, 1, 1);
+    p.not_after = rcgen::date_time_ymd(2001, 1, 1);
+    let cert = p.self_signed(&key).unwrap();
+    let portal = support::start_tls_with(cert.pem(), key.serialize_pem()).await;
+    portal.state.set_json("/api/agent/heartbeat", HB_OK);
+    let d = tempfile::tempdir().unwrap();
+    let pem = write_pem(&d, "old.pem", &cert.pem());
+    let c = PortalClient::new(&portal.url("https"), "t", Some(&pem)).unwrap();
+    assert!(matches!(
+        c.heartbeat(&hb()).await,
+        Err(PortalError::Http(_))
+    ));
+}
+
 #[tokio::test]
 async fn expired_pinned_cert_rejected() {
     let key = rcgen::KeyPair::generate().unwrap();

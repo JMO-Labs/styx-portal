@@ -47,8 +47,13 @@ def windows_msi_name(version: str) -> str:
     return f"styx-agent-{version}-x64.msi"
 
 
+# "<version> <msi sha256>", written by agent-rs/installer/build-msi.ps1; enroll.ps1 reads it
+# to learn which MSI to fetch (the portal's own manifest needs an agent token).
+WINDOWS_VERSION_FILE = "styx-agent-windows.version"
+
+
 def is_served_artifact(name: str) -> bool:
-    return name in ARTIFACTS or bool(_MSI_RE.match(name))
+    return name in ARTIFACTS or name == WINDOWS_VERSION_FILE or bool(_MSI_RE.match(name))
 
 
 class ArtifactMissing(Exception):
@@ -70,7 +75,7 @@ async def ensure_artifact(name: str) -> Path:
     dest = Path(_settings.ARTIFACT_CACHE_DIR) / name
     if dest.is_file() and dest.stat().st_size > 0:
         return dest
-    url = ARTIFACTS.get(name)  # MSIs are prebuilt: not in ARTIFACTS
+    url = ARTIFACTS.get(name)  # MSIs and the version file are prebuilt: not in ARTIFACTS
     if url is None:
         raise ArtifactMissing(
             f"{name} not found in {_settings.ARTIFACT_CACHE_DIR}. Run "

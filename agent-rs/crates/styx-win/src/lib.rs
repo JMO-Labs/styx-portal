@@ -16,6 +16,8 @@ pub mod host;
 #[cfg(windows)]
 pub mod launch;
 #[cfg(windows)]
+pub mod msi;
+#[cfg(windows)]
 mod platform;
 #[cfg(windows)]
 pub mod privacy;

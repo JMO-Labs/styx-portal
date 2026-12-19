@@ -61,3 +61,15 @@ async def test_get_msi_artifact(client, cache):
 async def test_missing_msi_is_503(client, cache):
     r = await client.get("/api/enroll/artifacts/styx-agent-0.1.2-x64.msi")
     assert r.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_get_windows_version_file(client, cache):
+    """enroll.ps1 reads '<version> <msi sha256>' from here before it has any credentials."""
+    (cache / "styx-agent-windows.version").write_text("0.1.2 " + "ab" * 32)
+    assert is_served_artifact("styx-agent-windows.version")
+    r = await client.get("/api/enroll/artifacts/styx-agent-windows.version")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain")
+    assert r.text.split() == ["0.1.2", "ab" * 32]
+    assert get_latest_agent_version("windows") == "0.1.2"

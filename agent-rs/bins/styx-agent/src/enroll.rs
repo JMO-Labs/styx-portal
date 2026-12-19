@@ -14,6 +14,9 @@ use styx_core::portal::types::RegisterResponse;
 pub struct Args {
     pub server: String,
     pub token: String,
+    /// `--token-file`: read the token from `<state dir>\enroll.token` (fixed path, deleted after
+    /// reading) so it never appears on a command line or in an installer log.
+    pub token_file: bool,
     pub ca_pin: String,
     pub port: Option<u16>,
 }
@@ -21,8 +24,14 @@ pub struct Args {
 /// `--server URL --token T [--ca-pin P] [--port N]`; `Err` is an `E00` message.
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
     let get = |n: &str| super::flag(args, n).filter(|v| !v.is_empty());
-    let (Some(server), Some(token)) = (get("--server"), get("--token")) else {
-        return Err("E00: --token and --server are required.".into());
+    let token_file = args.iter().any(|a| a == "--token-file");
+    let token = if token_file {
+        Some(String::new())
+    } else {
+        get("--token")
+    };
+    let (Some(server), Some(token)) = (get("--server"), token) else {
+        return Err("E00: --token and --server are required. (--token-file reads the token from the state dir.)".into());
     };
     let port = match get("--port") {
         None => None,
@@ -31,6 +40,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(Args {
         server,
         token,
+        token_file,
         ca_pin: get("--ca-pin").unwrap_or_default(),
         port,
     })
@@ -69,9 +79,33 @@ pub fn build_config(a: &Args, r: RegisterResponse, state_dir: &Path, server_cert
     }
 }
 
+/// Where failures are also written (an MSI custom action's stderr is lost). Fixed path under the
+/// secured state dir, set once the dir is secured.
+static LOG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Exit code = the E-code's number (E05 -> 5, E00 -> 2 like enroll.sh), so a failed MSI custom
+/// action shows the E-code in the installer log ("returned actual error code 5").
+fn exit_code_for(code: &str) -> u8 {
+    match code[1..].parse::<u8>() {
+        Ok(0) => 2,
+        Ok(n) => n,
+        Err(_) => 1,
+    }
+}
+
 fn fail(code: &str, msg: &str) -> ExitCode {
     eprintln!("{code}: {msg}");
-    ExitCode::from(1)
+    if let Some(log) = LOG.get() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+        {
+            let _ = writeln!(f, "{code}: {msg}");
+        }
+    }
+    ExitCode::from(exit_code_for(code))
 }
 
 pub fn enroll(
@@ -93,6 +127,10 @@ pub fn enroll(
     let cfg_dir = config_path.parent().map(PathBuf::from).unwrap_or_default();
     let state_dir = platform.state_dir().unwrap_or_else(|| cfg_dir.clone());
     let cert_path = cfg_dir.join("server-cert.pem");
+    let logs = state_dir.join("logs");
+    if std::fs::create_dir_all(&logs).is_ok() {
+        let _ = LOG.set(logs.join("enroll.log"));
+    }
     if !a.ca_pin.is_empty() {
         let Some((host, port)) = host_port(&a.server) else {
             return fail(
@@ -127,6 +165,17 @@ pub fn enroll(
         Ok(rt) => rt,
         Err(e) => return fail("E01", &format!("cannot start runtime: {e}")),
     };
+    let mut a = a;
+    if a.token_file {
+        // Fixed name inside the secured state dir. Read once, then deleted whatever happens next.
+        let f = state_dir.join("enroll.token");
+        let t = std::fs::read_to_string(&f);
+        let _ = std::fs::remove_file(&f);
+        match t.map(|t| t.trim().to_string()) {
+            Ok(t) if !t.is_empty() => a.token = t,
+            _ => return fail("E00", &format!("--token-file: no token in {}", f.display())),
+        }
+    }
     let pinned = (!a.ca_pin.is_empty()).then_some(cert_path.as_path());
     let resp = rt.block_on(register(
         &a.server, pinned, &a.token, a.port, &*platform, version,
@@ -225,6 +274,7 @@ mod tests {
             Args {
                 server: "https://p".into(),
                 token: "t".into(),
+                token_file: false,
                 ca_pin: "".into(),
                 port: Some(8443)
             }
@@ -235,9 +285,19 @@ mod tests {
                 .starts_with("E00")
         );
         assert!(parse_args(&v(&["--server", "s", "--token", "t", "--port", "x"])).is_err());
+        let f = parse_args(&v(&["--server", "s", "--token-file"])).unwrap();
+        assert!(f.token_file && f.token.is_empty());
         // an empty MSI property (STYX_CA_PIN unset) must not count as given
         let a = parse_args(&v(&["--server", "s", "--token", "t", "--ca-pin", ""])).unwrap();
         assert_eq!(a.ca_pin, "");
+    }
+
+    #[test]
+    fn exit_code_is_the_e_number() {
+        assert_eq!(exit_code_for("E05"), 5);
+        assert_eq!(exit_code_for("E06"), 6);
+        assert_eq!(exit_code_for("E00"), 2);
+        assert_eq!(exit_code_for("E01"), 1);
     }
 
     #[test]
@@ -263,6 +323,7 @@ mod tests {
         let a = Args {
             server: "https://p/".into(),
             token: "t".into(),
+            token_file: false,
             ca_pin: "sha256:AA".into(),
             port: None,
         };
