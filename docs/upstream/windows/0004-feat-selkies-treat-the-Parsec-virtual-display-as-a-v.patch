@@ -1,0 +1,177 @@
+From d92164c918a267f6c9f0d33d7ef96c2d02640fcb Mon Sep 17 00:00:00 2001
+From: styx-agent <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:57:46 -0500
+Subject: [PATCH 4/4] feat(selkies): treat the Parsec virtual display as a
+ virtual output
+
+Accept the Parsec Virtual Display adapter (hardware id Root\Parsec\VDA or a
+description containing "Parsec Virtual Display") beside the Virtual Display
+Driver, for browser resizes and the display agent's use-virtual.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/selkies-display-agent/src/lib.rs     | 12 ++---
+ crates/selkies-display-agent/src/win.rs     | 21 +++++++--
+ crates/selkies/src/display/win32_display.rs | 49 ++++++++++++++++++---
+ 3 files changed, 66 insertions(+), 16 deletions(-)
+
+diff --git a/crates/selkies-display-agent/src/lib.rs b/crates/selkies-display-agent/src/lib.rs
+index ef1e5e3..2065424 100644
+--- a/crates/selkies-display-agent/src/lib.rs
++++ b/crates/selkies-display-agent/src/lib.rs
+@@ -43,17 +43,17 @@ pub struct OutputRec {
+ }
+ 
+ impl OutputRec {
+-    /// Whether this output belongs to the Virtual Display Driver.
++    /// Whether this output belongs to the Virtual Display Driver or the Parsec one.
+     pub fn is_virtual_display_driver(&self) -> bool {
+         is_virtual_display_driver_id(&self.hardware_id)
+     }
+ }
+ 
+-/// Whether an adapter hardware id is the Virtual Display Driver's (`Root\MttVDD`).
++/// Whether an adapter hardware id is the Virtual Display Driver's (`Root\MttVDD`) or the Parsec
++/// Virtual Display Driver's (`Root\Parsec\VDA`).
+ pub fn is_virtual_display_driver_id(id: &str) -> bool {
+-    id.trim_end_matches('\0')
+-        .to_ascii_lowercase()
+-        .starts_with("root\\mttvdd")
++    let id = id.trim_end_matches('\0').to_ascii_lowercase();
++    id.starts_with("root\\mttvdd") || id.starts_with("root\\parsec\\vda")
+ }
+ 
+ /// Whether a reported `DeviceName` and a carried name are the same device: the
+@@ -179,7 +179,7 @@ mod tests {
+             "PCI\\VEN_1002&DEV_1901&SUBSYS_8DD0103C&REV_CA"
+         ));
+         assert!(!is_virtual_display_driver_id("Root\\reemon"));
+-        assert!(!is_virtual_display_driver_id("Root\\Parsec\\VDA"));
++        assert!(is_virtual_display_driver_id("Root\\Parsec\\VDA"));
+     }
+ 
+     /// A NUL-padded reported device name is the trimmed name enumeration carries.
+diff --git a/crates/selkies-display-agent/src/win.rs b/crates/selkies-display-agent/src/win.rs
+index f24c2f2..318233a 100644
+--- a/crates/selkies-display-agent/src/win.rs
++++ b/crates/selkies-display-agent/src/win.rs
+@@ -83,9 +83,7 @@ pub fn enumerate() -> Vec<OutputRec> {
+             continue;
+         };
+         out.push(OutputRec {
+-            hardware_id: String::from_utf16_lossy(&device.DeviceID)
+-                .trim_end_matches('\0')
+-                .to_string(),
++            hardware_id: output_hardware_id(&device),
+             width: mode.dmPelsWidth,
+             height: mode.dmPelsHeight,
+             refresh_hz: mode.dmDisplayFrequency,
+@@ -450,3 +448,20 @@ pub fn serve(state_path: &Path) -> Result<(), String> {
+         }
+     }
+ }
++
++/// The adapter hardware id of `device`. Parsec's adapter reports under its description, so a
++/// "Parsec Virtual Display" adapter is normalized to its hardware id, `Root\Parsec\VDA`.
++fn output_hardware_id(device: &DISPLAY_DEVICEW) -> String {
++    let text = |field: &[u16]| {
++        String::from_utf16_lossy(field)
++            .trim_end_matches('\0')
++            .to_string()
++    };
++    if text(&device.DeviceString)
++        .to_ascii_lowercase()
++        .contains("parsec virtual display")
++    {
++        return "Root\\Parsec\\VDA".to_string();
++    }
++    text(&device.DeviceID)
++}
+diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
+index 8ab2eb3..9d40fef 100644
+--- a/crates/selkies/src/display/win32_display.rs
++++ b/crates/selkies/src/display/win32_display.rs
+@@ -211,11 +211,12 @@ pub fn set_mode_transient(
+ /// not used because its package signs to a self-signed, untrusted root. Every browser-driven
+ /// setter refuses an output this answers `false` for, physical and other drivers' alike.
+ pub fn is_dynamic_output(name: &str) -> bool {
+-    adapter_hardware_id(name).is_some_and(|id| is_virtual_display_driver_id(&id))
++    adapter_identity(name).is_some_and(|(id, text)| is_virtual_adapter(&id, &text))
+ }
+ 
+-/// The adapter hardware id Win32 reports for the GDI device `name`, where one enumerates.
+-fn adapter_hardware_id(name: &str) -> Option<String> {
++/// The adapter hardware id and description Win32 reports for the GDI device `name`, where one
++/// enumerates.
++fn adapter_identity(name: &str) -> Option<(String, String)> {
+     for index in 0..16u32 {
+         let mut device = DISPLAY_DEVICEW {
+             cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+@@ -225,11 +226,12 @@ fn adapter_hardware_id(name: &str) -> Option<String> {
+             break;
+         }
+         if same_device_name(&String::from_utf16_lossy(&device.DeviceName), name) {
+-            return Some(
+-                String::from_utf16_lossy(&device.DeviceID)
++            let trimmed = |field: &[u16]| {
++                String::from_utf16_lossy(field)
+                     .trim_end_matches('\0')
+-                    .to_string(),
+-            );
++                    .to_string()
++            };
++            return Some((trimmed(&device.DeviceID), trimmed(&device.DeviceString)));
+         }
+     }
+     None
+@@ -250,6 +252,19 @@ fn is_virtual_display_driver_id(id: &str) -> bool {
+     id.to_ascii_lowercase().starts_with("root\\mttvdd")
+ }
+ 
++/// Whether an adapter is an indirect-display driver whose modes a browser may change: the
++/// Virtual Display Driver by hardware id, or the Microsoft-signed Parsec Virtual Display
++/// Driver by its hardware id (`Root\Parsec\VDA`) or its description ("Parsec Virtual Display
++/// Adapter"). The Parsec driver offers many standard modes; custom ones come from the
++/// registry under `HKLM\SOFTWARE\Parsec\vdd`, which Selkies does not write.
++fn is_virtual_adapter(id: &str, description: &str) -> bool {
++    is_virtual_display_driver_id(id)
++        || id.to_ascii_lowercase().starts_with("root\\parsec\\vda")
++        || description
++            .to_ascii_lowercase()
++            .contains("parsec virtual display")
++}
++
+ /// Try a browser-sized mode directly on a compatible dynamic output, accepting only its realized
+ /// geometry. A driver that refuses or snaps to another size sends the caller to its ordinary
+ /// fallback. `CDS_FULLSCREEN` makes an accepted mode temporary.
+@@ -539,6 +554,26 @@ mod tests {
+         assert!(!is_virtual_display_driver_id("Root\\Parsec\\VDA"));
+     }
+ 
++    /// The Parsec Virtual Display adapter is a dynamic output by id or by description; a
++    /// physical adapter and other virtual ones are not.
++    #[test]
++    fn the_parsec_virtual_display_adapter_is_dynamic() {
++        assert!(is_virtual_adapter("Root\\Parsec\\VDA", ""));
++        assert!(is_virtual_adapter(
++            "ROOT\\DISPLAY\\0001",
++            "Parsec Virtual Display Adapter"
++        ));
++        assert!(is_virtual_adapter("Root\\MttVDD", "Virtual Display Driver"));
++        assert!(!is_virtual_adapter(
++            "PCI\\VEN_1234&DEV_1111",
++            "Microsoft Basic Display Adapter"
++        ));
++        assert!(!is_virtual_adapter(
++            "Root\\reemon",
++            "Some Other Virtual Display"
++        ));
++    }
++
+     /// A Virtual Display Driver output takes a transient advertised mode and gives it back:
+     /// the browser-resize path on hardware that has the driver installed.
+     #[test]
+-- 
+2.53.0
+
