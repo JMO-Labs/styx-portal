@@ -25,6 +25,8 @@ pub mod privacy;
 #[cfg(windows)]
 pub mod session;
 #[cfg(windows)]
+pub mod takeover;
+#[cfg(windows)]
 pub mod topology;
 #[cfg(windows)]
 pub mod transfer;

@@ -293,6 +293,11 @@ impl Agent {
         if engine_ok && gateway_ok {
             update_state::confirm(&dir, self.opts.agent_version);
         }
+        match hb.hold.as_deref() {
+            Some("release") => self.platform.set_hold(true),
+            Some("resume") => self.platform.set_hold(false),
+            _ => {}
+        }
         if hb.disconnect_clients {
             let reason = json!(hb.disconnect_reason);
             tracing::info!("{}", disconnect_msg(&reason));

@@ -1,17 +1,19 @@
 //! `WinPlatform`: the `styx_core::platform::Platform` implementation for Windows.
 use crate::privacy::Privacy;
+use crate::takeover::{self, Hold};
 use crate::{files, fmt, host, launch, parsec_modes};
 use serde_json::{Map, Value};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
 
 pub struct WinPlatform {
     updater: Mutex<Option<std::process::Child>>,
-    privacy: Privacy,
+    privacy: Arc<Privacy>,
+    hold: Hold,
     framerate: AtomicU32,
 }
 
@@ -19,9 +21,33 @@ impl Default for WinPlatform {
     fn default() -> Self {
         WinPlatform {
             updater: Mutex::default(),
-            privacy: Privacy::new(state_dir()),
+            privacy: Arc::new(Privacy::new(state_dir())),
+            hold: Hold::default(),
             framerate: AtomicU32::new(60),
         }
+    }
+}
+
+impl WinPlatform {
+    /// Hand the console to the person at the machine: refuse streams (the gateway cuts live ones
+    /// within a second), then end privacy mode off the caller's thread (it locks and runs the
+    /// display helper), and keep refusing until the console has been unlocked and locked again.
+    fn take_over(&self, by: u8) {
+        if !self.hold.start(by) {
+            return;
+        }
+        tracing::warn!(
+            by = self.hold.label(),
+            "console handed back to the workstation; streams refused"
+        );
+        let (privacy, hold) = (self.privacy.clone(), self.hold.clone());
+        std::thread::spawn(move || {
+            privacy.end_now();
+            hold.release_after_lock_cycle(
+                crate::session::console_locked,
+                std::time::Duration::from_secs(1),
+            );
+        });
     }
 }
 
@@ -96,13 +122,31 @@ impl Platform for WinPlatform {
         let mut m = Map::new();
         m.insert("seat_shell".into(), "console".into());
         m.insert("privacy".into(), self.privacy.status().into());
+        m.insert("local_hold".into(), self.hold.label().into());
         m
     }
     fn stream_active(&self, active: bool) {
+        if active && self.hold.reason().is_some() {
+            return; // refused at the gateway; never blank the screens of the person now using them
+        }
         self.privacy.on_stream(active);
+    }
+    fn hold(&self) -> Option<&'static str> {
+        if takeover::signaled() {
+            self.take_over(takeover::LOCAL);
+        }
+        self.hold.reason()
+    }
+    fn set_hold(&self, release: bool) {
+        if release {
+            self.take_over(takeover::ADMIN);
+        } else if self.hold.clear() {
+            tracing::info!("the portal let remote streams back in");
+        }
     }
     fn start(&self) {
         crate::transfer::spawn();
+        let _ = takeover::signaled(); // a Ctrl+Alt+Del from before this start is not a request now
         self.privacy.recover();
     }
     fn stop(&self) {

@@ -24,6 +24,8 @@ type Close = Option<(u16, &'static str)>;
 
 pub const BUSY_CODE: u16 = 4003;
 pub const FINAL_CODE: u16 = 4001;
+/// How often a live stream re-asks [`crate::platform::Platform::hold`].
+const HOLD_CHECK: Duration = Duration::from_secs(1);
 const BUSY_MSG: &str = "superseded: in use on another device";
 
 pub async fn connect_up(sh: &Shared, path: &str, qs: &str) -> Option<Upstream> {
@@ -112,6 +114,9 @@ pub async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
                     .is_ended(&vid, now, sh.cfg.timing.grace.as_secs_f64()),
         )
     };
+    if let Some(why) = sh.platform.hold() {
+        return up.on_upgrade(move |s| reject(s, FINAL_CODE, why));
+    }
     if busy {
         return up.on_upgrade(|s| reject(s, BUSY_CODE, BUSY_MSG));
     }
@@ -215,6 +220,9 @@ async fn pump(sh: &Shared, socket: WebSocket, up: Upstream, vid: &str, opened: f
         let hb = t.ws_heartbeat;
         let mut tick = tokio::time::interval_at(Instant::now() + hb, hb);
         loop {
+            if let Some(why) = sh.platform.hold() {
+                return Some((FINAL_CODE, why));
+            }
             let now = now_unix();
             let idle_wait = if sh.cfg.idle_active() {
                 let last = sh.rt.lock().unwrap().viewers.last_input(vid).max(opened);
@@ -245,7 +253,7 @@ async fn pump(sh: &Shared, socket: WebSocket, up: Upstream, vid: &str, opened: f
                     }
                     let _ = csink.lock().await.send(Message::Ping(Vec::new().into())).await;
                 }
-                _ = tokio::time::sleep(idle_wait.min(max_wait)) => {}
+                _ = tokio::time::sleep(idle_wait.min(max_wait).min(HOLD_CHECK)) => {}
                 _ = sh.cancel.cancelled() => return None,
             }
         }

@@ -1,4 +1,5 @@
-"""Admin routes that order workstation agents to self-update.
+"""Admin routes that order workstation agents to self-update, or hand a Windows
+privacy-mode console back to the person at the machine.
 
 Registered before the main workstations router so the literal
 /agent-update-outdated path is not captured by /{ws_id}.
@@ -62,3 +63,34 @@ async def update_one(ws_id: str, request: Request,
                         user_id=admin.id, resource=ws.id, detail={"version": latest})
     await session.commit()
     return _out(ws, await _allowed_ids(session, ws.id), latest_version=latest)
+
+
+async def _order_hold(ws_id: str, cmd: str, request: Request, admin: User,
+                      session: AsyncSession) -> WorkstationOut:
+    from app.routers.workstations import _allowed_ids, _get_or_404, _out
+    ws = await _get_or_404(session, ws_id)
+    if ws.platform != "windows":
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Only Windows workstations hand the console back")
+    ws.hold_cmd = cmd
+    session.add(ws)
+    await audit_request(session, request, f"workstation.hold_{cmd}",
+                        user_id=admin.id, resource=ws.id)
+    await session.commit()
+    return _out(ws, await _allowed_ids(session, ws.id))
+
+
+@router.post("/{ws_id}/release-to-local", response_model=WorkstationOut)
+async def release_to_local(ws_id: str, request: Request,
+                           admin: User = Depends(require_admin),
+                           session: AsyncSession = Depends(get_session)):
+    """End remote streams and privacy mode; refuse streams until the console is
+    unlocked and locked again, or allow-remote."""
+    return await _order_hold(ws_id, "release", request, admin, session)
+
+
+@router.post("/{ws_id}/allow-remote", response_model=WorkstationOut)
+async def allow_remote(ws_id: str, request: Request,
+                       admin: User = Depends(require_admin),
+                       session: AsyncSession = Depends(get_session)):
+    return await _order_hold(ws_id, "resume", request, admin, session)

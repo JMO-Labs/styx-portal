@@ -206,3 +206,23 @@ async fn upstream_down_is_502() {
         tokio_tungstenite::tungstenite::Error::Http(r) if r.status() == 502
     ));
 }
+
+#[tokio::test]
+async fn a_hold_cuts_live_streams_and_refuses_new_ones() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=H").await;
+    send_echo(&mut a, "kd,1").await;
+    g.platform.hold_with(Some("taken over at the workstation"));
+    assert_eq!(
+        expect_close(&mut a, MS(2500)).await,
+        (4001, "taken over at the workstation".into())
+    );
+    let mut b = ws_connect(&g, "styx_vid=J").await;
+    assert_eq!(
+        expect_close(&mut b, MS(2000)).await,
+        (4001, "taken over at the workstation".into())
+    );
+    g.platform.hold_with(None);
+    let mut c = ws_connect(&g, "styx_vid=H").await;
+    send_echo(&mut c, "kd,1").await;
+}

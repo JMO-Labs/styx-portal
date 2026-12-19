@@ -37,6 +37,9 @@ pub struct HeartbeatResponse {
     pub icon_etag: String,
     #[serde(default)]
     pub update: Option<UpdateTarget>,
+    /// One-shot: `"release"` hands the console to the person at the machine, `"resume"` ends that.
+    #[serde(default)]
+    pub hold: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

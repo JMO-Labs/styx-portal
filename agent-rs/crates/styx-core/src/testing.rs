@@ -44,6 +44,7 @@ pub struct FakePlatform {
     updater_targets: Mutex<Vec<String>>,
     extra: Mutex<Map<String, Value>>,
     game_modes: Mutex<Vec<(bool, (u32, u32))>>,
+    hold: Mutex<Option<&'static str>>,
 }
 
 impl FakePlatform {
@@ -60,6 +61,7 @@ impl FakePlatform {
             updater_targets: Mutex::new(vec![]),
             extra: Mutex::new(Map::new()),
             game_modes: Mutex::new(vec![]),
+            hold: Mutex::new(None),
         }
     }
     pub fn last_engine(&self) -> Option<FakeProcessHandle> {
@@ -91,6 +93,10 @@ impl FakePlatform {
     }
     pub fn fail_spawn(&self, fail: bool) {
         self.fail_spawn.store(fail, Ordering::SeqCst);
+    }
+    /// What `hold` answers; `set_hold` from the portal records `"released"` or clears it.
+    pub fn hold_with(&self, why: Option<&'static str>) {
+        *self.hold.lock().unwrap() = why;
     }
     pub fn set_health_extra(&self, extra: Map<String, Value>) {
         *self.extra.lock().unwrap() = extra;
@@ -153,6 +159,12 @@ impl Platform for FakePlatform {
     }
     fn stream_active(&self, active: bool) {
         self.stream_events.lock().unwrap().push(active);
+    }
+    fn hold(&self) -> Option<&'static str> {
+        *self.hold.lock().unwrap()
+    }
+    fn set_hold(&self, release: bool) {
+        self.hold_with(release.then_some("released"));
     }
     fn game_mode(&self, active: bool, size: (u32, u32)) {
         self.game_modes.lock().unwrap().push((active, size));

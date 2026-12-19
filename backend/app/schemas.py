@@ -350,6 +350,8 @@ class WorkstationOut(BaseModel):
     update_state: str = ""
     update_error: str | None = None
     update_target: str = ""
+    local_hold: str | None = None    # "local" | "admin": streams refused, console handed back
+    hold_cmd: str | None = None      # order not yet picked up by the agent
 
 
 class WorkstationIconUpdate(BaseModel):
@@ -464,6 +466,7 @@ class WorkstationHeartbeatResponse(BaseModel):
     # clients (set by logout-with-active-session teardown).
     disconnect_clients: bool = False
     disconnect_reason: str | None = None  # "idle" | "logout" | "access"
+    hold: str | None = None               # "release" | "resume" (Windows local takeover)
     # Hash of the workstation icon; the agent re-fetches /api/agent/icon on change.
     icon_etag: str = ""
     # {"version": ...} when the agent should self-update now.

@@ -168,7 +168,9 @@ pub async fn signaling(sh: Arc<Shared>, req: axum::extract::Request) -> Response
         let mut rt = sh.rt.lock().unwrap();
         rt.sessions
             .retain(|_, s| !s.socks.is_empty() || s.gone_at.is_none_or(|g| now - g <= grace));
-        if rt.sessions.get(&sid).is_some_and(|s| s.dead) {
+        if let Some(why) = sh.platform.hold() {
+            Some((FINAL_CODE, why))
+        } else if rt.sessions.get(&sid).is_some_and(|s| s.dead) {
             Some((FINAL_CODE, "session ended"))
         } else if rt.viewers.busy(&sid, now, sh.cfg.hold().as_secs_f64()) {
             Some((BUSY_CODE, "superseded: in use on another device"))
@@ -239,6 +241,7 @@ fn watch(sh: &Shared, sid: &str) -> Result<Duration, (u16, &'static str)> {
     };
     let why = s
         .why
+        .or_else(|| sh.platform.hold())
         .or_else(|| expired(s, now, idle_s(sh), sh.cfg.max_session_s));
     if let Some(why) = why {
         if s.why.is_none() {
