@@ -1,7 +1,7 @@
 From c72a9de0b283ae45107a62909ded6343a2472ca1 Mon Sep 17 00:00:00 2001
 From: styx-agent <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 23:38:43 -0500
-Subject: [PATCH 3/5] fix(selkies): use the Win32 clipboard monitor on Windows
+Subject: [PATCH 3/9] fix(selkies): use the Win32 clipboard monitor on Windows
 
 The Win32 monitor's alive flag was set by its thread after spawn, so the
 loop saw it dead and respawned it ~5/s. Mark it alive at construction.

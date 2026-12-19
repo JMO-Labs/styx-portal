@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Six patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Nine patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 
@@ -16,6 +16,9 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 | `0004` Parsec virtual display | `is_dynamic_output` and the display agent also accept the Parsec Virtual Display adapter (`Root\Parsec\VDA`, or a description containing "Parsec Virtual Display"). Parsec offers many standard modes; custom ones come from `HKLM\SOFTWARE\Parsec\vdd` (not written by Selkies). | Optional. |
 | `0005` browser resize reaches virtual displays | `win32_display::outputs()` and the adapter lookup walked only 16 `EnumDisplayDevices` indices. The Parsec driver registers up to 16 detached `\\.\DISPLAYn` devices first, so the Virtual Display Driver output (and the primary) were never seen and a browser resize silently kept the old mode. Walk 256. `fit_mode` now picks the advertised mode nearest the request in log space (`ln(w/W)^2 + ln(h/H)^2`) instead of the largest that fits (which gave 800x600 for a 1280x800 window). | Yes, with 0004. |
 | `0006` microphone into VB-Cable | Windows has no virtual microphone, so the client's voice played on the host's default speakers and no app could record it. When no `audio_device_name` is set and the VB-Audio Virtual Cable is installed and is not the default render endpoint, pcmflux plays into the cable and apps record `CABLE Output`. The default-endpoint check stops the voice from being looped back into the stream by desktop-audio capture. Without the cable nothing changes. | Yes. |
+| `0007` desktop audio + mic routing | **Fixes PR #758 itself:** Windows desktop audio was silent on both transports. WASAPI loopback asked for 16-bit PCM, but the encoder reads `f32`, so the samples were garbage that Opus encoded as near-silence. Capture now asks for IEEE float32. The mic also treats a non-WASAPI `audio_device_name` (the shared default is PulseAudio's `output.monitor`) as unset, so the VB-Cable from `0006` is actually chosen. | Yes, high priority. |
+| `0008` WebRTC mic on Windows | Skip the sound-server mic provisioning on Windows. It logged an error on every WebRTC mic start; WASAPI needs no provisioning. | Yes. |
+| `0009` UI scaling on Windows | `set_dpi` sets the Windows display scale (100–500% ladder) of virtual-display outputs through the DisplayConfig DPI calls. Before, the density was only recorded. Physical monitors are never changed. | Yes. |
 
 ## Verification (Windows 11 build 26300 VM, software x264 on WARP, selkies run as SYSTEM in session 1 through PsExec `-s -i 1`)
 
