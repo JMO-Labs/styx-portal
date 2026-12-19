@@ -1,0 +1,148 @@
+//! Test doubles (feature `test-util`).
+use crate::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
+use serde_json::{Map, Value, json};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+pub struct FakeProcessHandle {
+    pub alive: Arc<AtomicBool>,
+}
+
+pub struct FakeProcess {
+    alive: Arc<AtomicBool>,
+}
+
+impl EngineProcess for FakeProcess {
+    fn id(&self) -> Option<u32> {
+        Some(4242)
+    }
+    fn try_wait(&mut self) -> io::Result<Option<i32>> {
+        Ok((!self.alive.load(Ordering::SeqCst)).then_some(0))
+    }
+    fn request_stop(&mut self) -> io::Result<()> {
+        self.alive.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+    fn kill(&mut self) -> io::Result<()> {
+        self.alive.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+pub struct FakePlatform {
+    files_dir: Option<PathBuf>,
+    spawns: AtomicUsize,
+    fail_spawn: AtomicBool,
+    last: Mutex<Option<FakeProcessHandle>>,
+    stream_events: Mutex<Vec<bool>>,
+    updater_targets: Mutex<Vec<String>>,
+    extra: Mutex<Map<String, Value>>,
+}
+
+impl FakePlatform {
+    pub fn new(files_dir: Option<PathBuf>) -> Self {
+        Self {
+            files_dir,
+            spawns: AtomicUsize::new(0),
+            fail_spawn: AtomicBool::new(false),
+            last: Mutex::new(None),
+            stream_events: Mutex::new(vec![]),
+            updater_targets: Mutex::new(vec![]),
+            extra: Mutex::new(Map::new()),
+        }
+    }
+    pub fn last_engine(&self) -> Option<FakeProcessHandle> {
+        self.last.lock().unwrap().clone()
+    }
+    pub fn stream_events(&self) -> Vec<bool> {
+        self.stream_events.lock().unwrap().clone()
+    }
+    pub fn updater_targets(&self) -> Vec<String> {
+        self.updater_targets.lock().unwrap().clone()
+    }
+    pub fn spawns(&self) -> usize {
+        self.spawns.load(Ordering::SeqCst)
+    }
+    pub fn fail_spawn(&self, fail: bool) {
+        self.fail_spawn.store(fail, Ordering::SeqCst);
+    }
+    pub fn set_health_extra(&self, extra: Map<String, Value>) {
+        *self.extra.lock().unwrap() = extra;
+    }
+}
+
+impl Platform for FakePlatform {
+    fn platform(&self) -> &'static str {
+        "linux"
+    }
+    fn display_server(&self) -> &'static str {
+        "virtual"
+    }
+    fn host_info(&self) -> HostInfo {
+        HostInfo {
+            hostname: "fakehost".into(),
+            os_info: json!({"pretty_name": "Fake OS"}),
+            gpu_info: json!({}),
+        }
+    }
+    fn default_config_path(&self) -> PathBuf {
+        PathBuf::from("/nonexistent/config.json")
+    }
+    fn hw_encoders(&self) -> Vec<String> {
+        vec![]
+    }
+    fn engine_id(&self) -> String {
+        "fake-engine".into()
+    }
+    fn decorate_engine(&self, _spec: &mut EngineSpec) {}
+    fn spawn_engine(&self, _spec: &EngineSpec, _log: &Path) -> io::Result<Box<dyn EngineProcess>> {
+        if self.fail_spawn.load(Ordering::SeqCst) {
+            return Err(io::Error::other("spawn refused"));
+        }
+        self.spawns.fetch_add(1, Ordering::SeqCst);
+        let alive = Arc::new(AtomicBool::new(true));
+        *self.last.lock().unwrap() = Some(FakeProcessHandle {
+            alive: alive.clone(),
+        });
+        Ok(Box::new(FakeProcess { alive }))
+    }
+    fn files_dir(&self) -> Option<PathBuf> {
+        self.files_dir.clone()
+    }
+    fn health_extra(&self) -> Map<String, Value> {
+        self.extra.lock().unwrap().clone()
+    }
+    fn stream_active(&self, active: bool) {
+        self.stream_events.lock().unwrap().push(active);
+    }
+    fn launch_updater(&self, _config: &Path, target: &str) -> io::Result<()> {
+        self.updater_targets.lock().unwrap().push(target.into());
+        Ok(())
+    }
+    fn updater_running(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fake_spawn_and_kill() {
+        let p = FakePlatform::new(None);
+        let mut proc = p
+            .spawn_engine(&EngineSpec::default(), Path::new("x"))
+            .unwrap();
+        assert_eq!(p.spawns(), 1);
+        assert_eq!(proc.try_wait().unwrap(), None);
+        p.last_engine()
+            .unwrap()
+            .alive
+            .store(false, Ordering::SeqCst);
+        assert_eq!(proc.try_wait().unwrap(), Some(0));
+    }
+}

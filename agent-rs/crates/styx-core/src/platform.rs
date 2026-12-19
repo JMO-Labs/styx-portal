@@ -1,0 +1,67 @@
+//! Seams the OS-specific crates implement (contract: OS-neutral core).
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub struct HostInfo {
+    pub hostname: String,
+    pub os_info: Value,
+    pub gpu_info: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EngineSpec {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+pub trait EngineProcess: Send {
+    fn id(&self) -> Option<u32>;
+    /// `Some(code)` once the process has exited.
+    fn try_wait(&mut self) -> io::Result<Option<i32>>;
+    /// Graceful stop (Windows: CTRL_BREAK / close).
+    fn request_stop(&mut self) -> io::Result<()>;
+    fn kill(&mut self) -> io::Result<()>;
+}
+
+impl EngineProcess for std::process::Child {
+    fn id(&self) -> Option<u32> {
+        Some(std::process::Child::id(self))
+    }
+    fn try_wait(&mut self) -> io::Result<Option<i32>> {
+        Ok(std::process::Child::try_wait(self)?.map(|s| s.code().unwrap_or(-1)))
+    }
+    fn request_stop(&mut self) -> io::Result<()> {
+        self.kill()
+    }
+    fn kill(&mut self) -> io::Result<()> {
+        std::process::Child::kill(self)
+    }
+}
+
+pub trait Platform: Send + Sync + 'static {
+    /// `"linux"` | `"windows"` (register + health).
+    fn platform(&self) -> &'static str;
+    /// `"console"` on Windows.
+    fn display_server(&self) -> &'static str;
+    fn host_info(&self) -> HostInfo;
+    fn default_config_path(&self) -> PathBuf;
+    /// Probed hardware encoders, ordered, e.g. `["av1enc","h265enc"]`.
+    fn hw_encoders(&self) -> Vec<String>;
+    /// Reported as `health.engine`.
+    fn engine_id(&self) -> String;
+    /// Program path, web root, audio, OS env (`SystemRoot`, …).
+    fn decorate_engine(&self, spec: &mut EngineSpec);
+    fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>>;
+    /// Resolved per request (Windows: the console user's Downloads).
+    fn files_dir(&self) -> Option<PathBuf>;
+    /// Merged last into health (privacy, `seat_shell="console"`, …).
+    fn health_extra(&self) -> Map<String, Value>;
+    /// Called by the gateway on `active_connections` 0→1 / 1→0.
+    fn stream_active(&self, _active: bool) {}
+    /// Start the updater outside our own process tree.
+    fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()>;
+    fn updater_running(&self) -> bool;
+}

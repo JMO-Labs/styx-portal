@@ -72,6 +72,22 @@ jobs:
         working-directory: traefik/plugins-local/src/github.com/styx-portal/styxlocation
         run: go test ./...
 
+  agent-rs:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: agent-rs } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: agent-rs }
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo test --all-features
+
   security:
     runs-on: homelab
     steps:
