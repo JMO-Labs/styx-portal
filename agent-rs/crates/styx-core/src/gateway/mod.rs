@@ -2,7 +2,15 @@
 pub mod activity;
 pub mod auth;
 pub mod config;
+pub mod files;
 pub mod gw_state;
 pub mod headers;
+pub mod index;
+pub mod misc;
+pub mod proxy;
+pub mod server;
 pub mod turn;
 pub mod viewers;
+pub mod ws;
+
+pub use server::{GatewayHandle, Shared, spawn_gateway};

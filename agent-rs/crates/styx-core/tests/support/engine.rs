@@ -1,0 +1,188 @@
+//! Fake selkies engine + gateway launcher for the gateway integration tests.
+#![allow(dead_code)]
+use axum::Router;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{RawQuery, Request, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use styx_core::gateway::config::{GatewayConfig, Timing, Transport};
+use styx_core::gateway::{GatewayHandle, spawn_gateway};
+use styx_core::testing::FakePlatform;
+
+#[derive(Default)]
+pub struct EngineState {
+    pub switch_status: AtomicU16,
+    pub ws_queries: Mutex<Vec<String>>,
+    pub signaling_connects: AtomicUsize,
+}
+
+pub struct FakeEngine {
+    pub addr: SocketAddr,
+    pub state: Arc<EngineState>,
+}
+
+async fn ws_echo(mut s: WebSocket) {
+    while let Some(Ok(m)) = s.recv().await {
+        match m {
+            Message::Text(t) => {
+                let t = t.to_string();
+                if t == "START_VIDEO" {
+                    let _ = s.send(Message::Binary(vec![0, 1, 2, 3].into())).await;
+                } else if let Some(b) = t.strip_prefix("bin:") {
+                    let byte = b.parse::<u8>().unwrap_or(0);
+                    let _ = s.send(Message::Binary(vec![byte, 9, 9].into())).await;
+                }
+                if s.send(Message::Text(t.into())).await.is_err() {
+                    break;
+                }
+            }
+            Message::Binary(b) => {
+                if s.send(Message::Binary(b)).await.is_err() {
+                    break;
+                }
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+}
+
+async fn ws_route(
+    State(st): State<Arc<EngineState>>,
+    RawQuery(q): RawQuery,
+    ws: WebSocketUpgrade,
+) -> Response {
+    st.ws_queries.lock().unwrap().push(q.unwrap_or_default());
+    ws.on_upgrade(ws_echo)
+}
+
+async fn signaling_route(State(st): State<Arc<EngineState>>, ws: WebSocketUpgrade) -> Response {
+    st.signaling_connects.fetch_add(1, Ordering::SeqCst);
+    ws.on_upgrade(ws_echo)
+}
+
+async fn echo_headers(req: Request) -> Response {
+    let m: serde_json::Map<String, serde_json::Value> = req
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").into()))
+        .collect();
+    axum::Json(m).into_response()
+}
+
+async fn cookies() -> Response {
+    Response::builder()
+        .header(header::SET_COOKIE, "a=1")
+        .header(header::SET_COOKIE, "b=2")
+        .body(axum::body::Body::from("ok"))
+        .unwrap()
+}
+
+async fn switch(State(st): State<Arc<EngineState>>) -> Response {
+    StatusCode::from_u16(st.switch_status.load(Ordering::SeqCst))
+        .unwrap()
+        .into_response()
+}
+
+pub async fn fake_engine() -> FakeEngine {
+    let state = Arc::new(EngineState::default());
+    state.switch_status.store(200, Ordering::SeqCst);
+    let app = Router::new()
+        .route(
+            "/",
+            get(|| async { axum::response::Html("<html><head></head><body>x</body></html>") }),
+        )
+        .route(
+            "/api/files/dir",
+            get(|| async {
+                Response::builder()
+                    .status(301)
+                    .header(header::LOCATION, "/api/files/dir/")
+                    .body(axum::body::Body::empty())
+                    .unwrap()
+            }),
+        )
+        .route("/cookies", get(cookies))
+        .route("/echo-headers", any(echo_headers))
+        .route("/api/switch", axum::routing::post(switch))
+        .route("/api/websockets", get(ws_route))
+        .route("/api/webrtc/signaling/", get(signaling_route))
+        .with_state(state.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    FakeEngine { addr, state }
+}
+
+pub const USER: &str = "styx";
+pub const PASS: &str = "pw";
+
+pub struct Gw {
+    pub handle: GatewayHandle,
+    pub platform: Arc<FakePlatform>,
+    pub dir: tempfile::TempDir,
+}
+
+impl Gw {
+    pub fn addr(&self) -> SocketAddr {
+        self.handle.addr
+    }
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.addr())
+    }
+    pub fn state_path(&self) -> PathBuf {
+        self.dir.path().join("gw_state.json")
+    }
+    pub fn state(&self) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(self.state_path()).unwrap()).unwrap()
+    }
+}
+
+pub fn base_cfg(upstream_port: u16, dir: &std::path::Path) -> GatewayConfig {
+    GatewayConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstream_port,
+        user: USER.into(),
+        password: PASS.into(),
+        state_path: dir.join("gw_state.json"),
+        icon_dir: dir.to_path_buf(),
+        hostname: "host1".into(),
+        idle_timeout_s: 0,
+        idle_warn_s: 60,
+        idle_enabled: false,
+        transport: Transport::WebSockets,
+        max_session_s: 0,
+        webrtc_off: false,
+        timing: Timing::default(),
+    }
+}
+
+/// Gateway over `upstream_port`; `tweak` edits the config; `files_dir` feeds the platform.
+pub async fn start_gw(
+    upstream_port: u16,
+    files_dir: Option<PathBuf>,
+    tweak: impl FnOnce(&mut GatewayConfig),
+) -> Gw {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = base_cfg(upstream_port, dir.path());
+    tweak(&mut cfg);
+    let platform = Arc::new(FakePlatform::new(files_dir));
+    let handle = spawn_gateway(cfg, platform.clone()).await.unwrap();
+    Gw {
+        handle,
+        platform,
+        dir,
+    }
+}
+
+pub fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
