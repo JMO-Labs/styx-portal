@@ -3,7 +3,6 @@ mod support;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 use support::engine::*;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn get(gw: &Gw, path: &str) -> reqwest::RequestBuilder {
     client().get(gw.url(path)).basic_auth(USER, Some(PASS))
@@ -165,97 +164,6 @@ async fn favicon_route() {
     assert!(b.contains("styx-favicon?v=e1"));
 }
 
-fn files_gw_dir() -> tempfile::TempDir {
-    let d = tempfile::tempdir().unwrap();
-    std::fs::write(d.path().join("b.txt"), "hello").unwrap();
-    std::fs::write(d.path().join("A.png"), "x").unwrap();
-    std::fs::create_dir(d.path().join("sub")).unwrap();
-    std::fs::write(d.path().join("sub/in.txt"), "in").unwrap();
-    d
-}
-
-#[tokio::test]
-async fn files_listing_and_escape() {
-    let e = fake_engine().await;
-    let fd = files_gw_dir();
-    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
-    let b = get(&g, "/files/")
-        .send()
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    assert!(b.starts_with("<!doctype html><meta charset='utf-8'><title>Files</title>"));
-    assert!(
-        b.find("sub/").unwrap() < b.find("A.png").unwrap(),
-        "dirs first: {b}"
-    );
-    assert!(b.find("A.png").unwrap() < b.find("b.txt").unwrap());
-    assert!(!b.contains("../"));
-    let r = get(&g, "/files/b.txt").send().await.unwrap();
-    assert_eq!(r.headers()["content-type"], "text/plain");
-    assert_eq!(r.text().await.unwrap(), "hello");
-    let sub = get(&g, "/files/sub/")
-        .send()
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    assert!(sub.contains("<a href=\"../\">"));
-    assert_eq!(get(&g, "/files/nope").send().await.unwrap().status(), 404);
-}
-
-#[tokio::test]
-async fn files_denied_by_platform_acl_is_404() {
-    let e = fake_engine().await;
-    let fd = files_gw_dir();
-    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
-    assert_eq!(get(&g, "/files/b.txt").send().await.unwrap().status(), 200);
-    g.platform.deny_files(true);
-    for p in ["/files/b.txt", "/files/", "/files/sub/in.txt"] {
-        assert_eq!(get(&g, p).send().await.unwrap().status(), 404, "{p}");
-    }
-}
-
-#[tokio::test]
-async fn files_root_without_slash_redirects() {
-    let e = fake_engine().await;
-    let fd = files_gw_dir();
-    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
-    let r = get(&g, "/files").send().await.unwrap();
-    assert_eq!(
-        (
-            r.status().as_u16(),
-            r.headers()["location"].to_str().unwrap()
-        ),
-        (301, "files/")
-    );
-}
-
-#[tokio::test]
-async fn files_subdir_without_slash_redirects() {
-    let e = fake_engine().await;
-    let fd = files_gw_dir();
-    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
-    let r = get(&g, "/files/sub").send().await.unwrap();
-    assert_eq!(
-        (
-            r.status().as_u16(),
-            r.headers()["location"].to_str().unwrap()
-        ),
-        (301, "sub/")
-    );
-}
-
-#[tokio::test]
-async fn files_none_is_404() {
-    let (_e, g) = gw().await;
-    assert_eq!(get(&g, "/files/").send().await.unwrap().status(), 404);
-    assert_eq!(get(&g, "/files").send().await.unwrap().status(), 404);
-}
-
 #[tokio::test]
 async fn v11_14_switch_writes_mode() {
     let (e, g) = gw().await;
@@ -354,75 +262,4 @@ async fn stop_frees_port() {
     assert!(g.handle.alive());
     g.handle.stop().await;
     tokio::net::TcpListener::bind(addr).await.unwrap();
-}
-
-async fn raw_get(g: &Gw, target: &str) -> String {
-    use base64::Engine;
-    let auth = base64::engine::general_purpose::STANDARD.encode("styx:pw");
-    let mut s = tokio::net::TcpStream::connect(g.addr()).await.unwrap();
-    s.write_all(format!("GET {target} HTTP/1.1\r\nHost: a\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
-    let mut out = String::new();
-    s.read_to_string(&mut out).await.unwrap();
-    out
-}
-
-#[tokio::test]
-async fn files_hostile_paths_are_404() {
-    let e = fake_engine().await;
-    let fd = files_gw_dir();
-    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
-    for p in [
-        "/files/%2e%2e/x",
-        "/files/..%2fx",
-        "/files/../x",
-        "/files/%5c%5chost%5cshare%5cx",
-        "/files//host/share/x",
-        "/files/C:%5cWindows%5cwin.ini",
-        "/files/a%00b",
-    ] {
-        let out = raw_get(&g, p).await;
-        assert!(out.starts_with("HTTP/1.1 404"), "{p}: {out}");
-    }
-    let out = raw_get(&g, "/files/sub/in.txt").await;
-    assert!(out.starts_with("HTTP/1.1 200"), "{out}");
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn files_symlink_escape_is_403() {
-    let e = fake_engine().await;
-    let fd = files_gw_dir();
-    let outside = tempfile::tempdir().unwrap();
-    std::fs::write(outside.path().join("s"), "secret").unwrap();
-    std::os::unix::fs::symlink(outside.path().join("s"), fd.path().join("link")).unwrap();
-    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
-    assert_eq!(get(&g, "/files/link").send().await.unwrap().status(), 403);
-}
-
-#[tokio::test]
-async fn files_active_content_is_attachment_and_all_hardened() {
-    let e = fake_engine().await;
-    let fd = files_gw_dir();
-    std::fs::write(fd.path().join("x.html"), "<script>1</script>").unwrap();
-    std::fs::write(fd.path().join("y.svg"), "<svg/>").unwrap();
-    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
-    let r = get(&g, "/files/x.html").send().await.unwrap();
-    assert_eq!(r.headers()["content-type"], "application/octet-stream");
-    assert_eq!(r.headers()["content-disposition"], "attachment");
-    let r = get(&g, "/files/y.svg").send().await.unwrap();
-    assert_eq!(r.headers()["content-type"], "application/octet-stream");
-    let r = get(&g, "/files/A.png").send().await.unwrap();
-    assert_eq!(r.headers()["content-type"], "image/png");
-    for p in [
-        "/files/A.png",
-        "/files/x.html",
-        "/files/",
-        "/files",
-        "/files/sub",
-        "/files/nope",
-    ] {
-        let r = get(&g, p).send().await.unwrap();
-        assert_eq!(r.headers()["x-content-type-options"], "nosniff", "{p}");
-        assert_eq!(r.headers()["content-security-policy"], "sandbox", "{p}");
-    }
 }

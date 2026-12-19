@@ -2,6 +2,7 @@
 pub mod activity;
 pub mod auth;
 pub mod config;
+pub mod file_api;
 pub mod files;
 pub mod gw_state;
 pub mod headers;

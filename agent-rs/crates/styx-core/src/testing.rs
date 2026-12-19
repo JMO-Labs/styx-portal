@@ -34,6 +34,7 @@ impl EngineProcess for FakeProcess {
 
 pub struct FakePlatform {
     files_dir: Option<PathBuf>,
+    staged_uploads: Mutex<Option<PathBuf>>,
     spawns: AtomicUsize,
     fail_spawn: AtomicBool,
     deny_files: AtomicBool,
@@ -48,6 +49,7 @@ impl FakePlatform {
     pub fn new(files_dir: Option<PathBuf>) -> Self {
         Self {
             files_dir,
+            staged_uploads: Mutex::new(None),
             spawns: AtomicUsize::new(0),
             fail_spawn: AtomicBool::new(false),
             deny_files: AtomicBool::new(false),
@@ -72,6 +74,10 @@ impl FakePlatform {
     }
     pub fn spawns(&self) -> usize {
         self.spawns.load(Ordering::SeqCst)
+    }
+    /// Stage uploads in `dir`, apart from the files dir (as Windows does).
+    pub fn stage_uploads(&self, dir: PathBuf) {
+        *self.staged_uploads.lock().unwrap() = Some(dir);
     }
     /// Make `file_access_ok` refuse everything.
     pub fn deny_files(&self, deny: bool) {
@@ -122,6 +128,13 @@ impl Platform for FakePlatform {
     }
     fn files_dir(&self) -> Option<PathBuf> {
         self.files_dir.clone()
+    }
+    fn upload_dir(&self) -> Option<PathBuf> {
+        self.staged_uploads
+            .lock()
+            .unwrap()
+            .clone()
+            .or_else(|| self.files_dir.clone())
     }
     fn file_access_ok(&self, _path: &Path, _write: bool) -> bool {
         !self.deny_files.load(Ordering::SeqCst)

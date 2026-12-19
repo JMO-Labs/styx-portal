@@ -84,37 +84,52 @@ fn html_resp(body: String) -> Response {
         .unwrap()
 }
 
+/// The canonical files dir and `rel` resolved inside it. `Err(404)` when either is missing or
+/// `rel` is spelled to leave the dir; `Err(403)` when a link leads out of it.
+pub fn confined(dir: &Path, rel: &str) -> Result<(PathBuf, PathBuf), u16> {
+    let base = dir.canonicalize().map_err(|_| 404u16)?;
+    let target = safe_join(&base, rel)
+        .ok_or(404u16)?
+        .canonicalize()
+        .map_err(|_| 404u16)?;
+    if target.starts_with(&base) {
+        Ok((base, target))
+    } else {
+        Err(403)
+    }
+}
+
+/// `/files/...`, the gateway's own listing and downloads.
 pub async fn serve(sh: &Shared, req: axum::extract::Request) -> Response {
-    let mut r = serve_inner(sh, req).await;
+    serve_at(sh, req, "/files").await
+}
+
+/// The same, mounted at `prefix` (`/api/files` answers the dashboard's downloads where uploads
+/// are staged apart, see `file_api`).
+pub async fn serve_at(sh: &Shared, req: axum::extract::Request, prefix: &str) -> Response {
+    let mut r = serve_inner(sh, req, prefix).await;
     let h = r.headers_mut();
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     h.insert(header::CONTENT_SECURITY_POLICY, "sandbox".parse().unwrap());
     r
 }
 
-async fn serve_inner(sh: &Shared, req: axum::extract::Request) -> Response {
+async fn serve_inner(sh: &Shared, req: axum::extract::Request, prefix: &str) -> Response {
     let Some(dir) = sh.platform.files_dir() else {
         return empty(404);
     };
-    let Ok(base) = dir.canonicalize() else {
-        return empty(404);
-    };
-    let raw = req.uri().path().strip_prefix("/files").unwrap_or("");
+    let raw = req.uri().path().strip_prefix(prefix).unwrap_or("");
     if raw.is_empty() {
-        return redirect("files/");
+        let leaf = prefix.rsplit('/').next().unwrap_or("files");
+        return redirect(&format!("{leaf}/"));
     }
     let rel = percent_decode_str(raw.trim_start_matches('/'))
         .decode_utf8_lossy()
         .to_string();
-    let Some(joined) = safe_join(&base, &rel) else {
-        return empty(404);
+    let (base, target) = match confined(&dir, &rel) {
+        Ok(v) => v,
+        Err(status) => return empty(status),
     };
-    let Ok(target) = joined.canonicalize() else {
-        return empty(404);
-    };
-    if !target.starts_with(&base) {
-        return empty(403); // symlink out of the base
-    }
     if !sh.platform.file_access_ok(&target, false) {
         return empty(404);
     }

@@ -3,7 +3,7 @@ use super::activity::{Msg, is_activity, is_bare_motion};
 use super::config::{GatewayConfig, Transport};
 use super::gw_state::GwState;
 use super::viewers::Viewers;
-use super::{auth, files, index, misc, proxy, ws};
+use super::{auth, file_api, files, index, misc, proxy, ws};
 use crate::fsutil::now_unix;
 use crate::platform::Platform;
 use axum::body::Body;
@@ -257,6 +257,16 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
             && (p == "/files" || p.starts_with("/files/")) =>
         {
             files::serve(&sh, req).await
+        }
+        "/api/file-manager/browse" if get && file_api::split(&sh) => {
+            file_api::browse(&sh, req).await
+        }
+        p if p.starts_with("/api/file-manager/") && file_api::split(&sh) => file_api::unsupported(),
+        p if (get || req.method() == Method::HEAD)
+            && p.starts_with("/api/files/")
+            && file_api::split(&sh) =>
+        {
+            files::serve_at(&sh, req, "/api/files").await
         }
         _ => {
             let pq = req

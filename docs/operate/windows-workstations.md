@@ -106,7 +106,7 @@ Logs are in `%ProgramData%\Styx\logs`:
 - **`E06`:** the portal certificate changed; mint a new command.
 - **Black screen after a stream:** the console is locked on purpose; sign in again.
 - **Gamepad or clipboard dead at the start of a stream:** the previous stream ended with privacy mode on, so the console is at the lock screen. Windows keeps pads and the clipboard from the lock screen. Sign in through the stream first.
-- **Uploaded files missing from the dashboard Files dialog:** the dialog lists the engine's staging folder, which the agent empties as it moves each upload to the signed-in user's **Downloads**. Fetch them from Downloads, or from `/files/` on the workstation.
+- **Dashboard Files dialog on Windows:** it shows the signed-in user's **Downloads** (the agent answers the listing and downloads, with the same path and permission checks as `/files/`). New folder, rename, delete and folder zips are not offered there: uploads are the one way in. An upload appears within about a second, once the agent has moved it out of staging; refresh if the list was read first.
 - **Privacy `degraded`:** install Parsec VDD and check `privacy-display.log`.
 
 ### Windows verification log
