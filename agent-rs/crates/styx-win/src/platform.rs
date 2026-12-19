@@ -1,16 +1,18 @@
 //! `WinPlatform`: the `styx_core::platform::Platform` implementation for Windows.
 use crate::privacy::Privacy;
-use crate::{files, fmt, host, launch};
+use crate::{files, fmt, host, launch, parsec_modes};
 use serde_json::{Map, Value};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
 
 pub struct WinPlatform {
     updater: Mutex<Option<std::process::Child>>,
     privacy: Privacy,
+    framerate: AtomicU32,
 }
 
 impl Default for WinPlatform {
@@ -18,6 +20,7 @@ impl Default for WinPlatform {
         WinPlatform {
             updater: Mutex::default(),
             privacy: Privacy::new(state_dir()),
+            framerate: AtomicU32::new(60),
         }
     }
 }
@@ -105,6 +108,16 @@ impl Platform for WinPlatform {
     fn apply_settings(&self, settings: &Value) {
         let on = settings.get("privacy_mode").and_then(Value::as_bool);
         self.privacy.set_enabled(on.unwrap_or(true));
+        if let Some(fps) = parsec_modes::framerate(settings) {
+            self.framerate.store(fps, Ordering::Relaxed);
+        }
+    }
+    fn game_mode(&self, active: bool, size: (u32, u32)) {
+        if active {
+            let hz = self.framerate.load(Ordering::Relaxed).max(60);
+            let marker = state_dir().join(parsec_modes::PENDING_FILE);
+            parsec_modes::remember(size, hz, &marker);
+        }
     }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())

@@ -72,6 +72,10 @@ On by default (toggle per workstation under *Stream settings*). While someone st
 - **If blanking fails**, the stream continues with `privacy=degraded` and the viewer sees a toast. The console is still locked at the end.
 - **Ctrl+Alt+Del cannot be blocked** by low-level hooks. A local one opens the Windows security screen, which appears only on the virtual display while the local screens stay dark. Its options (lock, sign out, switch user) end or lock the session, and any of them ends the stream. The console is locked at the end anyway.
 
+## Game mode and native modes
+
+- **Game mode and native modes:** the Parsec virtual display offers 27 preset sizes (4096x2160 down to 1280x720). When a client goes fullscreen at a size not in that list, the agent remembers it as a Parsec custom mode (the 5 most recent sizes are kept). The driver reads them only when its adapter starts, so the new size applies from the next stream, when the agent restarts the adapter before plugging the display; the current stream keeps the nearest mode. To clear the learned sizes, delete `HKLM\SOFTWARE\Parsec\vdd`.
+
 ## Updates
 
 The portal's **Update** button (or *Auto-update workstation agents*) tells the agent to fetch the newest MSI. The agent copies itself to `%ProgramData%\Styx\updater\`, runs `msiexec /i` on the downloaded MSI (log: `logs\msi-upgrade.log`) and waits up to 3 minutes for the new agent to report healthy. If it does not, the previous MSI (cached in `msi-cache\previous.msi`) is reinstalled (`logs\msi-rollback.log`) and the workstation shows **rolled back** with the log tail. The portal does not retry a version that rolled back.

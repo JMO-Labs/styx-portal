@@ -47,6 +47,19 @@ pub fn next_slots(current: &[(u32, u32)], want: (u32, u32)) -> Option<Vec<(u32, 
     Some(v)
 }
 
+/// File in the state dir that says "custom modes changed; restart the adapter".
+pub const PENDING_FILE: &str = "parsec-modes-pending";
+
+/// The portal's `framerate` setting (number or numeric string) clamped to 30..=240.
+pub fn framerate(settings: &serde_json::Value) -> Option<u32> {
+    let v = match settings.get("framerate")? {
+        serde_json::Value::Number(n) => n.as_f64()?,
+        serde_json::Value::String(s) => s.trim().parse().ok()?,
+        _ => return None,
+    };
+    v.is_finite().then(|| v.clamp(30.0, 240.0) as u32)
+}
+
 #[cfg(windows)]
 pub use win::{remember, restart_adapter_if_pending};
 
@@ -337,6 +350,17 @@ mod tests {
     fn out_of_range_is_not_stored() {
         assert_eq!(next_slots(&[], (100, 100)), None);
         assert_eq!(next_slots(&[], (9000, 1000)), None);
+    }
+
+    #[test]
+    fn framerate_accepts_numbers_and_strings_clamped() {
+        use serde_json::json;
+        assert_eq!(framerate(&json!({"framerate": 144})), Some(144));
+        assert_eq!(framerate(&json!({"framerate": "90"})), Some(90));
+        assert_eq!(framerate(&json!({"framerate": 10})), Some(30));
+        assert_eq!(framerate(&json!({"framerate": 999})), Some(240));
+        assert_eq!(framerate(&json!({"framerate": "x"})), None);
+        assert_eq!(framerate(&json!({})), None);
     }
 
     #[test]

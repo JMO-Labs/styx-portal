@@ -187,6 +187,9 @@ impl Privacy {
         }
         // Parsec is preferred (we plug it in); without it an existing virtual display
         // (MttVDD) is used, and without any the helper fails and privacy reports degraded.
+        crate::parsec_modes::restart_adapter_if_pending(
+            &self.dir.join(crate::parsec_modes::PENDING_FILE),
+        );
         let vdd = Vdd::open().and_then(|v| v.add().map(|_| v));
         if let Err(e) = &vdd {
             tracing::info!("no Parsec virtual display ({e}); looking for an installed one");
