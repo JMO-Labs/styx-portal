@@ -165,7 +165,12 @@ pub fn enroll(
 
 /// Tell the portal to forget this workstation, then delete the config. Best effort: always exit 0
 /// so an uninstall never fails because the portal is unreachable.
-pub fn deregister(config_path: PathBuf) -> ExitCode {
+pub fn deregister(config_path: PathBuf, platform: &dyn Platform) -> ExitCode {
+    // An untrusted config dir is moved aside here, so a planted config never drives deletes.
+    if let Err(e) = crate::secure_dirs(&config_path, platform) {
+        eprintln!("{e}");
+        return ExitCode::from(1);
+    }
     let Ok(cfg) = Config::load(&config_path) else {
         println!(
             "No config at {} — nothing to deregister.",
@@ -188,8 +193,10 @@ pub fn deregister(config_path: PathBuf) -> ExitCode {
         ),
     }
     let _ = std::fs::remove_file(&config_path);
-    if !cfg.server_cert.is_empty() {
-        let _ = std::fs::remove_file(&cfg.server_cert);
+    // Only delete the cert when it sits next to the config (never a path the config names elsewhere).
+    let cert = PathBuf::from(&cfg.server_cert);
+    if !cfg.server_cert.is_empty() && cert.parent() == config_path.parent() {
+        let _ = std::fs::remove_file(&cert);
     }
     ExitCode::SUCCESS
 }

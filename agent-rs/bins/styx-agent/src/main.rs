@@ -199,7 +199,7 @@ fn main() -> ExitCode {
                 "run" => run(path, p),
                 "status" => status(path),
                 "enroll" => enroll::enroll(&args, path, p, VERSION),
-                "deregister" => enroll::deregister(path),
+                "deregister" => enroll::deregister(path, &*p),
                 #[cfg(windows)]
                 "service" => service_win::run(path, p),
                 #[cfg(not(windows))]
