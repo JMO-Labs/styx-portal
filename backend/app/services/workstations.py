@@ -202,6 +202,16 @@ AGENT_UPDATE_FILES = [
     ("seat_hold.py", "seat_hold.py"),
     ("seat_input.py", "seat_input.py"),
     ("seat_monitor.py", "seat_monitor.py"),
+    ("shim_codec_auto.js", "shim_codec_auto.js"),
+    ("shim_codecpref.js", "shim_codecpref.js"),
+    ("shim_favicon.js", "shim_favicon.js"),
+    ("shim_gamemode.js", "shim_gamemode.js"),
+    ("shim_idle.js", "shim_idle.js"),
+    ("shim_lockcursor.js", "shim_lockcursor.js"),
+    ("shim_refit.js", "shim_refit.js"),
+    ("shim_title.js", "shim_title.js"),
+    ("shim_touch_scroll.js", "shim_touch_scroll.js"),
+    ("shim_webrtc.js", "shim_webrtc.js"),
 ]
 
 

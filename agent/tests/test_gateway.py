@@ -1105,3 +1105,21 @@ async def test_ws_sub_refusal_and_close_are_logged(capsys):
     finally:
         await gw.close()
         await up.close()
+
+
+def test_rendered_shims_unchanged():
+    import json
+    import codecpref
+    import gateway_html as gh
+    import refit
+    golden = json.loads((Path(__file__).parent / "data/shims_golden.json").read_text())
+    got = {
+        "title": gh.inject_title("<head></head>", "h<x"),
+        "idle": gh.inject_idle_watchdog("<head></head>", 900, 60, True),
+        "favicon": gh.inject_favicon("<head></head>", 'a"</script>'),
+        "WEBRTC_JS": gh.WEBRTC_JS, "GAMEMODE_JS": gh.GAMEMODE_JS,
+        "LOCKCURSOR_JS": gh.LOCKCURSOR_JS, "TOUCH_SCROLL_JS": gh.TOUCH_SCROLL_JS,
+        "CODECPREF_JS": codecpref.CODECPREF_JS, "CODEC_AUTO_JS": codecpref.CODEC_AUTO_JS,
+        "RELOAD_JS": refit.RELOAD_JS,
+    }
+    assert got == golden

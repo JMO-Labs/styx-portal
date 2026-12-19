@@ -1,5 +1,10 @@
 """HTML shims injected into the selkies page and websocket message classification (pure helpers)."""
 import json
+from pathlib import Path
+
+
+def _shim(name: str) -> str:
+    return Path(__file__).with_name(f"shim_{name}.js").read_text(encoding="utf-8")
 
 
 # How long the injected shim reports the tab as visible after load: long
@@ -31,17 +36,9 @@ def inject_title(html: str, hostname: str) -> str:
     the next real visibilitychange resumes it.
 
     Hostname goes through json.dumps -> safe JS string literal (XSS-safe)."""
-    script = ("<script>(function(){var t=%s;document.title=t;"
-              "setInterval(function(){if(document.title!==t)document.title=t;},1000);"
-              "try{Object.defineProperty(document,'hidden',"
-              "{configurable:true,get:function(){return false;}});"
-              "Object.defineProperty(document,'visibilityState',"
-              "{configurable:true,get:function(){return 'visible';}});"
-              "window.styxRestoreVisibility=function(){"
-              "delete document.hidden;delete document.visibilityState;"
-              "document.dispatchEvent(new Event('visibilitychange'));};"
-              "setTimeout(window.styxRestoreVisibility,%d);"
-              "}catch(e){}})();</script>") % (json.dumps(hostname).replace("<", "\\u003c"), VIS_GRACE_MS)
+    script = (_shim("title")
+              .replace("__STYX_TITLE__", json.dumps(hostname).replace("<", "\\u003c"))
+              .replace("__STYX_VIS_GRACE_MS__", str(VIS_GRACE_MS)))
     if "</head>" in html:
         return html.replace("</head>", script + "</head>", 1)
     return script + html
@@ -62,33 +59,8 @@ def inject_idle_watchdog(html: str, timeout_s: int, lead_s: int,
     if not enabled or timeout_s <= 0:
         return html
     lead = max(1, min(int(lead_s), int(timeout_s) // 2))
-    script = ("<script>(function(){"
-              "var T=%d,LEAD=%d,last=Date.now(),ov=null,dead=false;"
-              "function mk(){var d=document.createElement('div');"
-              "d.style.cssText='position:fixed;inset:0;z-index:2147483647;"
-              "display:flex;align-items:center;justify-content:center;"
-              "flex-direction:column;font:600 20px system-ui,sans-serif;"
-              "color:#e6e9ef;background:rgba(17,20,28,.85);text-align:center';"
-              "document.body.appendChild(d);return d;}"
-              "function hide(){if(ov&&!dead){ov.remove();ov=null;}}"
-              "function reset(){last=Date.now();hide();}"
-              "window.styxReset=reset;"
-              "['mousemove','mousedown','pointerdown','keydown','wheel','touchstart']"
-              ".forEach(function(e){addEventListener(e,reset,"
-              "{capture:true,passive:true});});"
-              "setInterval(function(){if(dead)return;"
-              "var idle=(Date.now()-last)/1000;"
-              "if(idle>=T){dead=true;if(!ov)ov=mk();"
-              "ov.innerHTML='<div>Session timed out due to inactivity</div>"
-              "<button id=\"styx-rc\" style=\"margin-top:16px;padding:8px 20px;"
-              "font:inherit;cursor:pointer;border-radius:8px;border:0;"
-              "background:#2b3650;color:#fff\">Reconnect</button>';"
-              "document.getElementById('styx-rc').onclick=function(){"
-              "location.reload();};}"
-              "else if(idle>=T-LEAD){if(!ov)ov=mk();"
-              "ov.textContent='Disconnecting in '+Math.ceil(T-idle)+"
-              "'s due to inactivity — move to stay';}"
-              "else hide();},1000);})();</script>") % (int(timeout_s), lead)
+    script = (_shim("idle").replace("__STYX_IDLE_T__", str(int(timeout_s)))
+              .replace("__STYX_IDLE_LEAD__", str(lead)))
     if "</head>" in html:
         return html.replace("</head>", script + "</head>", 1)
     return script + html
@@ -103,44 +75,7 @@ def inject_idle_watchdog(html: str, timeout_s: int, lead_s: int,
 # 30 s a bytes-only report (active:false) keeps TURN metering honest while idle.
 # Resize/fullscreen/DPI change -> styx/refit {w,h,dpr,dpi} (the "r,", "s," and
 # SETTINGS messages ride the data channel, which the gateway cannot see). Relative URLs: pages live under /w/<sub>/.
-WEBRTC_JS = r"""<script id="styx-webrtc">(function(){
-var sid;try{sid=crypto.randomUUID()}catch(e){sid=Math.random().toString(36).slice(2)+Date.now().toString(36)}
-var rtc=false,pcs=[],RP=window.RTCPeerConnection,sub=false,owner='';
-function own(){var o='';try{o=localStorage.getItem('styx_owner:'+location.pathname)||''}catch(e){}if(!o)try{o=sessionStorage.getItem('styx_owner')||''}catch(e){}return o}
-try{if(/^#display\d/.test(location.hash)){owner=own();sub=!!owner}}catch(e){}
-function claim(){if(sub)return;try{sessionStorage.setItem('styx_owner',sid)}catch(e){}try{localStorage.setItem('styx_owner:'+location.pathname,sid)}catch(e){}}
-if(RP){window.RTCPeerConnection=class extends RP{constructor(){super(...arguments);pcs.push(this)}}}
-function post(path,body){try{fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true}).catch(function(){})}catch(e){}}
-var dpi;function refit(){if(rtc&&!sub)post('styx/refit',{sid:sid,w:innerWidth,h:innerHeight,dpr:devicePixelRatio||1,dpi:dpi})}
-var rt;function refitSoon(){clearTimeout(rt);rt=setTimeout(refit,300)}
-var DC=window.RTCDataChannel;if(DC){var ds=DC.prototype.send;DC.prototype.send=function(m){try{if(typeof m==='string'){var v=m.indexOf('s,')===0?parseFloat(m.slice(2)):m.indexOf('SETTINGS,')===0?parseFloat(JSON.parse(m.slice(9)).scaling_dpi):0;if(v>0&&v!==dpi){dpi=v;refitSoon()}}}catch(e){}return ds.apply(this,arguments)}}
-addEventListener('resize',refitSoon);document.addEventListener('fullscreenchange',refitSoon);
-var W=window.WebSocket;
-function SW(u,p){var s=String(u),sig=s.indexOf('/api/webrtc/signaling')>=0;
-if(sig&&sub)owner=own()||owner;
-if(sig)s+=(s.indexOf('?')<0?'?':'&')+'styx_vid='+encodeURIComponent(sid)+(sub?'&styx_sub='+encodeURIComponent(owner):'');
-var w=p===undefined?new W(s):new W(s,p);if(sig)w.addEventListener('open',function(){rtc=true;claim();refitSoon()});return w}
-SW.prototype=W.prototype;SW.CONNECTING=0;SW.OPEN=1;SW.CLOSING=2;SW.CLOSED=3;window.WebSocket=SW;
-async function relay(){var tot=0;
-for(var pc of pcs){var sel=pc.__styxSel||(pc.__styxSel={});
-try{var st=await pc.getStats(),by={},cur=null;st.forEach(function(r){by[r.id]=r;if(r.type==='transport'&&r.selectedCandidatePairId)cur=r.selectedCandidatePairId});
-st.forEach(function(r){if(r.type!=='candidate-pair')return;
-if(!(r.id===cur||r.selected||(cur===null&&r.nominated&&r.state==='succeeded')))return;
-var l=by[r.localCandidateId],m=by[r.remoteCandidateId];
-if((l&&l.candidateType==='relay')||(m&&m.candidateType==='relay'))sel[r.id]=Math.max(sel[r.id]||0,r.bytesReceived||0)})}catch(e){}
-for(var k in sel)tot+=sel[k]}
-return tot}
-var T=15000,sent=0,rs=0,dirty=false,tm=null;
-function send(active){if(!rtc)return;if(active){sent=Date.now();dirty=false}else rs=Date.now();
-relay().then(function(rb){post('styx/activity',sub?{sid:owner,sub:sid,relay_bytes:rb,active:active}:{sid:sid,relay_bytes:rb,active:active})})}
-function act(){if(document.visibilityState!=='visible')return;dirty=true;
-var wait=sent+T-Date.now();if(wait<=0)send(true);
-else if(!tm)tm=setTimeout(function(){tm=null;if(dirty)send(true)},wait)}
-['keydown','pointerdown','pointermove','wheel','touchstart'].forEach(function(e){addEventListener(e,act,{capture:true,passive:true})});
-setInterval(function(){try{for(var g of navigator.getGamepads()){if(!g)continue;
-if(g.buttons.some(function(b){return b.pressed})||g.axes.some(function(a){return Math.abs(a)>.2})){act();window.styxReset&&window.styxReset();return}}}catch(e){}},1000);
-setInterval(function(){if(!dirty&&Date.now()-Math.max(sent,rs)>=30000)send(false)},10000);
-})();</script>"""
+WEBRTC_JS = _shim("webrtc")
 
 
 def inject_webrtc(html: str, enabled: bool) -> str:
@@ -153,26 +88,7 @@ def inject_webrtc(html: str, enabled: bool) -> str:
 
 # Game mode (selkies posts gamingModeUpdate): pin the seat size, and go
 # fullscreen on the next click so selkies arms pointer + keyboard lock.
-GAMEMODE_JS = r"""<script id="styx-gamemode">(function(){var on=false;
-function note(){var t=document.createElement('div');t.id='styx-kb-notice';t.textContent='Keyboard lock is not available in this browser, so Esc leaves game mode instead of reaching the game.';
-t.style.cssText='position:fixed;top:12px;left:50%;transform:translateX(-50%);max-width:640px;padding:10px 14px;background:#111d;color:#fff;font:14px sans-serif;border-radius:8px;z-index:2147483647;pointer-events:none';
-document.body.appendChild(t);setTimeout(function(){t.remove()},9000)}
-function kb(){try{if(!on)return;var K=navigator.keyboard,r={api:!!(K&&K.lock),fs:!!document.fullscreenElement,pl:!!document.pointerLockElement,
-ua:(navigator.userAgent.match(/(Chrome|Edg|Firefox|Version)\/\d+/g)||[]).join(' ')};
-var done=function(){post({diag:r});if(r.lock!=='ok')note()};
-(navigator.permissions?navigator.permissions.query({name:'keyboard-lock'}).then(function(x){r.perm=x.state},function(e){r.perm='err '+e.name}):Promise.resolve())
-.then(function(){if(!r.api){r.lock='noapi';return}return K.lock().then(function(){r.lock='ok'},function(e){r.lock=e.name+' '+e.message})}).then(done,done)}catch(x){}}
-function post(b){try{fetch('styx/gamemode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b),keepalive:true}).catch(function(){})}catch(e){}}
-addEventListener('message',function(e){try{if(e.source!==window||!e.data||e.data.type!=='gamingModeUpdate')return;
-on=!!e.data.active;var d=devicePixelRatio||1;if(on){T0=performance.now();esc=[];setTimeout(kb,2500)}
-post(on?{active:true,w:screen.width,h:screen.height,dpr:d}:{active:false,w:innerWidth,h:innerHeight,dpr:d})}catch(x){}});
-var esc=[],T0=0;function rel(){return Math.round(performance.now()-T0)}
-addEventListener('keydown',function(e){if(on&&e.key==='Escape'&&!e.repeat){esc.push('d'+rel());esc=esc.slice(-6)}},true);
-addEventListener('keyup',function(e){if(on&&e.key==='Escape'){esc.push('u'+rel());esc=esc.slice(-6)}},true);
-document.addEventListener('pointerlockchange',function(){if(on)post({diag:{ev:'pointerlock '+(document.pointerLockElement?'on':'off'),t:rel(),esc:esc}})});
-document.addEventListener('fullscreenchange',function(){if(T0)post({diag:{ev:'fullscreen '+(document.fullscreenElement?'on':'off'),t:rel(),esc:esc}})});
-addEventListener('pointerdown',function(e){try{if(on&&e.button===0&&!document.fullscreenElement)document.documentElement.requestFullscreen({navigationUI:'hide'}).catch(function(){})}catch(x){}},true);
-})();</script>"""
+GAMEMODE_JS = _shim("gamemode")
 
 
 # Pointer-locked cursor. On lock selkies asks the server to embed the cursor in
@@ -188,37 +104,7 @@ addEventListener('pointerdown',function(e){try{if(on&&e.button===0&&!document.fu
 # draws the sprite there plus the relative moves sent after <seq>, so it tracks
 # the real pointer through game warps and acceleration without drifting. Until
 # a lock's first moved echo arrives it falls back to summing the deltas.
-LOCKCURSOR_JS = r"""<script id="styx-lockcursor">(function(){
-var img=null,x=0,y=0,lx=0,ly=0,hooked=null,raw=null,echo=null,first=null,pend=[];
-function inp(){return window.webrtcInput}
-function locked(){return !!document.pointerLockElement}
-function hook(){var w=inp();if(!w||w===hooked||typeof w.send!=='function')return;hooked=w;var s=w.send.bind(w);raw=s;
-w.send=function(m){if(typeof m==='string'&&(m.indexOf('SET_NATIVE_CURSOR_RENDERING,')===0||/^p,[01]$/.test(m)))return;return s.apply(null,arguments)};
-var oe=w.onPointerEcho;w.onPointerEcho=function(m){try{onEcho(m)}catch(z){}if(typeof oe==='function')return oe.apply(w,arguments)};
-var sp=w._sendPointer;if(typeof sp==='function')w._sendPointer=function(e){var r=sp.apply(w,arguments);
-try{if(locked()&&e&&e[0]==='m2'){pend.push([w._pointerSeq,+e[1]||0,+e[2]||0]);if(pend.length>512)pend.shift();place()}}catch(z){}return r}}
-function onEcho(m){var t=String(m).split(','),w=inp(),px=+t[2],py=+t[3],sc=+t[4],sq=+t[5];
-if(t.length<6||!isFinite(px)||!isFinite(py)||!isFinite(sq)||(w.displayId&&t[1]!==w.displayId))return;
-var k=px+','+py;if(first===null)first=k;if(!echo&&k===first)return;
-echo={x:px,y:py,s:sc>0?sc:1};pend=pend.filter(function(d){return d[0]>sq});place()}
-function place(){var w=inp(),b=echo&&locked()&&w._streamBox&&w._streamBox();if(!b||!(b.scaleX>0)||!(b.scaleY>0))return;
-var mx=b.width*b.scaleX-1,my=b.height*b.scaleY-1,sx=echo.x,sy=echo.y;
-for(var i=0;i<pend.length;i++){sx=Math.min(Math.max(sx+pend[i][1]*echo.s,0),mx);sy=Math.min(Math.max(sy+pend[i][2]*echo.s,0),my)}
-x=b.left+sx/b.scaleX;y=b.top+sy/b.scaleY;draw()}
-function clamp(){var w=inp(),r=w&&w.element&&w.element.getBoundingClientRect();if(!r)return;
-x=Math.max(r.left,Math.min(r.right-1,x));y=Math.max(r.top,Math.min(r.bottom-1,y))}
-function draw(){hook();var w=inp(),d=w&&w._cursorBase64Data;
-if(!locked()||!d){if(img)img.style.display='none';return}
-if(!img){img=document.createElement('img');img.id='styx-lock-cursor';
-img.style.cssText='position:fixed;left:0;top:0;pointer-events:none;z-index:2147483647';document.body.appendChild(img)}
-var src='data:image/png;base64,'+d;if(img.getAttribute('src')!==src)img.setAttribute('src',src);
-var h=w.cursorHotspot||{x:0,y:0};img.style.display='block';
-img.style.transform='translate('+(x-h.x)+'px,'+(y-h.y)+'px)'}
-addEventListener('mousemove',function(e){try{if(locked()){if(echo)place();else{x+=e.movementX||0;y+=e.movementY||0;clamp();draw()}}
-else{lx=e.clientX;ly=e.clientY}}catch(z){}},true);
-document.addEventListener('pointerlockchange',function(){try{x=lx;y=ly;echo=null;first=null;pend=[];draw();if(raw)raw('_pointer_echo,'+(locked()?1:0))}catch(z){}});
-setInterval(function(){try{draw()}catch(z){}},100);
-})();</script>"""
+LOCKCURSOR_JS = _shim("lockcursor")
 
 
 def inject_gamemode(html: str, lockcursor: bool = True) -> str:
@@ -237,18 +123,7 @@ def inject_favicon(html: str, etag: str) -> str:
     one querySelectorAll per 2s. `etag` goes through json.dumps with '<'
     escaped, so it cannot close the script tag."""
     href = json.dumps("styx-favicon?v=" + etag).replace("<", "\\u003c")
-    script = ("<script>(function(){var h=%s;"
-              "function fix(){if(!document.head)return;var ok=false,l=document.querySelectorAll("
-              "'link[rel~=\"icon\"],link[rel~=\"apple-touch-icon\"]');"
-              "l.forEach(function(e){if(e.getAttribute('href')===h&&!ok){ok=true;}"
-              "else e.remove();});"
-              "if(!ok){var n=document.createElement('link');n.rel='icon';"
-              "n.href=h;document.head.appendChild(n);}}"
-              "fix();setInterval(fix,2000);"
-              "try{new MutationObserver(fix).observe(document.head,"
-              "{childList:true,subtree:true,attributes:true,"
-              "attributeFilter:['href','rel']});}catch(e){}"
-              "})();</script>") % href
+    script = _shim("favicon").replace("__STYX_ICON_HREF__", href)
     if "</head>" in html:
         return html.replace("</head>", script + "</head>", 1)
     return script + html
@@ -271,24 +146,7 @@ def inject_cursor_hide(html: str, enabled: bool) -> str:
     return html.replace("</head>", CURSOR_HIDE_CSS + "</head>", 1)
 
 
-TOUCH_SCROLL_JS = (
-    "<script>(function(){"
-    "function patch(inp){"
-    "if(!inp||inp.__styxTouchScroll||typeof inp._twoFingerMove!=='function'"
-    "||typeof inp._endFingerScroll!=='function')return;"
-    "inp.__styxTouchScroll=1;var orig=inp._twoFingerMove;"
-    "inp._twoFingerMove=function(x1,y1,x2,y2){var g=this._twoFinger;"
-    "if(!this.fingerScroll||!g||g.kind!=='scroll')return orig.apply(this,arguments);"
-    "var a=(x1+x2)/2,o=(y1+y2)/2,s=this._pointerScale(),"
-    "dx=g.rail!=='y'?(g.x-a)*s.x:0,dy=g.rail!=='x'?(g.y-o)*s.y:0;g.x=a;g.y=o;"
-    "if(!dx&&!dy)return;this.send('sf,'+dx.toFixed(2)+','+dy.toFixed(2));"
-    "var self=this;clearTimeout(this._fingerScrollTimer);"
-    "this._fingerScrollTimer=setTimeout(function(){self._endFingerScroll();},200);};"
-    "function end(e){if(e.touches.length<2&&inp._fingerScrollTimer!==null)inp._endFingerScroll();}"
-    "document.addEventListener('touchend',end,true);"
-    "document.addEventListener('touchcancel',end,true);}"
-    "setInterval(function(){patch(window.webrtcInput);},500);"
-    "})();</script>")
+TOUCH_SCROLL_JS = _shim("touch_scroll")
 
 
 def inject_touch_scroll(html: str) -> str:
