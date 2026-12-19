@@ -1,7 +1,7 @@
 From 9c8b240797f4d60c4c244e5ec36b58382158441d Mon Sep 17 00:00:00 2001
 From: styx-agent <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 23:13:39 -0500
-Subject: [PATCH 01/10] feat(pixelflux): DXGI desktop duplication capture for
+Subject: [PATCH 01/11] feat(pixelflux): DXGI desktop duplication capture for
  the secure desktop
 
 Windows.Graphics.Capture refuses SYSTEM and cannot see Winlogon or UAC

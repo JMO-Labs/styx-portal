@@ -1,7 +1,7 @@
 From 4cd7599cefe48670ec00c7e0a50121c5bf3f01d4 Mon Sep 17 00:00:00 2001
 From: styx-agent <noreply@anthropic.com>
 Date: Fri, 18 Dec 2026 23:38:43 -0500
-Subject: [PATCH 02/10] feat(selkies): inject input on the active input desktop
+Subject: [PATCH 02/11] feat(selkies): inject input on the active input desktop
 
 SendInput and GetCursorInfo act on the calling thread's desktop. Re-attach
 to the input desktop at most every 250 ms, and at once when SendInput
