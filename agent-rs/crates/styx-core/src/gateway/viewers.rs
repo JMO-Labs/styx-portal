@@ -77,6 +77,10 @@ impl Viewers {
         }
     }
 
+    pub fn has_sockets(&self, vid: &str) -> bool {
+        self.by_vid.get(vid).is_some_and(|r| !r.socks.is_empty())
+    }
+
     pub fn mark_input(&mut self, vid: &str, now: f64) {
         if let Some(r) = self.by_vid.get_mut(vid) {
             r.last_input = now;

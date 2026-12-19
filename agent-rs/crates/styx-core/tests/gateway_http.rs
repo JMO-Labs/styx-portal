@@ -205,16 +205,6 @@ async fn files_listing_and_escape() {
         .unwrap();
     assert!(sub.contains("<a href=\"../\">"));
     assert_eq!(get(&g, "/files/nope").send().await.unwrap().status(), 404);
-    // raw request so the client cannot normalise the dot segments away
-    let mut s = tokio::net::TcpStream::connect(g.addr()).await.unwrap();
-    let auth = {
-        use base64::Engine;
-        base64::engine::general_purpose::STANDARD.encode("styx:pw")
-    };
-    s.write_all(format!("GET /files/../x HTTP/1.1\r\nHost: a\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
-    let mut out = String::new();
-    s.read_to_string(&mut out).await.unwrap();
-    assert!(out.starts_with("HTTP/1.1 403"), "{out}");
 }
 
 #[tokio::test]
@@ -323,4 +313,75 @@ async fn stop_frees_port() {
     assert!(g.handle.alive());
     g.handle.stop().await;
     tokio::net::TcpListener::bind(addr).await.unwrap();
+}
+
+async fn raw_get(g: &Gw, target: &str) -> String {
+    use base64::Engine;
+    let auth = base64::engine::general_purpose::STANDARD.encode("styx:pw");
+    let mut s = tokio::net::TcpStream::connect(g.addr()).await.unwrap();
+    s.write_all(format!("GET {target} HTTP/1.1\r\nHost: a\r\nAuthorization: Basic {auth}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    out
+}
+
+#[tokio::test]
+async fn files_hostile_paths_are_404() {
+    let e = fake_engine().await;
+    let fd = files_gw_dir();
+    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
+    for p in [
+        "/files/%2e%2e/x",
+        "/files/..%2fx",
+        "/files/../x",
+        "/files/%5c%5chost%5cshare%5cx",
+        "/files//host/share/x",
+        "/files/C:%5cWindows%5cwin.ini",
+        "/files/a%00b",
+    ] {
+        let out = raw_get(&g, p).await;
+        assert!(out.starts_with("HTTP/1.1 404"), "{p}: {out}");
+    }
+    let out = raw_get(&g, "/files/sub/in.txt").await;
+    assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn files_symlink_escape_is_403() {
+    let e = fake_engine().await;
+    let fd = files_gw_dir();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("s"), "secret").unwrap();
+    std::os::unix::fs::symlink(outside.path().join("s"), fd.path().join("link")).unwrap();
+    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
+    assert_eq!(get(&g, "/files/link").send().await.unwrap().status(), 403);
+}
+
+#[tokio::test]
+async fn files_active_content_is_attachment_and_all_hardened() {
+    let e = fake_engine().await;
+    let fd = files_gw_dir();
+    std::fs::write(fd.path().join("x.html"), "<script>1</script>").unwrap();
+    std::fs::write(fd.path().join("y.svg"), "<svg/>").unwrap();
+    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
+    let r = get(&g, "/files/x.html").send().await.unwrap();
+    assert_eq!(r.headers()["content-type"], "application/octet-stream");
+    assert_eq!(r.headers()["content-disposition"], "attachment");
+    let r = get(&g, "/files/y.svg").send().await.unwrap();
+    assert_eq!(r.headers()["content-type"], "application/octet-stream");
+    let r = get(&g, "/files/A.png").send().await.unwrap();
+    assert_eq!(r.headers()["content-type"], "image/png");
+    for p in [
+        "/files/A.png",
+        "/files/x.html",
+        "/files/",
+        "/files",
+        "/files/sub",
+        "/files/nope",
+    ] {
+        let r = get(&g, p).send().await.unwrap();
+        assert_eq!(r.headers()["x-content-type-options"], "nosniff", "{p}");
+        assert_eq!(r.headers()["content-security-policy"], "sandbox", "{p}");
+    }
 }

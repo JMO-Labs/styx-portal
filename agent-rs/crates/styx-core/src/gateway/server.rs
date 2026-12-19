@@ -1,4 +1,5 @@
 //! Listener, shared runtime state and request dispatch (contract §4.3).
+use super::activity::{Msg, is_activity, is_bare_motion};
 use super::config::{GatewayConfig, Transport};
 use super::gw_state::GwState;
 use super::viewers::Viewers;
@@ -30,6 +31,8 @@ pub struct GwRuntime {
     pub got_frame: bool,
     pub last_frame: f64,
     pub flushed: f64,
+    /// Sub-display windows by owner vid, closed when the owner's last socket goes.
+    pub subs: std::collections::HashMap<String, Vec<CancellationToken>>,
 }
 
 pub struct Shared {
@@ -61,6 +64,44 @@ impl Shared {
         if !self.cfg.state_path.as_os_str().is_empty() {
             rt.state.write(&self.cfg.state_path);
         }
+    }
+
+    /// Client input (contract §5.5): global clock, the tab's clock (`rec_vid`), starvation re-arm.
+    pub fn mark_input(&self, m: &Msg, rec_vid: Option<&str>) {
+        if !is_activity(m) {
+            return;
+        }
+        let now = now_unix();
+        let mut rt = self.rt.lock().unwrap();
+        rt.state.last_input_ts = now;
+        if let Some(v) = rec_vid {
+            rt.viewers.mark_input(v, now);
+        }
+        let rearm = self.cfg.timing.stall_rearm.as_secs_f64();
+        if rt.got_frame && now - rt.last_frame > rearm && !is_bare_motion(m) {
+            rt.got_frame = false;
+            rt.state.starving_since = now;
+            self.write_state_locked(&mut rt);
+        } else if now - rt.flushed >= self.cfg.timing.state_flush.as_secs_f64() {
+            self.write_state_locked(&mut rt);
+        }
+    }
+
+    /// Upstream video frame: disarms the stream-start watchdog.
+    pub fn mark_frame(&self) {
+        let now = now_unix();
+        let mut rt = self.rt.lock().unwrap();
+        rt.last_frame = now;
+        if !rt.got_frame {
+            rt.got_frame = true;
+            self.write_state_locked(&mut rt);
+        }
+    }
+
+    /// Tell the platform when the total connection count crosses zero.
+    pub async fn notify_stream(&self, active: bool) {
+        let p = self.platform.clone();
+        let _ = tokio::task::spawn_blocking(move || p.stream_active(active)).await;
     }
 
     pub fn upstream(&self) -> String {
