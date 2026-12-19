@@ -76,7 +76,7 @@ On by default (toggle per workstation under *Stream settings*). While someone st
 
 The portal's **Update** button (or *Auto-update workstation agents*) tells the agent to fetch the newest MSI. The agent copies itself to `%ProgramData%\Styx\updater\`, runs `msiexec /i` on the downloaded MSI (log: `logs\msi-upgrade.log`) and waits up to 3 minutes for the new agent to report healthy. If it does not, the previous MSI (cached in `msi-cache\previous.msi`) is reinstalled (`logs\msi-rollback.log`) and the workstation shows **rolled back** with the log tail. The portal does not retry a version that rolled back.
 
-Publish a new Windows build with `scripts/build_windows_agent.ps1 -Artifacts <ARTIFACT_CACHE_DIR>` (needs the .NET SDK and WiX v5 on a Windows build machine).
+Build everything from source with `scripts/build_windows_release.ps1 -Out <dir> [-WebDist <selkies dist/web>]`: it fetches the pinned selkies commit, applies `docs/upstream/windows/*.patch`, builds the engine, then the MSI from that engine zip, and prints sha256 lines. A clean run took about 18 minutes on a 7-core VM. Copy `styx-agent-<v>-x64.msi` and `styx-agent-windows.version` into `ARTIFACT_CACHE_DIR` (or use `scripts/build_windows_agent.ps1 -Artifacts <dir>` for just the MSI). The same script runs in the manual `windows-release` GitHub workflow (not exercised locally). Needs VS Build Tools, Rust, vcpkg libraries, NASM, CMake, LLVM, Git, WiX v5 with the Firewall and Util extensions, and (without `-WebDist`) bash and Node.
 
 ## Uninstall
 
@@ -102,3 +102,16 @@ Logs are in `%ProgramData%\Styx\logs`:
 - **`E06`:** the portal certificate changed; mint a new command.
 - **Black screen after a stream:** the console is locked on purpose; sign in again.
 - **Privacy `degraded`:** install Parsec VDD and check `privacy-display.log`.
+
+### Windows verification log
+
+Run on a Windows 11 VM (build 26300, software x264, MttVDD + Parsec VDD) with the final MSI, installed with the portal one-liner:
+
+- **Browser resize** follows the window within about 0.5 s. The output snaps to the nearest mode the driver advertises: MttVDD offers only what is in `C:\VirtualDisplayDriver\vdd_settings.xml` (add the sizes you want), Parsec offers many and applied 1600x900 exactly. (An old bug hid the virtual display from the engine whenever Parsec's 16 detached devices were present.)
+- **Login and user switch.** After a reboot with auto-logon off, the login screen streams and a password typed through the stream signs in. `tsdiscon` of the active session moved the engine to the new console session in under 3 s, and a user who reconnects to a disconnected session moved it back in about 1 s. Signing in as a second user from the login screen reuses that console session, so the engine does not restart.
+- **Parsec under the service** stayed attached for 75 s of one-second samples during a privacy stream; no `vdd.rs` change was needed. Privacy off left Parsec unused; after the last viewer left the physical layout came back and the console was locked.
+- **Gamepad and microphone are locked off by the agent** (`--gamepad-enabled=false|locked`, same as Linux), so they cannot be used under the service. Run by hand as SYSTEM without the lock, the engine works: a client pad press reached XInput (A button, left stick) through ViGEm, and the microphone stream was played into the default WASAPI output. ViGEm pads are plugged when the engine starts (four, removed when it stops), not per client. No virtual audio cable is installed, so applications cannot pick the microphone as an input. Audio out streams (opcode 1 frames) under the service.
+- **Settings push** (bitrate 30000 to 8000) restarted the engine with the new argument within 20 s; the idle cut closed the stream at the configured 60 s with "Session timed out due to inactivity"; an update from 0.1.0 to 0.1.1 completed in 18 s.
+- **Uninstall** removed the service, firewall rule, install directory and engine; `%ProgramData%\Styx` keeps logs and the MSI cache. The portal keeps the workstation as offline. No agent token or engine password appeared in any log or process command line.
+- The agent gateway speaks plain HTTP; the web client needs a secure context, so reach it through the portal's TLS proxy (or `localhost`) when testing by hand.
+- Once, `shutdown /r` left the VM hung at about 20% CPU with no disk activity and no network, and the first hard reset hung the same way; a power off and on booted normally. The cause is unknown (not seen on later boots).
