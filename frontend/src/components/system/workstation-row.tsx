@@ -27,11 +27,15 @@ type Props = {
   onManage: () => void;
   onUpdate: () => void;
   onManual: () => void;
+  onHold: (cmd: "release" | "resume") => void;
 };
 
-export function WorkstationRow({ ws, onManage, onUpdate, onManual }: Props) {
+export function WorkstationRow({ ws, onManage, onUpdate, onManual, onHold }: Props) {
   const st = statusLine(ws);
   const live = ws.status === "online";
+  // Windows privacy mode: hand the console back to the person at the machine, or let streams in.
+  const privacy = live && ws.platform === "windows" && ws.stream_settings?.privacy_mode !== false;
+  const held = live && !!ws.local_hold;
   return (
     <div className="wsrow">
       <Thumbnail src={api.workstationThumbUrl(ws.id)} icon={null} isLive={live} small />
@@ -39,6 +43,11 @@ export function WorkstationRow({ ws, onManage, onUpdate, onManual }: Props) {
         <strong>{ws.name}</strong>
         <small><span className={`sdot ${st.dot}`} />{st.text}</small>
         <AgentUpdateChip state={ws.update_state} error={ws.update_error} />
+        {held && (
+          <small title={ws.local_hold === "local" ? "Ctrl+Alt+Del at the workstation" : "Released by an administrator"}>
+            Held for local use
+          </small>
+        )}
       </div>
       <Meter label="GPU" pct={live ? num(ws.gpu_info.utilization ?? ws.gpu_info.util_pct) : null} />
       <Meter label="Memory" pct={live ? num(ws.os_info.mem_used_pct) : null} />
@@ -48,6 +57,15 @@ export function WorkstationRow({ ws, onManage, onUpdate, onManual }: Props) {
         )}
         {ws.agent_outdated && (
           <Button onClick={onManual} variant="secondary" size="sm" title="Copy-paste one-liner">Manual</Button>
+        )}
+        {held ? (
+          <Button onClick={() => onHold("resume")} variant="secondary" size="sm"
+                  title="Let remote streams back in now">Allow remote</Button>
+        ) : privacy && ws.hold_cmd !== "release" && (
+          <Button onClick={() => onHold("release")} variant="secondary" size="sm"
+                  title="End remote streams and give the screens and keyboard back to the workstation">
+            Release to local
+          </Button>
         )}
         <Button onClick={onManage} variant="ghost" size="sm">Manage</Button>
       </div>

@@ -54,6 +54,8 @@ export function WorkstationsPanel() {
     setUpdCopied(which);
     setTimeout(() => setUpdCopied(null), 1500);
   };
+  const setHold = (ws: Workstation, cmd: "release" | "resume") =>
+    api.setWorkstationHold(ws.id, cmd).then(refresh).catch((e) => toast.error(String(e)));
   const requestUpdate = (ws: Workstation) =>
     api.requestAgentUpdate(ws.id).then(refresh).catch((e) => toast.error(String(e)));
   const updateAll = () =>
@@ -169,7 +171,8 @@ export function WorkstationsPanel() {
           </p>
         ) : rows.map((ws) => (
           <WorkstationRow key={ws.id} ws={ws} onManage={() => setManageId(ws.id)}
-                          onUpdate={() => requestUpdate(ws)} onManual={() => openUpdate(ws)} />
+                          onUpdate={() => requestUpdate(ws)} onManual={() => openUpdate(ws)}
+                          onHold={(cmd) => setHold(ws, cmd)} />
         ))}
       </div>
 

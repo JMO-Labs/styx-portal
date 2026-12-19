@@ -7,6 +7,7 @@ export type Workstation = {
   gpu_info: Record<string, unknown>; os_info: Record<string, unknown>;
   agent_version: string; agent_outdated: boolean;
   update_state?: string; update_error?: string | null; update_target?: string;
+  local_hold?: "local" | "admin" | null; hold_cmd?: "release" | "resume" | null;
   stream_settings: Record<string, unknown> & { encoder?: string; framerate?: number; bitrate_kbps?: number };
   all_users: boolean; last_heartbeat: string | null; last_error: string | null;
   created_at: string; allowed_user_ids: string[];
@@ -463,6 +464,9 @@ export const api = {
     request<{ url: string }>(`/workstations/${id}/connect${force ? "?force=true" : ""}`),
   requestAgentUpdate: (id: string) =>
     request<Workstation>(`/workstations/${id}/agent-update`, { method: "POST" }),
+  setWorkstationHold: (id: string, cmd: "release" | "resume") =>
+    request<Workstation>(`/workstations/${id}/${cmd === "release" ? "release-to-local" : "allow-remote"}`,
+                         { method: "POST" }),
   requestAgentUpdateOutdated: () =>
     request<{ requested: number }>("/workstations/agent-update-outdated", { method: "POST" }),
   workstationUpdateCommand: (id: string) =>

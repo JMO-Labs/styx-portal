@@ -70,7 +70,18 @@ On by default (toggle per workstation under *Stream settings*). While someone st
 - **Touch and pen input is not blocked.** Low-level hooks do not see `WM_POINTER` input. Planned for a later phase.
 - **Other software that injects input is not blocked** (remote tools, macro software). Only genuine local input is swallowed.
 - **If blanking fails**, the stream continues with `privacy=degraded` and the viewer sees a toast. The console is still locked at the end.
-- **Ctrl+Alt+Del cannot be blocked** by low-level hooks. A local one opens the Windows security screen, which appears only on the virtual display while the local screens stay dark. Its options (lock, sign out, switch user) end or lock the session, and any of them ends the stream. The console is locked at the end anyway.
+
+### Taking the workstation back
+
+Someone at the machine presses **Ctrl+Alt+Del** (it cannot be blocked, and a viewer's Ctrl+Alt+Del is injected so it never counts). Within about a second the agent:
+
+1. ends every stream (viewers see *taken over at the workstation* and do not reconnect),
+2. locks the console and puts the physical monitors back,
+3. refuses new streams.
+
+The person at the machine signs in as usual. Remote streams are allowed again once they lock the console or sign out (the console has been unlocked and then locked again).
+
+An administrator can do the same from **Settings → Workstations**: *Release to local* on a Windows workstation in privacy mode. The row then shows *Held for local use* and an *Allow remote* button, which lets streams back in at once. The order reaches the agent with its next heartbeat. The hold lives in the agent's memory: restarting the agent clears it (the restart locks the console first).
 
 ## Game mode and native modes
 
