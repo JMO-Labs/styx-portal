@@ -1,3 +1,6 @@
+// ponytail: the binary has no Windows platform until P1c (styx-win); re-enable then.
+#![cfg(not(windows))]
+
 use std::process::Command;
 
 fn bin() -> Command {
