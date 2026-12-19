@@ -10,7 +10,8 @@ use std::ffi::{OsStr, c_void};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use styx_core::engine_spec::{FILE_MANAGER_PATH, NO_FILE_TRANSFERS};
 use styx_core::platform::{EngineProcess, EngineSpec};
 use windows::Win32::Foundation::{
     HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
@@ -42,6 +43,9 @@ enum Inner {
         _job: Option<Owned>,
         pid: u32,
         session: u32,
+        /// The file-transfer folder an engine was started with (`Some(None)`: transfers off);
+        /// `None` for helpers that carry no file settings.
+        files: Option<Option<PathBuf>>,
     },
     /// Interactive debugging (`run` from a console, not SYSTEM).
     Child(std::process::Child),
@@ -51,7 +55,9 @@ enum Inner {
 ///
 /// `try_wait` also notices a console-session change (fast user switch, sign-out) and kills the
 /// engine, reporting [`SESSION_CHANGED`]; the supervisor then restarts it in the new session, so
-/// the core needs no Windows knowledge.
+/// the core needs no Windows knowledge. A change of the console user's Downloads (someone signs in
+/// at the login screen in the same session, or signs out) restarts it the same way, so uploads
+/// follow the user who is at the console.
 pub struct WinProcess(Inner);
 
 fn wide(s: &OsStr) -> Vec<u16> {
@@ -213,7 +219,19 @@ fn spawn_impl(spec: &EngineSpec, log: &Path, kill_with_service: bool) -> io::Res
         _job: job,
         pid: pi.dwProcessId,
         session,
+        files: launched_files(spec),
     }))
+}
+
+/// The file folder an engine spec was built with, or `None` when the spec is not an engine's.
+fn launched_files(spec: &EngineSpec) -> Option<Option<PathBuf>> {
+    if let Some(dir) = spec.env.get(FILE_MANAGER_PATH) {
+        Some(Some(PathBuf::from(dir)))
+    } else if spec.args.iter().any(|a| a == NO_FILE_TRANSFERS) {
+        Some(None)
+    } else {
+        None
+    }
 }
 
 fn job_kill_on_close(process: &Owned) -> io::Result<Owned> {
@@ -261,6 +279,7 @@ impl EngineProcess for WinProcess {
                 process,
                 pid,
                 session,
+                files,
                 ..
             } => {
                 // SAFETY: live process handle.
@@ -272,6 +291,15 @@ impl EngineProcess for WinProcess {
                 }
                 if console_session().is_some_and(|c| c != *session) {
                     tracing::info!(pid, "console session changed; stopping engine for restart");
+                    // SAFETY: live process handle.
+                    let _ = unsafe { TerminateProcess(process.0, SESSION_CHANGED as u32) };
+                    return Ok(Some(SESSION_CHANGED));
+                }
+                if files
+                    .as_ref()
+                    .is_some_and(|f| *f != crate::files::user_downloads())
+                {
+                    tracing::info!(pid, "console user changed; stopping engine for restart");
                     // SAFETY: live process handle.
                     let _ = unsafe { TerminateProcess(process.0, SESSION_CHANGED as u32) };
                     return Ok(Some(SESSION_CHANGED));

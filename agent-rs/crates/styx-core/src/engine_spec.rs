@@ -142,6 +142,11 @@ pub fn read_override(state_dir: &Path) -> Vec<String> {
     args.unwrap_or_default()
 }
 
+/// Engine env var naming the file-transfer folder.
+pub const FILE_MANAGER_PATH: &str = "FILE_MANAGER_PATH";
+/// Engine flag turning file transfers off.
+pub const NO_FILE_TRANSFERS: &str = "--file-transfers=none";
+
 pub fn build_engine_spec(
     settings: &Value,
     port: u16,
@@ -195,6 +200,14 @@ pub fn build_engine_spec(
     let pcrf = int_in(pick(s, "video_paintover_crf", "h264_paintover_crf"), 5, 50).unwrap_or(12);
     env.insert("SELKIES_VIDEO_PAINTOVER_CRF".into(), pcrf.to_string());
     env.extend(turn_env(s.get("turn")));
+    // Uploads land where the gateway's /files serves from; with no such folder (no one signed in)
+    // transfers are off rather than falling back to the engine account's own Desktop.
+    match platform.files_dir() {
+        Some(dir) => {
+            env.insert(FILE_MANAGER_PATH.into(), dir.display().to_string());
+        }
+        None => args.push(NO_FILE_TRANSFERS.into()),
+    }
     let mut spec = EngineSpec {
         program: Default::default(),
         args: std::mem::take(&mut args),
@@ -219,6 +232,23 @@ mod tests {
     }
     fn has(spec: &EngineSpec, a: &str) -> bool {
         spec.args.iter().any(|x| x == a)
+    }
+
+    #[test]
+    fn transfers_use_the_files_dir_or_are_off() {
+        let d = tempfile::tempdir().unwrap();
+        let off = spec(&json!({}), d.path());
+        assert!(has(&off, NO_FILE_TRANSFERS));
+        assert!(!off.env.contains_key(FILE_MANAGER_PATH));
+        let dl = d.path().join("Downloads");
+        let on = build_engine_spec(
+            &json!({}),
+            9000,
+            d.path(),
+            &FakePlatform::new(Some(dl.clone())),
+        );
+        assert!(!has(&on, NO_FILE_TRANSFERS));
+        assert_eq!(on.env[FILE_MANAGER_PATH], dl.display().to_string());
     }
 
     #[test]
