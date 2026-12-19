@@ -109,10 +109,31 @@ $tokenFile = Join-Path "$env:ProgramData\Styx" 'enroll.token'
 if (-not $Upgrade) {
     # The token goes through a file in a SYSTEM/Administrators-only folder, never onto a command
     # line: the MSI log records every custom-action command line verbatim.
+    # Standard users can create folders under ProgramData, so never reuse one we didn't make:
+    # anything not Administrators/SYSTEM-owned with a protected DACL is moved aside, and the new
+    # folder is created with its DACL in place (same rule as the agent's secure_state_dir).
     $sd = Split-Path $tokenFile
-    New-Item -ItemType Directory -Force $sd | Out-Null
-    & icacls.exe $sd /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-    [IO.File]::WriteAllText($tokenFile, $Token)
+    $sddl = 'O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    if (Test-Path -LiteralPath $sd) {
+        $item = Get-Item -LiteralPath $sd -Force
+        $acl = Get-Acl -LiteralPath $sd
+        $trusted = -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            $item.PSIsContainer -and $acl.AreAccessRulesProtected -and
+            @('BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM') -contains $acl.Owner
+        if (-not $trusted) {
+            $aside = "$sd.untrusted-$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())"
+            Move-Item -LiteralPath $sd -Destination $aside -Force
+            Note "WARNING: moved an untrusted $sd aside to $aside"
+        }
+    }
+    if (-not (Test-Path -LiteralPath $sd)) {
+        $ds = New-Object Security.AccessControl.DirectorySecurity
+        $ds.SetSecurityDescriptorSddlForm($sddl)
+        [void][IO.Directory]::CreateDirectory($sd, $ds)
+    }
+    Remove-Item -LiteralPath $tokenFile -Force -ErrorAction SilentlyContinue
+    $fs = [IO.File]::Open($tokenFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $b = [Text.Encoding]::UTF8.GetBytes($Token); $fs.Write($b, 0, $b.Length) } finally { $fs.Dispose() }
     $msiArgs += "STYX_SERVER=`"$Server`""
     if ($CaPin) { $msiArgs += "STYX_CA_PIN=`"$CaPin`"" }
 }
