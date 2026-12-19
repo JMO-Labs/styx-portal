@@ -90,7 +90,21 @@ impl Supervisor {
             Err(e) => {
                 tracing::error!("engine setup failed: {e}");
                 self.last_error = Some(format!("engine setup failed: {e}"));
+                if self.next_start.is_some() {
+                    // a failed *restart* backs off like a crash instead of retrying every tick
+                    self.next_start = Some(now + self.backoff);
+                    self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+                }
             }
+        }
+    }
+
+    /// Between heartbeats: notice an exit (e.g. the Windows console session changed) and
+    /// restart on the backoff schedule without waiting for the next pass. Does nothing
+    /// until the engine has been started once.
+    pub fn tick(&mut self, settings: &Value, now: Instant) {
+        if self.proc.is_some() || self.next_start.is_some() {
+            self.ensure_running(settings, now);
         }
     }
 
@@ -274,6 +288,41 @@ mod tests {
         assert!(!s.alive());
         assert!(s.next_start().is_none());
         s.ensure_running(&json!({}), now);
+        assert_eq!(p.spawns(), 2);
+    }
+
+    #[tokio::test]
+    async fn tick_restarts_after_exit_without_a_pass() {
+        let (p, mut s, _d) = sup();
+        let t = Instant::now();
+        s.tick(&json!({}), t);
+        assert_eq!(p.spawns(), 0, "tick never starts a first engine");
+        s.ensure_running(&json!({}), t);
+        die(&p);
+        s.tick(&json!({}), t);
+        assert_eq!(p.spawns(), 1, "exit noticed, restart scheduled");
+        s.tick(&json!({}), t + Duration::from_secs(1));
+        assert_eq!(p.spawns(), 1, "still inside the backoff");
+        s.tick(&json!({}), t + Duration::from_secs(2));
+        assert_eq!(p.spawns(), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_restart_backs_off() {
+        let (p, mut s, _d) = sup();
+        let t = Instant::now();
+        s.ensure_running(&json!({}), t);
+        die(&p);
+        s.tick(&json!({}), t);
+        p.fail_spawn(true);
+        let t2 = t + Duration::from_secs(2);
+        s.tick(&json!({}), t2);
+        assert!(s.last_error().is_some());
+        assert_eq!((s.next_start().unwrap() - t2).as_secs(), 4);
+        p.fail_spawn(false);
+        s.tick(&json!({}), t2 + Duration::from_secs(3));
+        assert_eq!(p.spawns(), 1, "no retry before the new backoff");
+        s.tick(&json!({}), t2 + Duration::from_secs(4));
         assert_eq!(p.spawns(), 2);
     }
 

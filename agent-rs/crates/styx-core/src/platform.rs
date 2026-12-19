@@ -65,6 +65,10 @@ pub trait Platform: Send + Sync + 'static {
     fn state_dir(&self) -> Option<PathBuf> {
         None
     }
+    /// Refuse state directories the platform cannot protect (Windows: only `%ProgramData%\Styx`).
+    fn validate_state_dir(&self, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
     /// Make `dir` (state + secrets) private to the agent's owner. Windows applies a protected
     /// DACL; unix relies on per-file 0600 modes.
     fn secure_state_dir(&self, _dir: &Path) -> io::Result<()> {

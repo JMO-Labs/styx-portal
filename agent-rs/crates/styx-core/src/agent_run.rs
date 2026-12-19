@@ -16,6 +16,7 @@ impl Agent {
             if left.is_zero() || self.kill_flag_present() || self.deferred_ready() {
                 return !shutdown.is_cancelled();
             }
+            self.sup.tick(&self.cfg.stream_settings, Instant::now());
             tokio::select! {
                 _ = shutdown.cancelled() => return false,
                 _ = tokio::time::sleep(left.min(poll)) => {}

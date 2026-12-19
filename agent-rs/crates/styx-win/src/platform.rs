@@ -1,5 +1,5 @@
 //! `WinPlatform`: the `styx_core::platform::Platform` implementation for Windows.
-use crate::{fmt, host};
+use crate::{fmt, host, launch, session};
 use serde_json::{Map, Value};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,14 @@ pub struct WinPlatform {
 /// `%ProgramData%\Styx`: config, state, logs.
 pub fn state_dir() -> PathBuf {
     host::program_data().join("Styx")
+}
+
+/// Directory of the running exe (`%ProgramFiles%\Styx\Agent`); the engine lives in `engine\`.
+fn install_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_default()
 }
 
 impl Platform for WinPlatform {
@@ -38,30 +46,33 @@ impl Platform for WinPlatform {
     fn decorate_engine(&self, spec: &mut EngineSpec) {
         spec.program = std::env::var_os("STYX_ENGINE")
             .map(PathBuf::from)
-            .unwrap_or_default();
+            .unwrap_or_else(|| install_dir().join("engine").join("selkies.exe"));
+        spec.env.insert("SELKIES_WIN_CAPTURE".into(), "auto".into());
     }
     fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>> {
-        // placeholder until the console-session launcher lands
-        let out = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)?;
-        let child = std::process::Command::new(&spec.program)
-            .args(&spec.args)
-            .envs(&spec.env)
-            .stdout(out.try_clone()?)
-            .stderr(out)
-            .spawn()?;
-        Ok(Box::new(child))
+        Ok(Box::new(launch::spawn_in_console(spec, log)?))
     }
     fn files_dir(&self) -> Option<PathBuf> {
-        None
+        session::console_user_downloads()
     }
     fn health_extra(&self) -> Map<String, Value> {
         Map::new()
     }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())
+    }
+    fn validate_state_dir(&self, dir: &Path) -> Result<(), String> {
+        let want = state_dir().to_string_lossy().to_lowercase();
+        let got = dir.to_string_lossy().to_lowercase();
+        if got.trim_end_matches('\\') == want || got.starts_with(&format!("{want}\\")) {
+            Ok(())
+        } else {
+            Err(format!(
+                "state dir {} must be under {}",
+                dir.display(),
+                state_dir().display()
+            ))
+        }
     }
     fn secure_state_dir(&self, dir: &Path) -> io::Result<()> {
         crate::acl::secure_state_dir(dir)

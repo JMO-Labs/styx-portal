@@ -68,16 +68,23 @@ async fn wait_for_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-/// Own and lock the config's directory and the platform state dir before anything is read or
-/// written there. Fails closed: a state dir we cannot secure is not used.
+/// Own and lock the config's directory, the platform state dir and the configured state dir
+/// before anything is read or written there. Fails closed: a directory we cannot secure is not used.
 fn secure_dirs(config: &std::path::Path, p: &dyn Platform) -> Result<(), String> {
-    let dirs = config
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .map(PathBuf::from);
-    for d in dirs.into_iter().chain(p.state_dir()) {
-        p.secure_state_dir(&d)
-            .map_err(|e| format!("cannot secure {}: {e} — refusing to start", d.display()))?;
+    let secure = |d: &std::path::Path| {
+        p.secure_state_dir(d)
+            .map_err(|e| format!("cannot secure {}: {e} — refusing to start", d.display()))
+    };
+    let parent = config.parent().filter(|d| !d.as_os_str().is_empty());
+    for d in parent.map(PathBuf::from).into_iter().chain(p.state_dir()) {
+        secure(&d)?;
+    }
+    if let Ok(cfg) = Config::load(config)
+        && !cfg.install_dir.as_os_str().is_empty()
+    {
+        p.validate_state_dir(&cfg.install_dir)
+            .map_err(|e| format!("{e} — refusing to start"))?;
+        secure(&cfg.install_dir)?;
     }
     Ok(())
 }

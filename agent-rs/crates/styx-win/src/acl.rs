@@ -1,51 +1,69 @@
 //! Ownership and DACL for the agent's state directory (holds the agent token).
 //!
 //! Standard users may create folders under `%ProgramData%`, and a creator owns what it creates
-//! (owners can always rewrite the DACL). So the directory must be created by us with the final
-//! owner + DACL atomically, or, if something already sits there, be taken over: refuse reparse
-//! points, set owner SYSTEM + protected DACL, and reset every child to inherit from it.
+//! (owners can always rewrite the DACL). So we never adopt a directory we did not make: one that
+//! is a reparse point or is owned by anyone but SYSTEM/Administrators is moved aside and replaced
+//! by a fresh directory created atomically with the final owner + DACL. A trusted directory gets
+//! owner + DACL applied through the one handle we validated (no path races).
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::fs::MetadataExt;
-use std::path::Path;
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, HANDLE, HLOCAL, LUID, LocalFree};
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, HANDLE, HLOCAL, LUID, LocalFree,
+};
 use windows::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, PROG_INVOKE_SETTING, ProgressInvokeNever,
-    SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW, TreeResetNamedSecurityInfoW,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1,
+    SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows::Win32::Security::{
-    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
-    GetSecurityDescriptorOwner, LookupPrivilegeValueW, OWNER_SECURITY_INFORMATION,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_PRIVILEGE_ENABLED,
-    SECURITY_ATTRIBUTES, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    ACL, AdjustTokenPrivileges, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+    GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, IsWellKnownSid, LookupPrivilegeValueW,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    SE_DACL_PROTECTED, SE_PRIVILEGE_ENABLED, SECURITY_ATTRIBUTES, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIVILEGES, WinBuiltinAdministratorsSid, WinLocalSystemSid,
 };
-use windows::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, CreateFileW, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GetFileInformationByHandle, MoveFileExW, OPEN_EXISTING, READ_CONTROL, WRITE_DAC, WRITE_OWNER,
+};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{PCWSTR, w};
 
 /// Owner SYSTEM; SYSTEM + Administrators full control, inherited, nothing inherited *from* the parent.
 const SDDL: PCWSTR = w!("O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
+/// Keeps the Win32 error code so callers can match `raw_os_error()`.
 fn err(e: windows::core::Error) -> io::Error {
-    io::Error::other(e)
+    let c = e.code().0 as u32;
+    if c >> 16 == 0x8007 {
+        io::Error::from_raw_os_error((c & 0xFFFF) as i32)
+    } else {
+        io::Error::other(e)
+    }
 }
 
-/// Best effort: assigning another SID as owner needs SeRestorePrivilege (SYSTEM has it enabled;
-/// an elevated admin has it disabled). SeTakeOwnership/SeSecurity cover taking over a foreign dir.
+/// Best effort: assigning another SID as owner needs SeRestorePrivilege and opening foreign
+/// directories needs SeBackupPrivilege (SYSTEM has both enabled; an elevated admin has them off).
 fn enable_privileges() {
     let mut token = HANDLE::default();
-    // SAFETY: valid out pointer; the token is closed below.
+    // SAFETY: valid out pointer; closed below.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token) }
         .is_err()
     {
         return;
     }
-    for name in [w!("SeRestorePrivilege"), w!("SeTakeOwnershipPrivilege")] {
+    for name in [
+        w!("SeRestorePrivilege"),
+        w!("SeBackupPrivilege"),
+        w!("SeTakeOwnershipPrivilege"),
+    ] {
         let mut luid = LUID::default();
         // SAFETY: literal NUL-terminated name, valid out pointer.
         if unsafe { LookupPrivilegeValueW(PCWSTR::null(), name, &mut luid) }.is_err() {
@@ -62,35 +80,114 @@ fn enable_privileges() {
     }
     // SAFETY: token opened above.
     unsafe {
-        let _ = windows::Win32::Foundation::CloseHandle(token);
+        let _ = CloseHandle(token);
     }
 }
 
 struct Sd(PSECURITY_DESCRIPTOR);
 impl Drop for Sd {
     fn drop(&mut self) {
-        // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW with LocalAlloc.
+        // SAFETY: LocalAlloc'd by the Convert*/Get*SecurityInfo call that produced it.
         unsafe {
             let _ = LocalFree(Some(HLOCAL(self.0.0)));
         }
     }
 }
 
-fn is_reparse(dir: &Path) -> io::Result<Option<bool>> {
-    // symlink_metadata opens with FILE_FLAG_OPEN_REPARSE_POINT: a junction/symlink is reported, not followed.
-    match std::fs::symlink_metadata(dir) {
-        Ok(m) => Ok(Some(
-            m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0,
-        )),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+struct Handle(HANDLE);
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: we own the handle.
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
     }
 }
 
-/// Make `dir` exist, owned by SYSTEM, readable only by SYSTEM + Administrators.
-/// Refuses (Err) a directory that is a reparse point (junction / symlink).
-pub fn secure_state_dir(dir: &Path) -> io::Result<()> {
-    enable_privileges();
+/// Open the directory itself (a reparse point is opened, not followed).
+fn open_dir(dir: &Path) -> io::Result<Handle> {
+    let path = wide(dir);
+    // SAFETY: NUL-terminated path; no security attributes.
+    unsafe {
+        CreateFileW(
+            PCWSTR(path.as_ptr()),
+            READ_CONTROL.0 | WRITE_DAC.0 | WRITE_OWNER.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    }
+    .map(Handle)
+    .map_err(err)
+}
+
+/// Security descriptor of an open handle plus pointers into it.
+struct Info {
+    sd: Sd,
+    owner: PSID,
+    dacl: *mut ACL,
+}
+
+fn security_info(h: &Handle) -> io::Result<Info> {
+    let mut owner = PSID::default();
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: live handle, valid out pointers; the descriptor is freed by `Sd`.
+    let rc = unsafe {
+        GetSecurityInfo(
+            h.0,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            Some(&mut dacl),
+            None,
+            Some(&mut sd),
+        )
+    };
+    if rc.0 != 0 {
+        return Err(io::Error::from_raw_os_error(rc.0 as i32));
+    }
+    Ok(Info {
+        sd: Sd(sd),
+        owner,
+        dacl,
+    })
+}
+
+fn owner_trusted(owner: PSID) -> bool {
+    // SAFETY: `owner` points into a live descriptor.
+    unsafe {
+        IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
+            || IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
+    }
+}
+
+/// Real directory (not a reparse point) with a trusted owner, judged on the open handle.
+fn trusted(h: &Handle) -> io::Result<bool> {
+    let mut fi = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: live handle, valid out pointer.
+    unsafe { GetFileInformationByHandle(h.0, &mut fi) }.map_err(err)?;
+    let a = fi.dwFileAttributes;
+    if a & FILE_ATTRIBUTE_DIRECTORY == 0 || a & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Ok(false);
+    }
+    Ok(owner_trusted(security_info(h)?.owner))
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Create `dir` with the final owner + DACL in one call. An existing entry is an error (never adopted).
+fn create_fresh(dir: &Path) -> io::Result<()> {
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: SDDL is a valid literal; `sd` receives a LocalAlloc'd descriptor owned by `Sd`.
     unsafe {
@@ -98,81 +195,70 @@ pub fn secure_state_dir(dir: &Path) -> io::Result<()> {
     }
     .map_err(err)?;
     let sd = Sd(sd);
-    let path = wide(dir);
-    match is_reparse(dir)? {
-        Some(true) => {
-            return Err(io::Error::other(format!(
-                "{} is a reparse point; refusing to use it",
-                dir.display()
-            )));
-        }
-        Some(false) => {}
-        None => {
-            if let Some(parent) = dir.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let sa = SECURITY_ATTRIBUTES {
-                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: sd.0.0,
-                bInheritHandle: false.into(),
-            };
-            // SAFETY: NUL-terminated path; `sa` points at the live descriptor.
-            match unsafe { CreateDirectoryW(PCWSTR(path.as_ptr()), Some(&sa)) } {
-                Ok(()) => return Ok(()),
-                Err(e) if e.code() == ERROR_ALREADY_EXISTS.to_hresult() => {
-                    // lost a race with someone else creating it: take it over below, re-checking first
-                    if is_reparse(dir)? != Some(false) {
-                        return Err(io::Error::other(format!(
-                            "{} changed while securing",
-                            dir.display()
-                        )));
-                    }
-                }
-                Err(e) => return Err(err(e)),
-            }
-        }
-    }
-    let mut present = false.into();
-    let mut dacl: *mut ACL = std::ptr::null_mut();
-    let mut defaulted = false.into();
-    // SAFETY: valid descriptor and out params.
-    unsafe { GetSecurityDescriptorDacl(sd.0, &mut present, &mut dacl, &mut defaulted) }
-        .map_err(err)?;
-    let mut owner = PSID::default();
-    // SAFETY: valid descriptor and out params; `owner` points into the descriptor.
-    unsafe { GetSecurityDescriptorOwner(sd.0, &mut owner, &mut defaulted) }.map_err(err)?;
-    let info = OWNER_SECURITY_INFORMATION
-        | DACL_SECURITY_INFORMATION
-        | PROTECTED_DACL_SECURITY_INFORMATION;
-    // SAFETY: NUL-terminated path; owner/dacl point into `sd`, alive until the end of the function.
-    let rc = unsafe {
-        SetNamedSecurityInfoW(
-            PCWSTR(path.as_ptr()),
-            SE_FILE_OBJECT,
-            info,
-            Some(owner),
-            None,
-            Some(dacl),
-            None,
-        )
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0.0,
+        bInheritHandle: false.into(),
     };
-    if rc.0 != 0 {
-        return Err(io::Error::from_raw_os_error(rc.0 as i32));
+    let path = wide(dir);
+    // SAFETY: NUL-terminated path; `sa` points at the live descriptor.
+    unsafe { CreateDirectoryW(PCWSTR(path.as_ptr()), Some(&sa)) }.map_err(|e| {
+        if e.code() == ERROR_ALREADY_EXISTS.to_hresult() {
+            io::Error::other(format!(
+                "{} appeared while securing it; refusing to adopt",
+                dir.display()
+            ))
+        } else {
+            err(e)
+        }
+    })
+}
+
+fn move_aside(dir: &Path) -> io::Result<PathBuf> {
+    let mut name = dir.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".untrusted-{}", now_unix()));
+    let to = dir.with_file_name(name);
+    let (from, dest) = (wide(dir), wide(&to));
+    // SAFETY: NUL-terminated paths. MoveFileEx renames a junction/symlink itself, never its target.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(dest.as_ptr()),
+            windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0),
+        )
     }
-    // Existing children may carry a planted DACL/owner: reset them to inherit from the directory.
-    // SAFETY: as above; no progress callback.
+    .map_err(err)?;
+    Ok(to)
+}
+
+/// Owner + protected DACL from the SDDL, applied through `h`.
+fn apply(h: &Handle) -> io::Result<()> {
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: valid literal and out pointer.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(SDDL, SDDL_REVISION_1, &mut sd, None)
+    }
+    .map_err(err)?;
+    let sd = Sd(sd);
+    let (mut present, mut defaulted) = (false.into(), false.into());
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut owner = PSID::default();
+    // SAFETY: valid descriptor and out params; results point into `sd`, alive for this function.
+    unsafe {
+        GetSecurityDescriptorDacl(sd.0, &mut present, &mut dacl, &mut defaulted).map_err(err)?;
+        GetSecurityDescriptorOwner(sd.0, &mut owner, &mut defaulted).map_err(err)?;
+    }
+    // SAFETY: live handle opened with WRITE_DAC|WRITE_OWNER; pointers into `sd`.
     let rc = unsafe {
-        TreeResetNamedSecurityInfoW(
-            PCWSTR(path.as_ptr()),
+        SetSecurityInfo(
+            h.0,
             SE_FILE_OBJECT,
-            info,
+            OWNER_SECURITY_INFORMATION
+                | DACL_SECURITY_INFORMATION
+                | PROTECTED_DACL_SECURITY_INFORMATION,
             Some(owner),
             None,
             Some(dacl),
-            None,
-            false,
-            None,
-            PROG_INVOKE_SETTING(ProgressInvokeNever.0),
             None,
         )
     };
@@ -182,54 +268,101 @@ pub fn secure_state_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Re-open and check: real directory, owner SYSTEM, DACL protected.
+fn verify(dir: &Path) -> io::Result<()> {
+    let h = open_dir(dir)?;
+    let info = security_info(&h)?;
+    let mut control = 0u16;
+    let mut rev = 0u32;
+    // SAFETY: descriptor from `security_info`.
+    unsafe { GetSecurityDescriptorControl(info.sd.0, &mut control, &mut rev) }.map_err(err)?;
+    // SAFETY: `owner` points into the descriptor.
+    let system = unsafe { IsWellKnownSid(info.owner, WinLocalSystemSid) }.as_bool();
+    if !trusted(&h)? || !system || control & SE_DACL_PROTECTED.0 == 0 || info.dacl.is_null() {
+        return Err(io::Error::other(format!(
+            "{} is not secured as expected",
+            dir.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Make `dir` exist, owned by SYSTEM, readable only by SYSTEM + Administrators.
+/// Anything untrusted already at that path is moved aside to `<dir>.untrusted-<ts>`.
+pub fn secure_state_dir(dir: &Path) -> io::Result<()> {
+    enable_privileges();
+    match open_dir(dir) {
+        Ok(h) => {
+            if trusted(&h)? {
+                apply(&h)?;
+            } else {
+                drop(h);
+                let to = move_aside(dir)?;
+                tracing::warn!(
+                    "{} was not trusted; moved to {}",
+                    dir.display(),
+                    to.display()
+                );
+                create_fresh(dir)?;
+            }
+        }
+        Err(e) if e.raw_os_error() == Some(2) || e.raw_os_error() == Some(3) => create_fresh(dir)?,
+        Err(e) if e.raw_os_error() == Some(5) => {
+            // cannot even open it with these rights: someone else controls it
+            let to = move_aside(dir)?;
+            tracing::warn!(
+                "{} was not accessible; moved to {}",
+                dir.display(),
+                to.display()
+            );
+            create_fresh(dir)?;
+        }
+        Err(e) => return Err(e),
+    }
+    verify(dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Security::Authorization::GetNamedSecurityInfoW;
-    use windows::Win32::Security::{
-        ACL_SIZE_INFORMATION, AclSizeInformation, GetAclInformation, GetSecurityDescriptorControl,
-        IsWellKnownSid, SE_DACL_PROTECTED, WinLocalSystemSid,
-    };
+    use windows::Win32::Security::Authorization::{ConvertStringSidToSidW, SetNamedSecurityInfoW};
+    use windows::Win32::Security::{ACL_SIZE_INFORMATION, AclSizeInformation, GetAclInformation};
 
     /// (protected, ace_count, owner_is_system)
     fn read_back(dir: &Path) -> (bool, u32, bool) {
-        let path = wide(dir);
-        let mut dacl: *mut ACL = std::ptr::null_mut();
-        let mut owner = PSID::default();
-        let mut sd = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: valid NUL-terminated path; out pointers are valid locals; `sd` freed by `Sd`.
-        let rc = unsafe {
-            GetNamedSecurityInfoW(
-                PCWSTR(path.as_ptr()),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION,
-                Some(&mut owner),
-                None,
-                Some(&mut dacl),
-                None,
-                &mut sd,
-            )
-        };
-        assert_eq!(rc.0, 0);
-        let _guard = Sd(sd);
+        let h = open_dir(dir).unwrap();
+        let info = security_info(&h).unwrap();
         let mut control = 0u16;
         let mut rev = 0u32;
-        // SAFETY: `sd` valid from the call above.
-        unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut rev) }.unwrap();
-        let mut info = ACL_SIZE_INFORMATION::default();
-        // SAFETY: `dacl` points into `sd`; `info` is a correctly sized out buffer.
+        // SAFETY: descriptor from `security_info`.
+        unsafe { GetSecurityDescriptorControl(info.sd.0, &mut control, &mut rev) }.unwrap();
+        let mut ai = ACL_SIZE_INFORMATION::default();
+        // SAFETY: `dacl` points into the descriptor; `ai` is a correctly sized out buffer.
         unsafe {
             GetAclInformation(
-                dacl,
-                (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
+                info.dacl,
+                (&mut ai as *mut ACL_SIZE_INFORMATION).cast(),
                 std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
                 AclSizeInformation,
             )
         }
         .unwrap();
-        // SAFETY: `owner` points into `sd`.
-        let sys = unsafe { IsWellKnownSid(owner, WinLocalSystemSid) }.as_bool();
-        (control & SE_DACL_PROTECTED.0 != 0, info.AceCount, sys)
+        // SAFETY: owner points into the descriptor.
+        let sys = unsafe { IsWellKnownSid(info.owner, WinLocalSystemSid) }.as_bool();
+        (control & SE_DACL_PROTECTED.0 != 0, ai.AceCount, sys)
+    }
+
+    fn untrusted_siblings(parent: &Path, name: &str) -> Vec<PathBuf> {
+        std::fs::read_dir(parent)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(&format!("{name}.untrusted-"))
+            })
+            .collect()
     }
 
     #[test]
@@ -238,26 +371,52 @@ mod tests {
         let dir = tmp.path().join("state").join("nested");
         secure_state_dir(&dir).unwrap();
         assert_eq!(read_back(&dir), (true, 2, true));
+        secure_state_dir(&dir).unwrap(); // idempotent on our own dir
+        assert_eq!(read_back(&dir), (true, 2, true));
+        assert!(untrusted_siblings(dir.parent().unwrap(), "nested").is_empty());
     }
 
+    /// Run elevated: `cargo test -p styx-win -- --ignored` in an Administrator shell.
     #[test]
-    fn existing_dir_and_children_are_taken_over() {
+    #[ignore = "needs an elevated shell (SeRestorePrivilege) to give the dir a user owner"]
+    fn user_owned_dir_is_moved_aside() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("pre");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("planted.txt"), "x").unwrap();
+        enable_privileges();
+        let mut users = PSID::default();
+        // SAFETY: literal SID string, valid out pointer (leaked: test only).
+        unsafe { ConvertStringSidToSidW(w!("S-1-5-32-545"), &mut users) }.unwrap();
+        let path = wide(&dir);
+        // SAFETY: valid path; `users` is a valid SID.
+        let rc = unsafe {
+            SetNamedSecurityInfoW(
+                PCWSTR(path.as_ptr()),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                Some(users),
+                None,
+                None,
+                None,
+            )
+        };
+        assert_eq!(rc.0, 0, "could not make the dir user-owned (not elevated?)");
         secure_state_dir(&dir).unwrap();
         assert_eq!(read_back(&dir), (true, 2, true));
-        let (protected, _, owner_sys) = read_back(&dir.join("planted.txt"));
-        assert!(!protected, "children inherit instead of being protected");
-        assert!(owner_sys, "child owner reset to SYSTEM");
+        assert!(!dir.join("planted.txt").exists());
+        let moved = untrusted_siblings(tmp.path(), "pre");
+        assert_eq!(moved.len(), 1);
+        assert!(moved[0].join("planted.txt").exists());
     }
 
     #[test]
-    fn junction_is_refused() {
+    fn junction_is_moved_aside_not_followed() {
         let tmp = tempfile::tempdir().unwrap();
         let target = tmp.path().join("target");
         std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("keep.txt"), "k").unwrap();
+        let before = read_back(&target);
         let link = tmp.path().join("link");
         let st = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
@@ -266,7 +425,27 @@ mod tests {
             .output()
             .unwrap();
         assert!(st.status.success(), "mklink failed");
-        let e = secure_state_dir(&link).unwrap_err();
-        assert!(e.to_string().contains("reparse point"), "{e}");
+        secure_state_dir(&link).unwrap();
+        assert_eq!(read_back(&link), (true, 2, true));
+        assert!(
+            !std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            read_back(&target),
+            before,
+            "junction target ACL must be untouched"
+        );
+        assert!(target.join("keep.txt").exists());
+        let moved = untrusted_siblings(tmp.path(), "link");
+        assert_eq!(moved.len(), 1);
+        assert!(
+            std::fs::symlink_metadata(&moved[0])
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }
