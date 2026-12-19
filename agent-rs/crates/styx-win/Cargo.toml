@@ -1,0 +1,27 @@
+[package]
+name = "styx-win"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+styx-core = { version = "0.1.0", path = "../styx-core" }
+tracing = "0.1.45"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

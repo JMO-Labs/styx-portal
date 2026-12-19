@@ -31,7 +31,9 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     std::fs::rename(write_tmp(path, data, false)?, path)
 }
 
-/// Like [`write_atomic`] but the file is owner-only (0600) on unix.
+/// Like [`write_atomic`] but the file is owner-only (0600) on unix. On Windows there is no
+/// per-file mode: privacy comes from the protected DACL on the state directory
+/// (`styx_win::acl::secure_state_dir`), which new files inherit.
 pub fn write_atomic_private(path: &Path, data: &[u8]) -> io::Result<()> {
     std::fs::rename(write_tmp(path, data, true)?, path)
 }

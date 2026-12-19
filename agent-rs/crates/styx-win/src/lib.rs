@@ -1,0 +1,12 @@
+//! Windows `Platform` for `styx-agent`. The Win32 modules are `cfg(windows)`; `fmt` is plain
+//! logic so it is unit-tested on every OS and the crate compiles to (almost) nothing elsewhere.
+pub mod fmt;
+
+#[cfg(windows)]
+pub mod acl;
+#[cfg(windows)]
+pub mod host;
+#[cfg(windows)]
+mod platform;
+#[cfg(windows)]
+pub use platform::WinPlatform;

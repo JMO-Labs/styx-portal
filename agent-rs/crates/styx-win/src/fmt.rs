@@ -1,0 +1,112 @@
+//! Pure formatting/decision helpers (no Win32), kept portable so they are tested on Linux CI too.
+use serde_json::{Value, json};
+
+pub const NVIDIA: u32 = 0x10DE;
+pub const AMD: u32 = 0x1002;
+pub const INTEL: u32 = 0x8086;
+
+/// Windows 11 still reports `ProductName` "Windows 10 …" in the registry; builds >= 22000 are 11.
+pub fn product_name(registry_name: &str, build: u32) -> String {
+    if build >= 22000 {
+        registry_name.replacen("Windows 10", "Windows 11", 1)
+    } else {
+        registry_name.to_string()
+    }
+}
+
+/// `"Windows 11 Pro 24H2 (build 26300.1)"`; the display version is skipped when absent.
+pub fn pretty_name(product: &str, display_version: &str, build: u32, ubr: u32) -> String {
+    let mid = if display_version.is_empty() {
+        String::new()
+    } else {
+        format!(" {display_version}")
+    };
+    format!("{product}{mid} (build {build}.{ubr})")
+}
+
+pub fn vendor_name(vendor_id: u32) -> &'static str {
+    match vendor_id {
+        NVIDIA => "nvidia",
+        AMD => "amd",
+        INTEL => "intel",
+        _ => "other",
+    }
+}
+
+pub struct Gpu {
+    pub name: String,
+    pub vendor_id: u32,
+    pub vram_mb: u64,
+}
+
+/// Same top-level `vendor`/`model` keys the Linux enroll sends (first GPU), plus the full list.
+pub fn gpu_json(gpus: &[Gpu]) -> Value {
+    let list: Vec<Value> = gpus
+        .iter()
+        .map(|g| {
+            json!({"name": g.name, "vendor_id": format!("0x{:04x}", g.vendor_id),
+                   "vram_mb": g.vram_mb})
+        })
+        .collect();
+    let (vendor, model) = gpus.first().map_or(("unknown", ""), |g| {
+        (vendor_name(g.vendor_id), g.name.as_str())
+    });
+    json!({"vendor": vendor, "model": model, "gpus": list})
+}
+
+/// An NVIDIA adapter means NVENC; the engine demotes whatever the card cannot do.
+pub fn encoders_for(gpus: &[Gpu]) -> Vec<String> {
+    if gpus.iter().any(|g| g.vendor_id == NVIDIA) {
+        ["av1enc", "h265enc", "h264enc"].map(String::from).to_vec()
+    } else {
+        vec![]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn win11_detected_by_build() {
+        assert_eq!(product_name("Windows 10 Pro", 26100), "Windows 11 Pro");
+        assert_eq!(product_name("Windows 10 Pro", 19045), "Windows 10 Pro");
+        assert_eq!(product_name("Windows 11 Pro", 26100), "Windows 11 Pro");
+    }
+
+    #[test]
+    fn pretty() {
+        assert_eq!(
+            pretty_name("Windows 11 Pro", "24H2", 26300, 1),
+            "Windows 11 Pro 24H2 (build 26300.1)"
+        );
+        assert_eq!(
+            pretty_name("Windows 10 Pro", "", 17763, 5),
+            "Windows 10 Pro (build 17763.5)"
+        );
+    }
+
+    #[test]
+    fn gpu_shape_and_encoders() {
+        let g = [Gpu {
+            name: "NVIDIA RTX".into(),
+            vendor_id: NVIDIA,
+            vram_mb: 8192,
+        }];
+        let j = gpu_json(&g);
+        assert_eq!(j["vendor"], "nvidia");
+        assert_eq!(j["model"], "NVIDIA RTX");
+        assert_eq!(j["gpus"][0]["vendor_id"], "0x10de");
+        assert_eq!(encoders_for(&g), ["av1enc", "h265enc", "h264enc"]);
+        let none = gpu_json(&[]);
+        assert_eq!(none["vendor"], "unknown");
+        assert!(
+            encoders_for(&[Gpu {
+                name: "x".into(),
+                vendor_id: AMD,
+                vram_mb: 1
+            }])
+            .is_empty()
+        );
+    }
+}

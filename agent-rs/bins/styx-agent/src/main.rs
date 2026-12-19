@@ -15,12 +15,12 @@ use tokio_util::sync::CancellationToken;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str = "usage: styx-agent run|status|update [--config <path>]";
 
-/// The platform this binary drives. Windows gets its own in P1c.
+/// The platform this binary drives: the real Windows one, or the Linux dev stand-in.
 fn platform() -> Option<Arc<dyn Platform>> {
     #[cfg(not(windows))]
     return Some(Arc::new(dev_platform::DevPlatform::default()));
     #[cfg(windows)]
-    return None;
+    return Some(Arc::new(styx_win::WinPlatform::default()));
 }
 
 /// `--flag value` from the argument list.
@@ -74,6 +74,12 @@ fn run(path: PathBuf, platform: Arc<dyn Platform>) -> ExitCode {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+    if let Ok(cfg) = Config::load(&path)
+        && !cfg.install_dir.as_os_str().is_empty()
+        && let Err(e) = platform.secure_state_dir(&cfg.install_dir)
+    {
+        tracing::warn!("cannot secure state dir {}: {e}", cfg.install_dir.display());
+    }
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
