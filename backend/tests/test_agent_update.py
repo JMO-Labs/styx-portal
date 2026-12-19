@@ -262,3 +262,21 @@ async def test_update_manifest_route_uses_caller_platform(client, session, tmp_p
     r = await client.get("/api/agent/update-manifest", headers=_auth("w"))
     assert r.status_code == 200
     assert [f["remote"] for f in r.json()["files"]] == ["styx-agent-0.1.2-x64.msi"]
+
+
+@pytest.mark.asyncio
+async def test_retry_after_rollback_is_not_cleared_by_the_stale_report(client, session):
+    """A re-request after a rollback survives the agent's old report for the same target."""
+    import time
+    from datetime import datetime, timezone
+    ws = await _ws(session, update_target=LATEST, update_state="requested",
+                   update_at=datetime.now(timezone.utc))
+    stale = {"state": "rolled_back", "from": "0.9.31", "to": LATEST, "error": "x",
+             "at": time.time() - 600}
+    assert (await _hb(client, health={"update": stale}))["update"] == {"version": LATEST}
+    await session.refresh(ws)
+    assert ws.update_state == "requested"
+    fresh = {**stale, "state": "updating", "at": time.time() + 1}
+    await _hb(client, health={"update": fresh})
+    await session.refresh(ws)
+    assert ws.update_state == "updating"

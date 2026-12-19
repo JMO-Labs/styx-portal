@@ -141,6 +141,12 @@ def _apply_update_report(ws: Workstation, rep) -> None:
     state = rep.get("state")
     if state not in ("updating", "ok", "rolled_back", "failed"):
         return
+    # A retry re-requests the same target: the agent's report of the last try predates it.
+    at = rep.get("at")
+    if ws.update_state == "requested" and ws.update_at and isinstance(at, (int, float)):
+        asked = ws.update_at if ws.update_at.tzinfo else ws.update_at.replace(tzinfo=timezone.utc)
+        if at < asked.timestamp():
+            return
     err = rep.get("error")
     ws.update_state = state
     ws.update_error = str(err)[:500] if err else None
