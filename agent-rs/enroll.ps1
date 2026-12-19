@@ -101,6 +101,24 @@ function Winget-Install($id) {
 }
 Winget-Install 'ViGEm.ViGEmBus'
 Winget-Install 'Parsec.ParsecVDD'
+# Browser microphone: Windows has no virtual mic, the engine plays the voice into VB-Audio's
+# cable and apps record "CABLE Output". Not on winget: vendor zip, pinned by sha256.
+function Install-VbCable {
+    if (Get-PnpDevice -FriendlyName 'VB-Audio Virtual Cable' -ErrorAction SilentlyContinue | Where-Object Status -eq 'OK') { Note 'VB-Cable present'; return }
+    $zip = Join-Path $dir 'vbcable.zip'
+    & curl.exe -sSfL --proto '=https' -o $zip 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip'
+    if ($LASTEXITCODE -ne 0) { Note 'WARNING (E03): VB-Cable download failed; the browser microphone will not reach apps.'; return }
+    if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne 'B950E39F01AF1D04EA623C8F6D8EB9B6EA5C477C637295FABF20631C85116BFB') {
+        Note 'WARNING (E03): VB-Cable package changed upstream (sha256); not installed.'; return
+    }
+    Expand-Archive -Force $zip (Join-Path $dir 'vbcable')
+    $setup = Join-Path $dir 'vbcable\VBCABLE_Setup_x64.exe'
+    $sig = Get-AuthenticodeSignature $setup
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'BUREL VINCENT') { Note 'WARNING (E03): VB-Cable installer signature invalid; not installed.'; return }
+    $p = Start-Process -Wait -PassThru $setup -ArgumentList '-i', '-h'
+    if ($p.ExitCode -ne 0) { Note "WARNING (E03): VB-Cable setup exited $($p.ExitCode)." } else { Note 'VB-Cable installed (microphone)' }
+}
+Install-VbCable
 
 Step 6 'Installing the agent (E07)'
 $log = Join-Path $dir 'msi.log'

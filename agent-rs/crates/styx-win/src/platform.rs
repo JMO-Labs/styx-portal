@@ -35,6 +35,19 @@ fn install_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
+/// Windows ships gamepads (ViGEmBus) and the microphone (into the VB-Audio Virtual Cable,
+/// installed by enroll): the shared spec locks both off for Linux, where they are not wired yet.
+/// Gamepads are on; the microphone stays the viewer's toggle, off until they turn it on.
+fn unlock_devices(args: &mut [String]) {
+    for a in args {
+        match a.as_str() {
+            "--microphone-enabled=false|locked" => *a = "--microphone-enabled=false".into(),
+            "--gamepad-enabled=false|locked" => *a = "--gamepad-enabled=true".into(),
+            _ => {}
+        }
+    }
+}
+
 impl Platform for WinPlatform {
     fn platform(&self) -> &'static str {
         "windows"
@@ -59,6 +72,7 @@ impl Platform for WinPlatform {
             .map(PathBuf::from)
             .unwrap_or_else(|| install_dir().join("engine").join("selkies.exe"));
         spec.env.insert("SELKIES_WIN_CAPTURE".into(), "auto".into());
+        unlock_devices(&mut spec.args);
     }
     fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>> {
         Ok(Box::new(launch::spawn_in_console(spec, log)?))
@@ -151,5 +165,28 @@ impl Platform for WinPlatform {
             .unwrap()
             .as_mut()
             .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn microphone_and_gamepad_are_unlocked_and_the_rest_stay_locked() {
+        let mut args: Vec<String> = [
+            "--microphone-enabled=false|locked",
+            "--gamepad-enabled=false|locked",
+            "--webcam-enabled=false|locked",
+        ]
+        .map(String::from)
+        .into();
+        super::unlock_devices(&mut args);
+        assert_eq!(
+            args,
+            [
+                "--microphone-enabled=false",
+                "--gamepad-enabled=true",
+                "--webcam-enabled=false|locked"
+            ]
+        );
     }
 }

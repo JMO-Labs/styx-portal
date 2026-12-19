@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Five patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Six patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 
@@ -15,6 +15,7 @@ PR #758 streams the user's desktop through Windows.Graphics.Capture (WGC). WGC r
 | `0003` Win32 clipboard monitor | The Win32 monitor's `alive` flag was set by its own thread after spawn, so the loop saw it dead and respawned it. It is set at construction now. On Windows the xclip fallback is gone, and an unavailable clipboard (secure desktop, busy) logs one warning and retries quietly. | Yes: a bug fix, independent. |
 | `0004` Parsec virtual display | `is_dynamic_output` and the display agent also accept the Parsec Virtual Display adapter (`Root\Parsec\VDA`, or a description containing "Parsec Virtual Display"). Parsec offers many standard modes; custom ones come from `HKLM\SOFTWARE\Parsec\vdd` (not written by Selkies). | Optional. |
 | `0005` browser resize reaches virtual displays | `win32_display::outputs()` and the adapter lookup walked only 16 `EnumDisplayDevices` indices. The Parsec driver registers up to 16 detached `\\.\DISPLAYn` devices first, so the Virtual Display Driver output (and the primary) were never seen and a browser resize silently kept the old mode. Walk 256. `fit_mode` now picks the advertised mode nearest the request in log space (`ln(w/W)^2 + ln(h/H)^2`) instead of the largest that fits (which gave 800x600 for a 1280x800 window). | Yes, with 0004. |
+| `0006` microphone into VB-Cable | Windows has no virtual microphone, so the client's voice played on the host's default speakers and no app could record it. When no `audio_device_name` is set and the VB-Audio Virtual Cable is installed and is not the default render endpoint, pcmflux plays into the cable and apps record `CABLE Output`. The default-endpoint check stops the voice from being looped back into the stream by desktop-audio capture. Without the cable nothing changes. | Yes. |
 
 ## Verification (Windows 11 build 26300 VM, software x264 on WARP, selkies run as SYSTEM in session 1 through PsExec `-s -i 1`)
 
