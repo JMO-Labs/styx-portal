@@ -17,8 +17,8 @@ pub struct PortalClient {
 }
 
 impl PortalClient {
-    /// `server_cert`: PEM of the pinned portal cert. When given it is the only trust
-    /// anchor (chain and expiry still verified, hostname not). An empty `token`
+    /// `server_cert`: PEM of the pinned portal cert. When given, only that exact leaf
+    /// certificate is accepted (validity dates checked, hostname not). An empty `token`
     /// sends no `Authorization` header (pre-enrollment calls).
     pub fn new(server: &str, token: &str, server_cert: Option<&Path>) -> Result<Self, PortalError> {
         let mut b = reqwest::Client::builder()
@@ -27,11 +27,8 @@ impl PortalClient {
             .redirect(reqwest::redirect::Policy::limited(10));
         if let Some(path) = server_cert {
             let pem = std::fs::read(path)?;
-            let cert = reqwest::Certificate::from_pem(&pem)
-                .map_err(|e| PortalError::Tls(e.to_string()))?;
-            b = b
-                .tls_certs_only([cert])
-                .tls_danger_accept_invalid_hostnames(true);
+            let tls = super::pin::pinned_client_config(&pem).map_err(PortalError::Tls)?;
+            b = b.use_preconfigured_tls(tls);
         }
         Ok(Self {
             http: b.build()?,

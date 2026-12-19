@@ -1,6 +1,7 @@
 //! Portal API client, TLS pinning and enrollment helpers (contract §2).
 pub mod client;
 pub mod enroll;
+pub mod pin;
 pub mod types;
 
 pub use client::PortalClient;

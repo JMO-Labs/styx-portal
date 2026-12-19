@@ -199,3 +199,48 @@ async fn register_sends_platform() {
     assert_eq!(b["hostname"], "fakehost");
     assert_eq!(b["port"], 8443);
 }
+
+fn params(names: &[&str]) -> rcgen::CertificateParams {
+    rcgen::CertificateParams::new(names.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
+}
+
+#[tokio::test]
+async fn leaf_signed_by_pinned_ca_rejected() {
+    use rcgen::{BasicConstraints, IsCa, KeyPair};
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = params(&["pinned-ca"]);
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let leaf_key = KeyPair::generate().unwrap();
+    let issuer = rcgen::Issuer::new(ca_params, ca_key);
+    let leaf = params(&["portal.invalid"])
+        .signed_by(&leaf_key, &issuer)
+        .unwrap();
+    let portal = support::start_tls_with(leaf.pem(), leaf_key.serialize_pem()).await;
+    portal.state.set_json("/api/agent/heartbeat", HB_OK);
+    let d = tempfile::tempdir().unwrap();
+    let pem = write_pem(&d, "ca.pem", &ca.pem());
+    let c = PortalClient::new(&portal.url("https"), "t", Some(&pem)).unwrap();
+    assert!(matches!(
+        c.heartbeat(&hb()).await,
+        Err(PortalError::Http(_))
+    ));
+}
+
+#[tokio::test]
+async fn expired_pinned_cert_rejected() {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let mut p = params(&["portal.invalid"]);
+    p.not_before = rcgen::date_time_ymd(2000, 1, 1);
+    p.not_after = rcgen::date_time_ymd(2001, 1, 1);
+    let cert = p.self_signed(&key).unwrap();
+    let portal = support::start_tls_with(cert.pem(), key.serialize_pem()).await;
+    portal.state.set_json("/api/agent/heartbeat", HB_OK);
+    let d = tempfile::tempdir().unwrap();
+    let pem = write_pem(&d, "old.pem", &cert.pem());
+    let c = PortalClient::new(&portal.url("https"), "t", Some(&pem)).unwrap();
+    assert!(matches!(
+        c.heartbeat(&hb()).await,
+        Err(PortalError::Http(_))
+    ));
+}
