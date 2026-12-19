@@ -290,13 +290,13 @@ def test_get_latest_agent_version_parses_served_file(tmp_path):
     from app.services.workstations import get_latest_agent_version, _version_cache
     _version_cache.clear()
     (tmp_path / "styx_agent.py").write_text('X = 1\nAGENT_VERSION = "0.9.3"\nY = 2\n')
-    assert get_latest_agent_version(str(tmp_path)) == "0.9.3"
+    assert get_latest_agent_version(agent_dir=str(tmp_path)) == "0.9.3"
 
 
 def test_get_latest_agent_version_missing_file_returns_empty(tmp_path):
     from app.services.workstations import get_latest_agent_version, _version_cache
     _version_cache.clear()
-    assert get_latest_agent_version(str(tmp_path / "nope")) == ""
+    assert get_latest_agent_version(agent_dir=str(tmp_path / "nope")) == ""
 
 
 @pytest.mark.asyncio
@@ -304,7 +304,7 @@ async def test_list_marks_outdated_agents(admin_client, session, monkeypatch):
     import app.routers.workstations as wr
     from app.models import User, Workstation
     from sqlmodel import select
-    monkeypatch.setattr(wr, "get_latest_agent_version", lambda: "0.4.2")
+    monkeypatch.setattr(wr, "get_latest_agent_version", lambda *a, **k: "0.4.2")
     admin = (await session.exec(select(User).where(User.role == "admin"))).first()
     for sub, ver in [("a", "0.4.1"), ("b", "0.4.2"), ("c", "")]:
         session.add(Workstation(name=sub, subdomain=sub, hostname=sub,
@@ -342,7 +342,7 @@ async def test_update_command_endpoint(admin_client, session, monkeypatch):
     import app.routers.workstations as wr
     from app.models import User, Workstation
     from sqlmodel import select
-    monkeypatch.setattr(wr, "get_latest_agent_version", lambda: "0.4.2")
+    monkeypatch.setattr(wr, "get_latest_agent_version", lambda *a, **k: "0.4.2")
     admin = (await session.exec(select(User).where(User.role == "admin"))).first()
     ws = Workstation(name="u", subdomain="u", hostname="u", status="online",
                      agent_version="0.4.1", created_by=admin.id)
@@ -420,3 +420,64 @@ async def test_webrtc_signaling_records_occupant(client, session):
     assert r.status_code == 200
     await session.refresh(ws)
     assert ws.occupied_by == user.id
+
+
+def test_windows_enroll_command_with_pin():
+    # Verified on Windows 11 / PowerShell 5.1: curl.exe (Schannel) honours --pinnedpubkey,
+    # a scriptblock ServerCertificateValidationCallback cannot run (no runspace on that thread).
+    from app.services.workstations import build_enroll_command
+    cmd = build_enroll_command("T", "https://10.0.0.5", ca_pin="sha256:ab",
+                               pubkey_pin="sha256//PK=", platform="windows")
+    assert cmd == (
+        "curl.exe -fsSL --pinnedpubkey 'sha256//PK=' -k "
+        "https://10.0.0.5/api/enroll/script.ps1 -o \"$env:TEMP\\styx-enroll.ps1\"; "
+        "if ($LASTEXITCODE -eq 0) { & powershell -NoProfile -ExecutionPolicy Bypass "
+        "-File \"$env:TEMP\\styx-enroll.ps1\" -Server https://10.0.0.5 -Token T "
+        "-CaPin sha256:ab }")
+
+
+def test_windows_enroll_command_public_no_pin():
+    from app.services.workstations import build_enroll_command
+    cmd = build_enroll_command("T", "https://styx.example.com", platform="windows")
+    assert cmd.startswith("curl.exe -fsSL https://styx.example.com/api/enroll/script.ps1 ")
+    assert "--pinnedpubkey" not in cmd and " -k " not in cmd and "-CaPin" not in cmd
+    assert "-Token T }" in cmd
+
+
+def test_windows_update_command():
+    from app.services.workstations import build_update_command
+    cmd = build_update_command("https://10.0.0.5", ca_pin="sha256:ab",
+                               pubkey_pin="sha256//PK=", platform="windows")
+    assert "-Upgrade -Server https://10.0.0.5 -CaPin sha256:ab }" in cmd and "-Token" not in cmd
+    assert "--pinnedpubkey 'sha256//PK=' -k" in cmd and "script.ps1" in cmd
+    pub = build_update_command("https://styx.example.com", platform="windows")
+    assert "--pinnedpubkey" not in pub
+
+
+@pytest.mark.asyncio
+async def test_mint_returns_windows_commands(admin_client, monkeypatch, tmp_path):
+    from app.services import workstations as ws_svc
+    from app.services import lan_tls
+    monkeypatch.setattr(ws_svc._settings, "SERVER_LAN_URL", "https://192.168.1.10")
+    monkeypatch.setattr(lan_tls._settings, "LAN_CERT_DIR", str(tmp_path))
+    body = (await admin_client.post("/api/workstations/enroll-tokens")).json()
+    assert "script.ps1" in body["windows_lan_command"]
+    assert "-Token " + body["token"] in body["windows_lan_command"]
+    assert "-CaPin sha256:" in body["windows_lan_command"]
+    assert "--pinnedpubkey 'sha256//" in body["windows_lan_command"]
+    assert "script.ps1" in body["windows_public_command"]
+    assert "-CaPin" not in body["windows_public_command"]
+
+
+@pytest.mark.asyncio
+async def test_update_command_matches_platform(admin_client, session):
+    from app.models import User
+    admin = (await session.exec(select(User).where(User.role == "admin"))).first()
+    ws = Workstation(name="w", subdomain="w", hostname="w", status="online", platform="windows",
+                     display_server="console", agent_version="0.1.0", created_by=admin.id)
+    session.add(ws)
+    await session.commit()
+    await session.refresh(ws)
+    body = (await admin_client.get(f"/api/workstations/{ws.id}/update-command")).json()
+    assert body["public_command"].startswith("curl.exe -fsSL ")
+    assert "-Upgrade" in body["public_command"]

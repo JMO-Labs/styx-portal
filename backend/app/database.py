@@ -109,6 +109,7 @@ async def _run_migrations(conn):
         ("workstations", "disconnect_pending", "BOOLEAN"),
         ("workstations", "disconnect_reason", "TEXT"),
         ("workstations", "idle_disconnect_sent", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("workstations", "platform", "TEXT NOT NULL DEFAULT 'linux'"),
         ("workstations", "icon", "TEXT"),
         ("workstations", "update_target", "TEXT NOT NULL DEFAULT ''"),
         ("workstations", "update_state", "TEXT NOT NULL DEFAULT ''"),

@@ -116,4 +116,35 @@ describe("workstation transport", () => {
     await waitFor(() => expect(updateWorkstation).toHaveBeenCalled());
     expect(updateWorkstation.mock.calls[0]![1].stream_settings.seat_x11).toBe("off");
   });
+
+  test("hides X11 apps select for windows workstation", () => {
+    const ws = { id: "w1", platform: "windows", stream_settings: {} } as unknown as Workstation;
+    render(<WorkstationStreamSettings ws={ws} onSaved={() => {}} />);
+    fireEvent.click(screen.getByText("Stream settings"));
+    expect(screen.queryByLabelText("X11 apps (Xwayland)")).toBeNull();
+    expect(screen.getByLabelText("Transport")).toBeTruthy();
+  });
+
+  test("shows privacy mode toggle for windows", async () => {
+    updateWorkstation.mockResolvedValue({});
+    const ws = { id: "w1", platform: "windows", stream_settings: {} } as unknown as Workstation;
+    render(<WorkstationStreamSettings ws={ws} onSaved={() => {}} />);
+    fireEvent.click(screen.getByText("Stream settings"));
+    const box = screen.getByLabelText("Privacy mode") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateWorkstation).toHaveBeenCalled());
+    const ss = updateWorkstation.mock.calls[0]![1].stream_settings;
+    expect(ss.privacy_mode).toBe(false);
+    expect("seat_x11" in ss).toBe(false);
+  });
+
+  test("linux workstation has no privacy mode toggle", () => {
+    const ws = { id: "w1", platform: "linux", stream_settings: {} } as unknown as Workstation;
+    render(<WorkstationStreamSettings ws={ws} onSaved={() => {}} />);
+    fireEvent.click(screen.getByText("Stream settings"));
+    expect(screen.queryByLabelText("Privacy mode")).toBeNull();
+    expect(screen.getByLabelText("X11 apps (Xwayland)")).toBeTruthy();
+  });
 });

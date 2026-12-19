@@ -9,7 +9,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.database import get_session
 from app.models import User, Workstation
-from app.schemas import WorkstationOut
+from app.schemas import PLATFORMS, WorkstationOut
 from app.security.deps import require_admin
 from app.services.audit import audit_request
 from app.services.workstations import can_self_update, get_latest_agent_version, request_agent_update
@@ -25,17 +25,19 @@ def _outdated(ws: Workstation, latest: str) -> bool:
 async def update_outdated(request: Request,
                           admin: User = Depends(require_admin),
                           session: AsyncSession = Depends(get_session)):
-    latest = get_latest_agent_version()
+    latest = {p: get_latest_agent_version(p) for p in PLATFORMS}
     rows = (await session.exec(select(Workstation).where(
         Workstation.status == "online"))).all()
     n = 0
     for ws in rows:
-        if _outdated(ws, latest) and can_self_update(ws.agent_version):
-            request_agent_update(ws, latest)
+        want = latest.get(ws.platform, "")
+        if _outdated(ws, want) and can_self_update(ws.agent_version, ws.platform):
+            request_agent_update(ws, want)
             session.add(ws)
             n += 1
     await audit_request(session, request, "workstation.agent_update_outdated",
-                        user_id=admin.id, detail={"requested": n, "version": latest})
+                        user_id=admin.id, detail={"requested": n, "version": latest["linux"],
+                                                  "versions": latest})
     await session.commit()
     return {"requested": n}
 
@@ -46,12 +48,12 @@ async def update_one(ws_id: str, request: Request,
                      session: AsyncSession = Depends(get_session)):
     from app.routers.workstations import _allowed_ids, _get_or_404, _out
     ws = await _get_or_404(session, ws_id)
-    latest = get_latest_agent_version()
+    latest = get_latest_agent_version(ws.platform)
     if not latest:
         raise HTTPException(status.HTTP_409_CONFLICT, "Latest agent version unknown")
     if ws.agent_version == latest:
         raise HTTPException(status.HTTP_409_CONFLICT, "Agent is already up to date")
-    if not can_self_update(ws.agent_version):
+    if not can_self_update(ws.agent_version, ws.platform):
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "Agent too old to update itself; run the manual update command once")
     request_agent_update(ws, latest)

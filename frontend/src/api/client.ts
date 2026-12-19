@@ -3,7 +3,7 @@ import { safeNext } from "@/lib/safe-next";
 
 export type Workstation = {
   id: string; name: string; subdomain: string; hostname: string;
-  lan_ip: string; port: number; status: string; display_server: string;
+  lan_ip: string; port: number; status: string; platform: "linux" | "windows"; display_server: string;
   gpu_info: Record<string, unknown>; os_info: Record<string, unknown>;
   agent_version: string; agent_outdated: boolean;
   update_state?: string; update_error?: string | null; update_target?: string;
@@ -80,6 +80,7 @@ export type MountJob = {
 export type EnrollToken = {
   token: string; expires_at: string;
   lan_command: string | null; public_command: string;
+  windows_lan_command: string | null; windows_public_command: string;
   lan_url_source: "env" | "detected" | "none";
 };
 

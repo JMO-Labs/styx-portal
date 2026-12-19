@@ -297,7 +297,8 @@ class Workstation(SQLModel, table=True):
     port: int = 8443
     protocol: str = "http"               # selkies on the workstation; http for v1
     status: str = "pending"              # pending | online | offline | revoked
-    display_server: str = "x11"          # x11 | wayland
+    platform: str = "linux"              # linux | windows
+    display_server: str = "x11"          # x11 | wayland | console (windows)
     gpu_info: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     os_info: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     agent_version: str = ""

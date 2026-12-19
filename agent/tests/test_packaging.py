@@ -41,3 +41,14 @@ def test_enroll_upgrade_is_atomic_and_self_restoring():
     assert 'cp -a "$INSTALL_DIR"' not in sh.replace('"$INSTALL_DIR.prev/', "")
     step5 = sh.split('step 5/8', 1)[1].split('step 6/8', 1)[0]
     assert 'if [[ "$UPGRADE" == 1 ]]' in step5.split("install_pkgs()", 1)[0]
+
+
+def test_shim_files_are_served_and_installed():
+    shims = sorted(p.name for p in AGENT.glob("shim_*.js"))
+    assert len(shims) == 10
+    block = BACKEND_LIST.read_text().split("AGENT_UPDATE_FILES = [", 1)[1].split("]", 1)[0]
+    served = set(re.findall(r'\("[^"]+", "([^"]+)"\)', block))
+    sh = (AGENT / "enroll.sh").read_text()
+    for name in shims:
+        assert name in served, f"{name} not in AGENT_UPDATE_FILES"
+        assert f'"{name} {name}"' in sh, f"{name} not installed by enroll.sh"

@@ -15,7 +15,7 @@ from app.config import Settings
 from app.database import get_session
 from app.models import User, WorkstationEnrollmentToken, Workstation, WorkstationAccess
 from app.schemas import (
-    EnrollTokenOut, WorkstationAccessUpdate, WorkstationIconUpdate, WorkstationConnectOut, WorkstationOut,
+    PLATFORMS, EnrollTokenOut, WorkstationAccessUpdate, WorkstationIconUpdate, WorkstationConnectOut, WorkstationOut,
     WorkstationUpdate, WorkstationUpdateCommandOut,
 )
 from app.security.cookies import clean_cookie_header
@@ -55,7 +55,7 @@ async def mint_enroll_token(request: Request,
     await session.commit()
     lan_base, lan_source = lan_enroll_url()
     public_base = f"https://{_settings.DOMAIN}"
-    lan_command = None
+    lan_command = win_lan_command = None
     if lan_base:
         pin, pubkey_pin, cert_created = lan_ca_pin(lan_base)
         if cert_created:
@@ -64,10 +64,14 @@ async def mint_enroll_token(request: Request,
             await refresh_routes_from_db(session)
         lan_command = build_enroll_command(
             raw, lan_base, ca_pin=pin, pubkey_pin=pubkey_pin)
+        win_lan_command = build_enroll_command(
+            raw, lan_base, ca_pin=pin, pubkey_pin=pubkey_pin, platform="windows")
     return EnrollTokenOut(
         token=raw, expires_at=expires.isoformat(),
         lan_command=lan_command,
         public_command=build_enroll_command(raw, public_base),
+        windows_lan_command=win_lan_command,
+        windows_public_command=build_enroll_command(raw, public_base, platform="windows"),
         lan_url_source=lan_source)
 
 
@@ -112,12 +116,13 @@ async def update_command(ws_id: str,
     if lan_base:
         pin, pubkey_pin, _ = lan_ca_pin(lan_base)
         lan_command = build_update_command(
-            lan_base, ca_pin=pin, pubkey_pin=pubkey_pin)
+            lan_base, ca_pin=pin, pubkey_pin=pubkey_pin, platform=ws.platform)
     return WorkstationUpdateCommandOut(
-        latest_version=get_latest_agent_version(),
+        latest_version=get_latest_agent_version(ws.platform),
         current_version=ws.agent_version,
         lan_command=lan_command,
-        public_command=build_update_command(f"https://{_settings.DOMAIN}"),
+        public_command=build_update_command(
+            f"https://{_settings.DOMAIN}", platform=ws.platform),
         lan_url_source=lan_source)
 
 
@@ -129,7 +134,7 @@ def _out(ws: Workstation, allowed: list[str],
     return WorkstationOut(
         id=ws.id, name=ws.name, subdomain=ws.subdomain, hostname=ws.hostname,
         lan_ip=ws.lan_ip, port=ws.port, status=ws.status,
-        display_server=ws.display_server, gpu_info=ws.gpu_info,
+        platform=ws.platform, display_server=ws.display_server, gpu_info=ws.gpu_info,
         os_info=ws.os_info, agent_version=ws.agent_version,
         agent_outdated=bool(latest_version)
         and ws.agent_version not in ("", latest_version),
@@ -169,10 +174,10 @@ async def _get_or_404(session, ws_id: str) -> Workstation:
 async def list_workstations(admin: User = Depends(require_admin),
                             session: AsyncSession = Depends(get_session)):
     rows = (await session.exec(select(Workstation))).all()
-    latest = get_latest_agent_version()
+    latest = {p: get_latest_agent_version(p) for p in PLATFORMS}
     return [_out(ws, await _allowed_ids(session, ws.id),
                  occupant=await _occupant(session, ws), viewer_id=admin.id,
-                 latest_version=latest)
+                 latest_version=latest.get(ws.platform, ""))
             for ws in rows]
 
 

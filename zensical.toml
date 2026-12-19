@@ -25,6 +25,7 @@ nav = [
     { "Production" = "operate/production.md" },
     { "Kubernetes" = "operate/kubernetes.md" },
     { "Enroll workstations" = "operate/workstations-enroll.md" },
+    { "Windows workstations" = "operate/windows-workstations.md" },
     { "Templates and instances" = "operate/templates-instances.md" },
     { "Proxied services" = "operate/services.md" },
     { "Users, groups and SSO" = "operate/users-groups-sso.md" },

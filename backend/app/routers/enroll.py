@@ -46,17 +46,30 @@ def _serve(filename: str) -> PlainTextResponse:
     return PlainTextResponse(path.read_text())
 
 
+@router.get("/script.ps1")
+async def script_ps1():
+    """Windows enroll script (agent-rs/enroll.ps1); 503 until it ships."""
+    path = _agent_dir().parent / "agent-rs" / "enroll.ps1"
+    if not path.is_file():
+        log.error("windows enroll script %s missing", path)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Enrollment files unavailable")
+    return PlainTextResponse(path.read_text())
+
+
 @router.get("/artifacts/{name}")
 async def artifact(name: str):
-    from app.services.artifacts import ARTIFACTS, ensure_artifact
-    if name not in ARTIFACTS:
+    from app.services.artifacts import ensure_artifact, is_served_artifact
+    if not is_served_artifact(name):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No such artifact: {name}")
     try:
         path = await ensure_artifact(name)
     except Exception:   # detail (paths, exception class) goes to the log, not the caller
         log.warning("enroll artifact %s unavailable", name, exc_info=True)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Enrollment files unavailable")
-    return FileResponse(path, media_type="application/gzip", filename=name)
+    media = ("application/x-msi" if name.endswith(".msi")
+             else "text/plain" if name.endswith(".version") else "application/gzip")
+    return FileResponse(path, media_type=media, filename=name)
 
 
 @router.post("/register", response_model=WorkstationRegisterResponse,
@@ -83,7 +96,7 @@ async def register(body: WorkstationRegisterRequest, request: Request,
     ws = Workstation(
         name=body.hostname, subdomain=subdomain, hostname=body.hostname,
         lan_ip=body.lan_ip, port=body.port or _settings.WORKSTATION_DEFAULT_PORT,
-        display_server=body.display_server, gpu_info=body.gpu_info,
+        platform=body.platform, display_server=body.display_server, gpu_info=body.gpu_info,
         os_info=body.os_info, agent_version=body.agent_version,
         agent_token_hash=sha256_hex(agent_token),
         selkies_password_enc=encrypt_secret(selkies_password),
