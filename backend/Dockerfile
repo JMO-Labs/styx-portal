@@ -19,6 +19,7 @@ RUN useradd -m -u 1000 appuser \
 
 COPY --chown=appuser:appuser backend/app/ app/
 COPY --chown=appuser:appuser agent/ /app/agent/
+COPY --chown=appuser:appuser agent-rs/enroll.ps1 /app/agent-rs/enroll.ps1
 COPY --chown=appuser:appuser templates/ /app/templates/
 
 USER appuser
