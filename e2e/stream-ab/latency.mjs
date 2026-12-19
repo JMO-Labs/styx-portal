@@ -39,13 +39,22 @@ await ctx.addInitScript(([TOL]) => {
     } catch (e) { return null; }                           // closed frame
   };
   const hit = (A, l) => l !== null && Math.abs(l - A.exp) <= TOL;
+  // `recv`: when the matched frame's bytes reached VideoDecoder.decode(), splitting the host's share
+  // (t0 -> recv: network, injection, the app, capture, encode) from the client's decode (recv -> dec).
+  self.__rx = new Map();
+  const decode = VideoDecoder.prototype.decode;
+  VideoDecoder.prototype.decode = function (chunk) {
+    self.__rx.set(chunk.timestamp, performance.now());
+    if (self.__rx.size > 512) self.__rx.delete(self.__rx.keys().next().value);
+    return decode.call(this, chunk);
+  };
   const write = WritableStreamDefaultWriter.prototype.write;
   WritableStreamDefaultWriter.prototype.write = function (chunk) {
     // selkies re-writes its last frame about every 1.2 s when idle: only a new timestamp is a new frame.
     if (chunk instanceof VideoFrame && chunk.timestamp !== self.__lastTs) {
       self.__lastTs = chunk.timestamp; self.__nDec++;
       const A = self.__A;
-      if (A && A.t0 !== null && A.dec === null && hit(A, luma(chunk, chunk.displayWidth, chunk.displayHeight, A.pt))) A.dec = performance.now();
+      if (A && A.t0 !== null && A.dec === null && hit(A, luma(chunk, chunk.displayWidth, chunk.displayHeight, A.pt))) { A.dec = performance.now(); A.recv = self.__rx.get(chunk.timestamp) ?? null; }
     }
     return write.call(this, chunk);
   };
@@ -83,8 +92,8 @@ await ctx.addInitScript(([TOL]) => {
     return { ok: false, last };
   };
   self.__arm = (pt, evType, exp, timeout) => new Promise(res => {
-    const A = { pt, evType, exp, t0: null, dec: null, pres: null, presCb: null };
-    A.done = () => { clearTimeout(A.to); if (self.__A === A) self.__A = null; res({ t0: A.t0, dec: A.dec, pres: A.pres, presCb: A.presCb }); };
+    const A = { pt, evType, exp, t0: null, recv: null, dec: null, pres: null, presCb: null };
+    A.done = () => { clearTimeout(A.to); if (self.__A === A) self.__A = null; res({ t0: A.t0, recv: A.recv, dec: A.dec, pres: A.pres, presCb: A.presCb }); };
     A.to = setTimeout(A.done, timeout);
     self.__A = A;
   });
