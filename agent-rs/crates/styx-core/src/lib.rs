@@ -3,9 +3,12 @@
 
 pub mod config;
 pub mod engine_spec;
+pub mod favicon;
 pub mod fsutil;
+pub mod health;
 pub mod platform;
 pub mod portal;
 pub mod settings;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
+pub mod update;
