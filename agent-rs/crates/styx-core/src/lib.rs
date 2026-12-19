@@ -10,6 +10,7 @@ pub mod health;
 pub mod platform;
 pub mod portal;
 pub mod settings;
+pub mod supervisor;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 pub mod update;
