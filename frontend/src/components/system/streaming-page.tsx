@@ -19,7 +19,8 @@ const ENGINES = [["rs", "Selkies 2.3"], ["py", "Selkies 2.2 (legacy)"]] as const
 const CODEC_OPTS = [["auto", "Auto"], ["av1", "AV1"], ["hevc", "HEVC"], ["h264", "H.264"]] as const;
 const FPS_OPTS = [30, 60, 120];
 const AFTER_SEGS = ["WORKSTATION_DEFAULT_BITRATE_KBPS", "WORKSTATION_DEFAULT_CRF", "WORKSTATION_DEFAULT_PAINT_OVER",
-  "WORKSTATION_DEFAULT_STREAMING_MODE", "WORKSTATION_DEFAULT_FULLCOLOR", "WEBRTC_MAX_SESSION_H"];
+  "WORKSTATION_DEFAULT_STREAMING_MODE", "WORKSTATION_DEFAULT_FULLCOLOR", "WEBRTC_MAX_SESSION_H",
+  "WORKSTATION_PRIVACY_MODE", "WORKSTATION_PRIVACY_GRACE_S"];
 
 /** One batch: system defaults (PATCH /system-settings) + per-workstation overrides, saved together. */
 export function StreamingPage() {

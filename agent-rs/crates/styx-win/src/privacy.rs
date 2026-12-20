@@ -182,8 +182,10 @@ impl Privacy {
         if let Err(e) = styx_core::fsutil::write_atomic_private(&self.marker(), b"1") {
             return Self::fail(st, "write recovery marker", e);
         }
+        let t = std::time::Instant::now();
         self.blank_displays(st);
         self.ensure_hook(st);
+        tracing::info!(ms = t.elapsed().as_millis() as u64, "privacy mode: on");
     }
 
     fn blank_displays(&self, st: &mut State) {

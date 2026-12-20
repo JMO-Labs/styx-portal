@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
 
@@ -15,6 +15,8 @@ pub struct WinPlatform {
     privacy: Arc<Privacy>,
     hold: Hold,
     framerate: AtomicU32,
+    /// Seconds privacy mode outlives the last viewer (portal `privacy_grace_s`).
+    grace_s: AtomicU64,
 }
 
 impl Default for WinPlatform {
@@ -24,13 +26,14 @@ impl Default for WinPlatform {
             privacy: Arc::new(Privacy::new(state_dir())),
             hold: Hold::default(),
             framerate: AtomicU32::new(60),
+            grace_s: AtomicU64::new(DEFAULT_GRACE_S),
         }
     }
 }
 
-/// How long privacy mode outlives the last viewer before it locks the console: a phone that
-/// switches apps drops its stream and comes back to its unlocked desktop within this.
-const STREAM_RETURN_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long privacy mode outlives the last viewer before it locks the console, unless the
+/// portal says otherwise: a phone that switches apps comes back to its unlocked desktop.
+const DEFAULT_GRACE_S: u64 = 120;
 
 impl WinPlatform {
     /// Hand the console to the person at the machine: refuse streams (the gateway cuts live ones
@@ -138,8 +141,9 @@ impl Platform for WinPlatform {
             return;
         }
         let (privacy, ticket) = (self.privacy.clone(), self.privacy.left());
+        let grace = self.grace_s.load(Ordering::Relaxed);
         std::thread::spawn(move || {
-            std::thread::sleep(STREAM_RETURN_GRACE);
+            std::thread::sleep(std::time::Duration::from_secs(grace));
             privacy.end_if_still_gone(ticket);
         });
     }
@@ -167,6 +171,11 @@ impl Platform for WinPlatform {
     fn apply_settings(&self, settings: &Value) {
         let on = settings.get("privacy_mode").and_then(Value::as_bool);
         self.privacy.set_enabled(on.unwrap_or(true));
+        let grace = settings.get("privacy_grace_s").and_then(Value::as_u64);
+        self.grace_s.store(
+            grace.unwrap_or(DEFAULT_GRACE_S).min(3600),
+            Ordering::Relaxed,
+        );
         if let Some(fps) = parsec_modes::framerate(settings) {
             self.framerate.store(fps, Ordering::Relaxed);
         }
