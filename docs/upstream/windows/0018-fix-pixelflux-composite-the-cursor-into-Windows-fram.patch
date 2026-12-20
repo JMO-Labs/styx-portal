@@ -1,0 +1,89 @@
+From b55469e9e6e1341197887355332b871008f43c87 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 18:40:14 -0500
+Subject: [PATCH] fix(pixelflux): composite the cursor into Windows frames
+ while a page holds pointer lock
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/pixelflux/src/windows/mod.rs | 29 ++++++++++++++++-------------
+ 1 file changed, 16 insertions(+), 13 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index bfff100..98ca163 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -11,8 +11,10 @@
+ //! or session, instead reads the texture through one staging texture into packed BGRA rows and
+ //! runs the shared pixelflux x264/OpenH264 pipeline. AMD and Intel devices still capture through
+ //! their D3D11 hardware; WARP is the renderer only where no hardware D3D11 device can be created.
+-//! The cursor is never composited into the frames: an indirect display does not render it
+-//! there, so clients draw it themselves from the shape updates the input side sends.
++//! The cursor reaches the frames only where `capture_cursor` asks for it, as a page holding
++//! pointer lock does through `SET_NATIVE_CURSOR_RENDERING`: Windows.Graphics.Capture then
++//! composites it itself, and otherwise clients draw it from the shape updates the input side
++//! sends.
+ //!
+ //! The frames come from a free-threaded capture frame pool, which needs no dispatcher and
+ //! hands out one [`ID3D11Texture2D`] per frame it has buffered. The pool cycles a few textures,
+@@ -1192,8 +1194,10 @@ fn apply_live_controls(
+         settings.video_streaming_mode = tunables.video_streaming_mode;
+         settings.cursor_size_cap = tunables.cursor_size_cap;
+         encoder.update_tunables(settings)?;
+-        if let Some(Err(error)) = session.map(|s| s.SetIsCursorCaptureEnabled(false)) {
+-            eprintln!("[Windows] cursor capture into frames could not be disabled: {error}");
++        if let Some(Err(error)) =
++            session.map(|s| s.SetIsCursorCaptureEnabled(settings.capture_cursor))
++        {
++            eprintln!("[Windows] cursor capture into frames could not be set: {error}");
+         }
+     }
+     Ok(())
+@@ -1247,8 +1251,9 @@ struct Opened {
+     display_name: String,
+ }
+ 
+-/// Start Windows.Graphics.Capture on `display_id`.
+-fn open_wgc(factory: &IDXGIFactory1, display_id: u32) -> Result<Opened, String> {
++/// Start Windows.Graphics.Capture on `display_id`, compositing the cursor into its frames where
++/// `cursor` asks for it.
++fn open_wgc(factory: &IDXGIFactory1, display_id: u32, cursor: bool) -> Result<Opened, String> {
+     let (item, display_name) = capture_item(display_id)?;
+     let (adapter, adapter_desc, nvidia) = pick_adapter(factory)?;
+     let (device, adapter_desc, hardware_device) =
+@@ -1265,8 +1270,8 @@ fn open_wgc(factory: &IDXGIFactory1, display_id: u32) -> Result<Opened, String>
+     let session = pool
+         .CreateCaptureSession(&item)
+         .map_err(|e| format!("CreateCaptureSession: {e}"))?;
+-    if let Err(error) = session.SetIsCursorCaptureEnabled(false) {
+-        eprintln!("[Windows] cursor capture into frames could not be disabled: {error}");
++    if let Err(error) = session.SetIsCursorCaptureEnabled(cursor) {
++        eprintln!("[Windows] cursor capture into frames could not be set: {error}");
+     }
+     session
+         .StartCapture()
+@@ -1369,7 +1374,7 @@ where
+     let (backend, forced) = capture_backend();
+     let opened = match backend {
+         Backend::Dda => open_dda(&factory, settings.display_id)?,
+-        Backend::Wgc => match open_wgc(&factory, settings.display_id) {
++        Backend::Wgc => match open_wgc(&factory, settings.display_id, settings.capture_cursor) {
+             Ok(opened) => opened,
+             Err(error) if !forced => {
+                 eprintln!(
+@@ -1573,10 +1578,8 @@ where
+                     content,
+                 )
+                 .map_err(|e| format!("Recreate the native frame pool: {e}"))?;
+-                if let Err(error) = session.SetIsCursorCaptureEnabled(false) {
+-                    eprintln!(
+-                        "[Windows] cursor capture into frames could not be disabled: {error}"
+-                    );
++                if let Err(error) = session.SetIsCursorCaptureEnabled(settings.capture_cursor) {
++                    eprintln!("[Windows] cursor capture into frames could not be set: {error}");
+                 }
+                 session
+                     .StartCapture()
+-- 
+2.53.0
+
