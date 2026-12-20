@@ -111,23 +111,12 @@ impl Screen {
             // Back to the display that was shown; `next` waits as a spare.
             self.spare.push(next);
             let _ = show(&mut self.helper, &self.shown);
+            self.evict()?;
             return Err(SwapError::Kept(e));
         }
         let old = std::mem::replace(&mut self.shown, next);
         self.spare.push(old);
-        let mut r = Ok(());
-        if self.spare.len() > SPARES {
-            // Rare: the oldest goes, and Windows' re-extend is undone at once.
-            let gone = self.spare.remove(0);
-            let _ = self.vda.remove(&gone.guid);
-            r = show(&mut self.helper, &self.shown)
-                .or_else(|first| {
-                    tracing::warn!("re-show failed ({first}); restarting the helper");
-                    self.helper = Helper::start()?;
-                    show(&mut self.helper, &self.shown)
-                })
-                .map_err(SwapError::Exposed);
-        }
+        let r = self.evict();
         tracing::info!(
             ms = t.elapsed().as_millis() as u64,
             spares = self.spare.len(),
@@ -138,6 +127,25 @@ impl Screen {
 }
 
 impl Screen {
+    /// Every path that keeps a spare ends here: past [`SPARES`] the oldest go (rare), and
+    /// Windows' re-extend after a removal is undone at once.
+    fn evict(&mut self) -> Result<(), SwapError> {
+        if self.spare.len() <= SPARES {
+            return Ok(());
+        }
+        while self.spare.len() > SPARES {
+            let gone = self.spare.remove(0);
+            let _ = self.vda.remove(&gone.guid);
+        }
+        show(&mut self.helper, &self.shown)
+            .or_else(|first| {
+                tracing::warn!("re-show failed ({first}); restarting the helper");
+                self.helper = Helper::start()?;
+                show(&mut self.helper, &self.shown)
+            })
+            .map_err(SwapError::Exposed)
+    }
+
     /// Show the display alone again if Windows has brought other displays back: it re-applies
     /// its saved layout for the displays present some time after a display arrives or leaves,
     /// which can land after a swap's own re-show (seen on NVIDIA). Applies nothing when the
