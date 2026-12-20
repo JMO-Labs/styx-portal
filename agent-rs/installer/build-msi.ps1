@@ -13,6 +13,7 @@ param(
     [string]$EngineDir,
     [string]$OutDir = (Join-Path $PSScriptRoot 'out'),
     [string]$ServiceArgs = 'service',
+    [string]$DriverDir,
     [switch]$SkipBuild,
     # Test only: label the MSI with a version the exe does not report. The updater's health gate
     # then never confirms it, which exercises the rollback path.
@@ -49,9 +50,13 @@ if (-not $EngineDir -or -not (Test-Path (Join-Path $EngineDir 'selkies.exe'))) {
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $msi = Join-Path $OutDir "styx-agent-$Version-x64.msi"
 try {
-    wix build -arch x64 -ext WixToolset.Firewall.wixext -ext WixToolset.Util.wixext `
-        -d Version=$Version -d AgentExe=$exe -d EngineDir=$EngineDir -d ServiceArgs=$ServiceArgs `
-        -o $msi (Join-Path $PSScriptRoot 'Product.wxs')
+    $wixArgs = @('-arch', 'x64', '-ext', 'WixToolset.Firewall.wixext', '-ext', 'WixToolset.Util.wixext',
+                 '-d', "Version=$Version", '-d', "AgentExe=$exe", '-d', "EngineDir=$EngineDir", '-d', "ServiceArgs=$ServiceArgs",
+                 '-o', $msi, (Join-Path $PSScriptRoot 'Product.wxs'))
+    if ($DriverDir) {
+        $wixArgs = @('-d', "DriverDir=$DriverDir") + $wixArgs
+    }
+    & wix build @wixArgs
     if ($LASTEXITCODE) { throw 'wix build failed' }
 } finally { if ($tmp) { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue } }
 

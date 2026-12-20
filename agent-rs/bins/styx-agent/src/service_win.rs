@@ -139,6 +139,27 @@ fn run_agent(
         0,
         0,
     ));
+
+    // The Styx display driver, if the MSI carries it: installed off the start path. Until it
+    // answers, privacy mode falls back to the other virtual displays.
+    let pkg = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("driver")))
+        .filter(|d| d.is_dir());
+    if let Some(pkg) = pkg {
+        std::thread::spawn(move || {
+            let t = std::time::Instant::now();
+            match styx_win::driver::ensure(&pkg, &styx_win::state_dir()) {
+                Ok(true) => tracing::info!(
+                    ms = t.elapsed().as_millis() as u64,
+                    "display driver installed"
+                ),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("display driver: {e}"),
+            }
+        });
+    }
+
     let opts = RunOptions {
         config_path: config,
         agent_version: VERSION,

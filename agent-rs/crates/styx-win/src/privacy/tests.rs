@@ -1,0 +1,118 @@
+//! Privacy-mode ordering tests.
+use super::*;
+use std::sync::Arc;
+
+type Log = Arc<Mutex<Vec<&'static str>>>;
+
+fn fixture(lock_ok: bool) -> (tempfile::TempDir, Privacy, Log) {
+    let dir = tempfile::tempdir().unwrap();
+    let log: Log = Arc::default();
+    let (l1, l2) = (log.clone(), log.clone());
+    let ops = Ops {
+        lock: Box::new(move || {
+            l1.lock().unwrap().push("lock");
+            if lock_ok { Ok(()) } else { Err("nope".into()) }
+        }),
+        restore: Box::new(move || {
+            l2.lock().unwrap().push("restore");
+            Ok(())
+        }),
+    };
+    let p = Privacy::with_ops(dir.path().to_path_buf(), ops);
+    (dir, p, log)
+}
+
+fn mid_stream(dir: &tempfile::TempDir, p: &Privacy) {
+    std::fs::write(dir.path().join(MARKER), "1").unwrap();
+    std::fs::write(dir.path().join(RECORD), "{}").unwrap();
+    p.state().active = true;
+}
+
+#[test]
+fn end_locks_before_it_restores() {
+    let (dir, p, log) = fixture(true);
+    mid_stream(&dir, &p);
+    p.on_stream(false);
+    assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
+    assert!(!dir.path().join(MARKER).exists());
+    assert!(!dir.path().join(RECORD).exists());
+    assert_eq!(p.status(), "ok");
+}
+
+#[test]
+fn a_viewer_back_within_the_grace_keeps_the_session() {
+    let (dir, p, log) = fixture(true);
+    mid_stream(&dir, &p);
+    let ticket = p.left();
+    p.on_stream(true);
+    p.end_if_still_gone(ticket);
+    assert!(log.lock().unwrap().is_empty());
+    assert!(p.state().active);
+    let ticket = p.left();
+    p.end_if_still_gone(ticket);
+    assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
+}
+
+#[test]
+fn failed_lock_keeps_screens_private() {
+    let (dir, p, log) = fixture(false);
+    mid_stream(&dir, &p);
+    p.on_stream(false);
+    assert_eq!(*log.lock().unwrap(), ["lock"], "restore must be skipped");
+    assert!(dir.path().join(MARKER).exists());
+    assert!(dir.path().join(RECORD).exists());
+    assert!(p.state().active && p.state().end_pending);
+    // health retries the lock (and still refuses to restore)
+    assert_eq!(p.status(), "degraded");
+    assert_eq!(*log.lock().unwrap(), ["lock", "lock"]);
+}
+
+#[test]
+fn begin_failing_at_the_marker_still_locks_at_the_end() {
+    let (dir, p, log) = fixture(true);
+    // a directory where the marker file belongs makes the atomic write fail
+    std::fs::create_dir(dir.path().join(MARKER)).unwrap();
+    p.on_stream(true);
+    assert!(p.state().active, "active is set before any step");
+    assert_eq!(p.status(), "degraded");
+    assert!(log.lock().unwrap().is_empty());
+    p.on_stream(false);
+    assert_eq!(*log.lock().unwrap(), ["lock"]);
+    assert!(!p.state().active);
+}
+
+#[test]
+fn recover_with_only_the_marker_locks() {
+    let (dir, p, log) = fixture(true);
+    std::fs::write(dir.path().join(MARKER), "1").unwrap();
+    p.recover();
+    assert_eq!(*log.lock().unwrap(), ["lock"]);
+    assert!(!dir.path().join(MARKER).exists());
+}
+
+#[test]
+fn recover_locks_before_restoring_and_cleans_up() {
+    let (dir, p, log) = fixture(true);
+    mid_stream(&dir, &p);
+    p.state().active = false;
+    p.recover();
+    assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
+    assert!(!dir.path().join(MARKER).exists() && !dir.path().join(RECORD).exists());
+}
+
+#[test]
+fn recover_without_a_lock_restores_nothing() {
+    let (dir, p, log) = fixture(false);
+    mid_stream(&dir, &p);
+    p.state().active = false;
+    p.recover();
+    assert_eq!(*log.lock().unwrap(), ["lock"]);
+    assert!(dir.path().join(MARKER).exists() && dir.path().join(RECORD).exists());
+}
+
+#[test]
+fn nothing_to_recover_does_nothing() {
+    let (_dir, p, log) = fixture(true);
+    p.recover();
+    assert!(log.lock().unwrap().is_empty());
+}

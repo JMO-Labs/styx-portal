@@ -18,6 +18,7 @@ use crate::display::run_helper;
 use crate::launch::{WinProcess, spawn_as_console_user, spawn_in_console_persistent};
 use crate::session::console_locked;
 use crate::vdd::Vdd;
+use crate::vscreen::{DEFAULT_SIZE, Screen, SwapError, sane};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +28,8 @@ use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 const MARKER: &str = "privacy-active";
 const RECORD: &str = "privacy.json";
+/// The size and refresh the last page asked for.
+const WANT: &str = "viewport.json";
 const LOCK_CONFIRM: Duration = Duration::from_secs(3);
 
 type Step = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
@@ -61,6 +64,8 @@ struct State {
     /// First failure of the current/last session; `None` = all steps worked.
     problem: Option<String>,
     vdd: Option<Vdd>,
+    /// The stream's own Styx display, preferred over Parsec where the driver is installed.
+    screen: Option<Screen>,
     hook: Option<WinProcess>,
     /// Bumped by every viewer arrival and departure: a departure's grace timer ends the session
     /// only if nothing happened since ([`Privacy::left`], [`Privacy::end_if_still_gone`]).
@@ -74,6 +79,8 @@ pub struct Privacy {
     enabled: AtomicBool,
     ops: Ops,
     st: Mutex<State>,
+    /// The size and refresh the controlling page last asked for.
+    want: Mutex<((u32, u32), u32)>,
 }
 
 impl Privacy {
@@ -82,11 +89,66 @@ impl Privacy {
     }
 
     pub fn with_ops(state_dir: PathBuf, ops: Ops) -> Self {
+        // The last page's size survives an agent restart, so its next connect is native.
+        let want = std::fs::read(state_dir.join(WANT))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .filter(|&(size, hz): &((u32, u32), u32)| sane(size) && (1..=500).contains(&hz))
+            .unwrap_or((DEFAULT_SIZE, 60));
         Privacy {
             dir: state_dir,
             enabled: AtomicBool::new(true),
             ops,
             st: Mutex::new(State::default()),
+            want: Mutex::new(want),
+        }
+    }
+
+    /// The controlling page asked for `size` at `hz`: the next privacy start makes its display at
+    /// that size, and a running one follows it. A size superseded while this call waited for the
+    /// state is left to the call that superseded it, so a drag-resize settles on its last size.
+    /// `true` when a new display took the size.
+    pub fn viewport(&self, size: (u32, u32), hz: u32) -> bool {
+        if !sane(size) || !(1..=500).contains(&hz) {
+            return false;
+        }
+        let want = (size, hz);
+        *self.want.lock().unwrap_or_else(|e| e.into_inner()) = want;
+        if let Ok(b) = serde_json::to_vec(&want) {
+            let _ = styx_core::fsutil::write_atomic_private(&self.dir.join(WANT), &b);
+        }
+        let mut st = self.state();
+        if *self.want.lock().unwrap_or_else(|e| e.into_inner()) != want {
+            return false;
+        }
+        let Some(screen) = st.screen.as_mut() else {
+            return false;
+        };
+        let (from, t) = (screen.size(), Instant::now());
+        match screen.resize(size, hz) {
+            Ok(replaced) => {
+                if replaced {
+                    tracing::info!(
+                        from = ?from,
+                        to = ?size,
+                        ms = t.elapsed().as_millis() as u64,
+                        "virtual display follows the page"
+                    );
+                }
+                replaced
+            }
+            Err(SwapError::Kept(e)) => {
+                tracing::warn!("virtual display cannot take {size:?}: {e}");
+                false
+            }
+            // Fail to locked: the physical screens may show the session.
+            Err(SwapError::Exposed(e)) => {
+                Self::fail(&mut st, "keep the physical screens dark", &e);
+                if let Err(l) = (self.ops.lock)() {
+                    tracing::error!("privacy mode: cannot lock after a failed swap: {l}");
+                }
+                false
+            }
         }
     }
 
@@ -189,12 +251,21 @@ impl Privacy {
     }
 
     fn blank_displays(&self, st: &mut State) {
-        // The helper saves the layout before anything changes; no record, no changes.
+        // The Styx display at the page's exact size is preferred; then Parsec (we plug it in);
+        // then an existing virtual display (MttVDD); without any the helper fails and privacy
+        // reports degraded. Each saves the layout before anything changes: no record, no changes.
+        let (size, hz) = *self.want.lock().unwrap_or_else(|e| e.into_inner());
+        match Screen::start(size, hz) {
+            Ok(screen) => {
+                tracing::info!(?size, hz, "privacy mode: Styx virtual display");
+                st.screen = Some(screen);
+                return;
+            }
+            Err(e) => tracing::info!("no Styx virtual display ({e}); trying Parsec"),
+        }
         if let Err(e) = run_helper("snapshot") {
             return Self::fail(st, "save display layout", e);
         }
-        // Parsec is preferred (we plug it in); without it an existing virtual display
-        // (MttVDD) is used, and without any the helper fails and privacy reports degraded.
         crate::parsec_modes::restart_adapter_if_pending(
             &self.dir.join(crate::parsec_modes::PENDING_FILE),
         );
@@ -239,6 +310,7 @@ impl Privacy {
             }
         }
         st.vdd = None; // Drop removes the display
+        st.screen = None;
     }
 
     /// Lock first, while the screens are still dark and input is still blocked; only a
@@ -360,122 +432,4 @@ fn lock_confirmed() -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    type Log = Arc<Mutex<Vec<&'static str>>>;
-
-    fn fixture(lock_ok: bool) -> (tempfile::TempDir, Privacy, Log) {
-        let dir = tempfile::tempdir().unwrap();
-        let log: Log = Arc::default();
-        let (l1, l2) = (log.clone(), log.clone());
-        let ops = Ops {
-            lock: Box::new(move || {
-                l1.lock().unwrap().push("lock");
-                if lock_ok { Ok(()) } else { Err("nope".into()) }
-            }),
-            restore: Box::new(move || {
-                l2.lock().unwrap().push("restore");
-                Ok(())
-            }),
-        };
-        let p = Privacy::with_ops(dir.path().to_path_buf(), ops);
-        (dir, p, log)
-    }
-
-    fn mid_stream(dir: &tempfile::TempDir, p: &Privacy) {
-        std::fs::write(dir.path().join(MARKER), "1").unwrap();
-        std::fs::write(dir.path().join(RECORD), "{}").unwrap();
-        p.state().active = true;
-    }
-
-    #[test]
-    fn end_locks_before_it_restores() {
-        let (dir, p, log) = fixture(true);
-        mid_stream(&dir, &p);
-        p.on_stream(false);
-        assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
-        assert!(!dir.path().join(MARKER).exists());
-        assert!(!dir.path().join(RECORD).exists());
-        assert_eq!(p.status(), "ok");
-    }
-
-    #[test]
-    fn a_viewer_back_within_the_grace_keeps_the_session() {
-        let (dir, p, log) = fixture(true);
-        mid_stream(&dir, &p);
-        let ticket = p.left();
-        p.on_stream(true);
-        p.end_if_still_gone(ticket);
-        assert!(log.lock().unwrap().is_empty());
-        assert!(p.state().active);
-        let ticket = p.left();
-        p.end_if_still_gone(ticket);
-        assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
-    }
-
-    #[test]
-    fn failed_lock_keeps_screens_private() {
-        let (dir, p, log) = fixture(false);
-        mid_stream(&dir, &p);
-        p.on_stream(false);
-        assert_eq!(*log.lock().unwrap(), ["lock"], "restore must be skipped");
-        assert!(dir.path().join(MARKER).exists());
-        assert!(dir.path().join(RECORD).exists());
-        assert!(p.state().active && p.state().end_pending);
-        // health retries the lock (and still refuses to restore)
-        assert_eq!(p.status(), "degraded");
-        assert_eq!(*log.lock().unwrap(), ["lock", "lock"]);
-    }
-
-    #[test]
-    fn begin_failing_at_the_marker_still_locks_at_the_end() {
-        let (dir, p, log) = fixture(true);
-        // a directory where the marker file belongs makes the atomic write fail
-        std::fs::create_dir(dir.path().join(MARKER)).unwrap();
-        p.on_stream(true);
-        assert!(p.state().active, "active is set before any step");
-        assert_eq!(p.status(), "degraded");
-        assert!(log.lock().unwrap().is_empty());
-        p.on_stream(false);
-        assert_eq!(*log.lock().unwrap(), ["lock"]);
-        assert!(!p.state().active);
-    }
-
-    #[test]
-    fn recover_with_only_the_marker_locks() {
-        let (dir, p, log) = fixture(true);
-        std::fs::write(dir.path().join(MARKER), "1").unwrap();
-        p.recover();
-        assert_eq!(*log.lock().unwrap(), ["lock"]);
-        assert!(!dir.path().join(MARKER).exists());
-    }
-
-    #[test]
-    fn recover_locks_before_restoring_and_cleans_up() {
-        let (dir, p, log) = fixture(true);
-        mid_stream(&dir, &p);
-        p.state().active = false;
-        p.recover();
-        assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
-        assert!(!dir.path().join(MARKER).exists() && !dir.path().join(RECORD).exists());
-    }
-
-    #[test]
-    fn recover_without_a_lock_restores_nothing() {
-        let (dir, p, log) = fixture(false);
-        mid_stream(&dir, &p);
-        p.state().active = false;
-        p.recover();
-        assert_eq!(*log.lock().unwrap(), ["lock"]);
-        assert!(dir.path().join(MARKER).exists() && dir.path().join(RECORD).exists());
-    }
-
-    #[test]
-    fn nothing_to_recover_does_nothing() {
-        let (_dir, p, log) = fixture(true);
-        p.recover();
-        assert!(log.lock().unwrap().is_empty());
-    }
-}
+mod tests;

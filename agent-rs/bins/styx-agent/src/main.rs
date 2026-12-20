@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str =
-    "usage: styx-agent run|status|update|enroll|deregister|service [--config <path>]";
+    "usage: styx-agent run|status|update|enroll|deregister|service|driver [--config <path>]";
 
 /// The platform this binary drives: the real Windows one, or the Linux dev stand-in.
 fn platform() -> Option<Arc<dyn Platform>> {
@@ -191,6 +191,40 @@ fn installer(_cfg: &Config) -> anyhow::Result<Box<dyn styx_core::update::runner:
     Ok(Box::new(DirSwapInstaller::new(dir, VERSION, restart)))
 }
 
+#[cfg(windows)]
+fn driver_command(args: &[String]) -> ExitCode {
+    let subcommand = args.get(1).map(String::as_str);
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_default();
+    let state_dir = styx_win::state_dir();
+
+    match subcommand {
+        Some("install") => {
+            let pkg_dir = install_dir.join("driver");
+            match styx_win::driver::ensure(&pkg_dir, &state_dir) {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("driver install failed: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Some("remove") => match styx_win::driver::remove(&install_dir.join("driver"), &state_dir) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("driver remove failed: {e}");
+                ExitCode::from(1)
+            }
+        },
+        _ => {
+            eprintln!("usage: styx-agent driver install|remove");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
@@ -206,6 +240,8 @@ fn main() -> ExitCode {
         "privacy-hook" => hook_win::run(&args),
         #[cfg(windows)]
         "display" => hook_win::display(&args),
+        #[cfg(windows)]
+        "driver" => driver_command(&args),
         "run" | "status" | "update" | "enroll" | "deregister" | "service" => {
             let Some(p) = platform() else {
                 eprintln!("no platform implementation for this OS yet");

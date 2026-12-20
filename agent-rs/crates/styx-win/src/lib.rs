@@ -7,7 +7,11 @@ pub mod parsec_modes;
 #[cfg(windows)]
 pub mod acl;
 #[cfg(windows)]
+mod devio;
+#[cfg(windows)]
 pub mod display;
+#[cfg(windows)]
+pub mod driver;
 #[cfg(windows)]
 pub mod files;
 #[cfg(windows)]
@@ -25,6 +29,8 @@ pub mod privacy;
 #[cfg(windows)]
 pub mod session;
 #[cfg(windows)]
+pub mod styxvda;
+#[cfg(windows)]
 pub mod takeover;
 #[cfg(windows)]
 pub mod topology;
@@ -33,4 +39,6 @@ pub mod transfer;
 #[cfg(windows)]
 pub mod vdd;
 #[cfg(windows)]
-pub use platform::WinPlatform;
+pub mod vscreen;
+#[cfg(windows)]
+pub use platform::{WinPlatform, state_dir};

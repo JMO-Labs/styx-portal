@@ -46,6 +46,10 @@ msiexec /i styx-agent-0.1.0-x64.msi /qn STYX_SERVER=https://10.0.0.10 STYX_TOKEN
 - Firewall rule **Styx Agent gateway** (TCP, Private profile).
 - State in `%ProgramData%\Styx` (config, certificate pin, logs). Only SYSTEM and Administrators can read it.
 
+## StyxVDA virtual display driver
+
+If the MSI includes the driver (parameter `-DriverDir` to build-msi.ps1), the agent installs it on the first service start. The driver is unsigned; at install the agent creates a self-signed code-signing certificate, trusts it in the Local Machine root and trusted publisher stores, signs the driver package, and deletes the private key so nothing else can be signed with it. Secure Boot stays enabled. The driver is installed per machine and is persistent across reboots. To remove the driver: `styx-agent driver remove`, or uninstall the MSI.
+
 ## Check health
 
 ```powershell

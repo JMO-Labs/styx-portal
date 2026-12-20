@@ -183,10 +183,12 @@ impl Platform for WinPlatform {
     /// The stream size the page asked for (game mode or not) is kept as a Parsec custom mode, so
     /// the next privacy start (adapter restart) streams it natively instead of a scaled preset.
     /// Game mode's own `screen * dpr` report is not kept: it rounds differently from the request.
-    fn viewport(&self, size: (u32, u32)) {
+    /// The stream's Styx display follows it too (`true` when a new display took the size).
+    fn viewport(&self, size: (u32, u32)) -> bool {
         let hz = self.framerate.load(Ordering::Relaxed).max(60);
         let marker = state_dir().join(parsec_modes::PENDING_FILE);
         parsec_modes::remember(size, hz, &marker);
+        self.privacy.viewport(size, hz)
     }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())

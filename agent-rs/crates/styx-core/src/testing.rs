@@ -174,8 +174,9 @@ impl Platform for FakePlatform {
     fn game_mode(&self, active: bool, size: (u32, u32)) {
         self.game_modes.lock().unwrap().push((active, size));
     }
-    fn viewport(&self, size: (u32, u32)) {
+    fn viewport(&self, size: (u32, u32)) -> bool {
         self.viewports.lock().unwrap().push(size);
+        false
     }
     fn launch_updater(&self, _config: &Path, target: &str) -> io::Result<()> {
         self.updater_targets.lock().unwrap().push(target.into());

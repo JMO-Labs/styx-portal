@@ -5,9 +5,10 @@
 //!
 //! The helper takes no paths or other data from its caller: the record is always
 //! `<state dir>\privacy.json`, a fixed path inside the secured state directory.
-use crate::launch::spawn_in_console;
+use crate::launch::{WinProcess, spawn_in_console, spawn_in_console_piped};
 use crate::platform::state_dir;
 use crate::topology::{self, Topology};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use styx_core::platform::{EngineProcess, EngineSpec};
@@ -20,13 +21,21 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `virtual-only` waits for a freshly added monitor to appear in the display config.
 const APPEAR_TIMEOUT: Duration = Duration::from_secs(8);
 
-pub const OPS: [&str; 5] = [
+pub const OPS: [&str; 7] = [
+    "serve",
     "snapshot",
     "virtual-only",
+    "virtual-target",
     "virtual-existing",
     "restore",
     "dump",
 ];
+
+/// The Styx display to show alone: `[adapter LowPart, adapter HighPart, target id]`, written by
+/// the service before `virtual-target`.
+pub fn target_path() -> PathBuf {
+    state_dir().join("virtual-target.json")
+}
 
 /// The saved-layout record.
 pub fn record_path() -> PathBuf {
@@ -72,6 +81,69 @@ pub fn run_helper(op: &str) -> Result<(), String> {
     Err(format!("display helper `{op}` exited {code}: {reason}"))
 }
 
+/// A helper kept for a stream session, so each display step costs its work and not a process
+/// start: `serve` takes one op per line on stdin and answers each with one line on stdout,
+/// `ok` or `err <reason>`.
+pub struct Helper {
+    _process: WinProcess,
+    to: std::fs::File,
+    from: BufReader<std::fs::File>,
+}
+
+impl Helper {
+    pub fn start() -> Result<Helper, String> {
+        let _ = std::fs::create_dir_all(state_dir().join("logs"));
+        let spec = EngineSpec {
+            program: std::env::current_exe().map_err(|e| e.to_string())?,
+            args: vec!["display".into(), "serve".into()],
+            ..Default::default()
+        };
+        let (process, to, from) = spawn_in_console_piped(&spec, &log_path())
+            .map_err(|e| format!("cannot start helper: {e}"))?;
+        Ok(Helper {
+            _process: process,
+            to,
+            from: BufReader::new(from),
+        })
+    }
+
+    /// Run `op`. Every op is bounded inside the helper, so its answer always comes; a helper
+    /// that died answers with end of file.
+    pub fn run(&mut self, op: &str) -> Result<(), String> {
+        debug_assert!(OPS.contains(&op) && op != "serve");
+        writeln!(self.to, "{op}").map_err(|e| format!("display helper gone: {e}"))?;
+        let mut line = String::new();
+        self.from
+            .read_line(&mut line)
+            .map_err(|e| format!("display helper gone: {e}"))?;
+        match line.trim_end() {
+            "ok" => Ok(()),
+            "" => Err("display helper gone".into()),
+            r => Err(r.strip_prefix("err ").unwrap_or(r).to_string()),
+        }
+    }
+}
+
+fn serve() -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    for op in std::io::stdin().lock().lines() {
+        let op = op.map_err(|e| e.to_string())?;
+        let r = match op.as_str() {
+            "serve" | "dump" => Err(format!("{op} is not served")),
+            o if OPS.contains(&o) => helper_main(o),
+            o => Err(format!("unknown display op {o:?}")),
+        };
+        let line = r.map_or_else(
+            |e| format!("err {}", e.replace(['\r', '\n'], " ")),
+            |()| "ok".into(),
+        );
+        writeln!(out, "{line}")
+            .and_then(|()| out.flush())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Join the desktop that currently receives input. On the lock screen / UAC prompt that is
 /// Winlogon, and display-config calls from the user's (inactive) desktop fail with access
 /// denied. Best effort: on failure the ops run on the default desktop as before.
@@ -94,6 +166,9 @@ fn join_input_desktop() {
 
 /// Body of `styx-agent display <op>`.
 pub fn helper_main(op: &str) -> Result<(), String> {
+    if op == "serve" {
+        return serve();
+    }
     join_input_desktop();
     let record = record_path();
     match op {
@@ -110,6 +185,22 @@ pub fn helper_main(op: &str) -> Result<(), String> {
                     Ok(()) => return Ok(()),
                     Err(e) if Instant::now() >= end => return Err(e),
                     Err(_) => std::thread::sleep(Duration::from_millis(250)),
+                }
+            }
+        }
+        "virtual-target" => {
+            let (lo, hi, id): (u32, i32, u32) =
+                serde_json::from_slice(&std::fs::read(target_path()).map_err(|e| e.to_string())?)
+                    .map_err(|e| format!("display target unreadable: {e}"))?;
+            let (t, end) = (Instant::now(), Instant::now() + APPEAR_TIMEOUT);
+            loop {
+                match topology::target_only((lo, hi), id) {
+                    Ok(()) => {
+                        eprintln!("target {id} shown in {} ms", t.elapsed().as_millis());
+                        return Ok(());
+                    }
+                    Err(e) if Instant::now() >= end => return Err(e),
+                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
             }
         }

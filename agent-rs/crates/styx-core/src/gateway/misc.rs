@@ -2,7 +2,7 @@
 use super::server::{Shared, empty, origin_ok, text};
 use axum::body::Body;
 use axum::http::header;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use http_body_util::BodyExt;
 use serde_json::Value;
 
@@ -83,12 +83,20 @@ pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
         Ok(d) => d,
         Err(r) => return r,
     };
-    if !size_ok(&d) {
+    // The values used are the values checked: whole pixels, no `dpr`.
+    let px = |k| {
+        num(d.get(k))
+            .map(f64::round)
+            .filter(|v| (1.0..=20000.0).contains(v))
+            .map(|v| v as u32)
+    };
+    let (Some(w), Some(h)) = (px("w"), px("h")) else {
         return text(400, "bad size");
-    }
-    let px = |k| num(d.get(k)).unwrap_or(0.0).round() as u32;
-    let size = (px("w"), px("h"));
+    };
+    let size = (w, h);
     let platform = sh.platform.clone();
-    tokio::task::spawn_blocking(move || platform.viewport(size));
-    empty(204)
+    match tokio::task::spawn_blocking(move || platform.viewport(size)).await {
+        Ok(true) => axum::Json(serde_json::json!({ "replaced": true })).into_response(),
+        _ => empty(204),
+    }
 }

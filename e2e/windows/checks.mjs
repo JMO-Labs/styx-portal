@@ -1,6 +1,6 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover (default: all). Exits non-zero
+// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, rotate (default: all). Exits non-zero
 // on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
 // privacy hold (2 min by default), so the connect switches the console to the virtual display.
 // Point it at a test machine: each case connects as the controller and moves the remote pointer.
@@ -123,6 +123,8 @@ const CASES = {
     const b = await chromium.launch({ executablePath: CHROME, headless: true,
       args: [`--unsafely-treat-insecure-origin-as-secure=${new globalThis.URL(URL).origin}`, '--no-sandbox'] });
     try {
+      // Input in the gateway's first 5 s on a socket is connect noise, not use: act after it.
+      await a.p.waitForTimeout(5500);
       await a.p.mouse.click(700, 600);
       const c = await b.newContext({ httpCredentials: { username: USER, password: PASS },
         viewport: { width: 900, height: 600 }, hasTouch: true, isMobile: true });
@@ -144,6 +146,40 @@ const CASES = {
       const pass = /^In use on /.test(asked) && /^Moved to /.test(moved);
       return { pass, asked: asked.slice(0, 40), moved: moved.slice(0, 40), tookMs };
     } finally { await b.close(); await a.b.close(); }
+  },
+  async resize() {
+    // A size the display does not offer gets a new display at that exact size; the picture
+    // keeps coming. The host's layout is checked from the agent log (`follows the page`).
+    const { b, p } = await open(false);
+    try {
+      await p.setViewportSize({ width: 1300, height: 700 });
+      const t0 = Date.now();
+      let alive = false;
+      await p.waitForTimeout(1500);
+      while (Date.now() - t0 < 10000 && !alive) {
+        alive = (await p.screenshot({ type: 'png' })).length > 40000;
+        if (!alive) await p.waitForTimeout(250);
+      }
+      const ms = Date.now() - t0;
+      await p.waitForTimeout(5000); // the size report and the display swap
+      const after = (await p.screenshot({ type: 'png' })).length > 40000;
+      return { pass: alive && after, ms };
+    } finally { await b.close(); }
+  },
+  async rotate() {
+    // A phone turned a quarter: the display offers the turned size, so it switches in place.
+    const { b, p } = await open(true);
+    try {
+      await p.setViewportSize({ width: 600, height: 900 });
+      await p.waitForTimeout(3000);
+      const t0 = Date.now();
+      let alive = false;
+      while (Date.now() - t0 < 5000 && !alive) {
+        alive = (await p.screenshot({ type: 'png' })).length > 20000;
+        if (!alive) await p.waitForTimeout(250);
+      }
+      return { pass: alive, ms: Date.now() - t0 };
+    } finally { await b.close(); }
   },
 };
 
