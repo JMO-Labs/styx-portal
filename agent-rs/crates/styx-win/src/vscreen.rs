@@ -31,6 +31,9 @@ pub enum SwapError {
 /// a second screen. All spares go when the stream ends.
 const SPARES: usize = 7;
 
+/// Resize the shown display in place (driver protocol 0.6) before switching displays.
+const IN_PLACE: bool = false;
+
 /// Used before any page has reported its size.
 pub const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
 /// Scale factors the driver offers each display at (`mode_scale_factors` in the driver).
@@ -100,7 +103,13 @@ impl Screen {
         let t = std::time::Instant::now();
         // In place first: the driver offers the size on the shown display and Windows is held
         // to it, so nothing is switched and the engine finds the mode already set.
-        match self.remode(size) {
+        // ponytail: off until it is safe on a PC with physical screens: on game01 (RTX 4090) the
+        // mode-list update made Windows re-extend onto them, which privacy cannot allow.
+        match if IN_PLACE {
+            self.remode(size)
+        } else {
+            Err("off".into())
+        } {
             Ok(()) => {
                 tracing::info!(
                     ms = t.elapsed().as_millis() as u64,
