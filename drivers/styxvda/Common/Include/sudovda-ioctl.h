@@ -12,6 +12,7 @@ namespace SUDOVDA
 #define IOCTL_SET_RENDER_ADAPTER CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_GET_WATCHDOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_LIST_DISPLAYS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_SET_DISPLAY_MODE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x806, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_DRIVER_PING CTL_CODE(FILE_DEVICE_UNKNOWN, 0x888, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_GET_PROTOCOL_VERSION CTL_CODE(FILE_DEVICE_UNKNOWN, 0x8FF, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
@@ -23,7 +24,7 @@ typedef struct _SUVDA_PROTOCAL_VERSION {
 } SUVDA_PROTOCAL_VERSION, * PSUVDA_PROTOCAL_VERSION;
 
 // Please update the version after ioctl changed
-static const SUVDA_PROTOCAL_VERSION VDAProtocolVersion = { 0, 5, 0, false };
+static const SUVDA_PROTOCAL_VERSION VDAProtocolVersion = { 0, 6, 0, false };
 
 static const char* SUVDA_HARDWARE_ID = "root\\styx\\styxvda";
 
@@ -62,6 +63,16 @@ typedef struct _VIRTUAL_DISPLAY_INFO {
 typedef struct _VIRTUAL_DISPLAY_REMOVE_PARAMS {
 	GUID MonitorGuid;
 } VIRTUAL_DISPLAY_REMOVE_PARAMS, * PVIRTUAL_DISPLAY_REMOVE_PARAMS;
+
+// Give an owned display a new preferred mode in place: its target modes become the ones a display
+// added at that mode offers (IddCxMonitorUpdateModes2), and the caller then sets the mode.
+// RefreshRate is in Hz, or mHz from 1000 up, as for IOCTL_ADD_VIRTUAL_DISPLAY.
+typedef struct _VIRTUAL_DISPLAY_SET_MODE_PARAMS {
+	GUID MonitorGuid;
+	UINT Width;
+	UINT Height;
+	UINT RefreshRate;
+} VIRTUAL_DISPLAY_SET_MODE_PARAMS, * PVIRTUAL_DISPLAY_SET_MODE_PARAMS;
 
 typedef struct _VIRTUAL_DISPLAY_ADD_OUT {
 	LUID AdapterLuid;

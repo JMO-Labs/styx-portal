@@ -6,7 +6,7 @@
 //! one is removed so the desktop never falls back to a physical screen: add, show it alone,
 //! then remove the old. Dropping the screen closes the driver handle, and the driver removes
 //! the display.
-use crate::display::{Helper, target_path};
+use crate::display::{Helper, size_path, target_path};
 use crate::styxvda::{Display, StyxVda};
 
 /// Largest side a page may ask for; the driver's widest stock mode fits.
@@ -25,8 +25,11 @@ pub enum SwapError {
     Exposed(String),
 }
 
-/// Dark displays kept for a return to their size; past this the oldest is removed.
-const SPARES: usize = 3;
+/// Dark displays kept for a return to their size; past this the oldest is removed. Removing one
+/// mid-stream makes Windows re-extend onto every connected screen for a moment (the physical
+/// ones too), so the cap sits high: the driver allows 10, leaving room for a shown display and
+/// a second screen. All spares go when the stream ends.
+const SPARES: usize = 7;
 
 /// Used before any page has reported its size.
 pub const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
@@ -95,6 +98,18 @@ impl Screen {
             return Ok(false);
         }
         let t = std::time::Instant::now();
+        // In place first: the driver offers the size on the shown display and Windows is held
+        // to it, so nothing is switched and the engine finds the mode already set.
+        match self.remode(size) {
+            Ok(()) => {
+                tracing::info!(
+                    ms = t.elapsed().as_millis() as u64,
+                    "display resized in place"
+                );
+                return Ok(false);
+            }
+            Err(e) => tracing::info!("in-place resize refused ({e}); switching displays"),
+        }
         let next = match self
             .spare
             .iter()
@@ -126,6 +141,29 @@ impl Screen {
 }
 
 impl Screen {
+    /// Resize the shown display in place: the driver re-modes it (protocol 0.6) and the console
+    /// helper sets and holds the size. On failure the display goes back to its old mode.
+    fn remode(&mut self, size: (u32, u32)) -> Result<(), String> {
+        let old = self.size();
+        self.vda.set_mode(&self.shown, size.0, size.1)?;
+        let d = &self.shown;
+        let rec = (
+            d.adapter.LowPart,
+            d.adapter.HighPart,
+            d.target_id,
+            size.0,
+            size.1,
+        );
+        let bytes = serde_json::to_vec(&rec).map_err(|e| e.to_string())?;
+        styx_core::fsutil::write_atomic_private(&size_path(), &bytes).map_err(|e| e.to_string())?;
+        if let Err(e) = self.helper.run("virtual-size") {
+            let _ = self.vda.set_mode(&self.shown, old.0, old.1);
+            return Err(e);
+        }
+        (self.shown.width, self.shown.height) = size;
+        Ok(())
+    }
+
     /// Every path that keeps a spare ends here: past [`SPARES`] the oldest go (rare), and
     /// Windows' re-extend after a removal is undone at once.
     fn evict(&mut self) -> Result<(), SwapError> {

@@ -9,11 +9,11 @@
 use serde::{Deserialize, Serialize};
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
-    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_TARGET_DEVICE_NAME,
-    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS,
-    QUERY_DISPLAY_CONFIG_FLAGS, QueryDisplayConfig, SDC_ALLOW_CHANGES, SDC_APPLY,
-    SDC_TOPOLOGY_EXTEND, SDC_USE_SUPPLIED_DISPLAY_CONFIG, SET_DISPLAY_CONFIG_FLAGS,
-    SetDisplayConfig,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_TARGET_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
+    QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QUERY_DISPLAY_CONFIG_FLAGS, QueryDisplayConfig,
+    SDC_ALLOW_CHANGES, SDC_APPLY, SDC_SAVE_TO_DATABASE, SDC_TOPOLOGY_EXTEND,
+    SDC_USE_SUPPLIED_DISPLAY_CONFIG, SET_DISPLAY_CONFIG_FLAGS, SetDisplayConfig,
 };
 use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 
@@ -199,6 +199,56 @@ fn only(what: &str, matches: impl Fn(&DISPLAYCONFIG_PATH_INFO) -> bool) -> Resul
             now.len()
         ))
     }
+}
+
+/// The desktop size of target `id` on `adapter` while it is active.
+pub fn target_size(adapter: (u32, i32), id: u32) -> Result<Option<(u32, u32)>, String> {
+    let (paths, modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    Ok(source_of(&paths, &modes, adapter, id).map(|(_, m)| {
+        // SAFETY: `source_of` only returns source-mode records.
+        let s = unsafe { modes[m].Anonymous.sourceMode };
+        (s.width, s.height)
+    }))
+}
+
+/// Give the active target `id` on `adapter` a `w`x`h` desktop, saved to the display database so
+/// a later re-commit (a mode-list update, a hot plug) brings it back at that size.
+pub fn set_target_size(adapter: (u32, i32), id: u32, (w, h): (u32, u32)) -> Result<(), String> {
+    let (mut paths, mut modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    let (p, m) = source_of(&paths, &modes, adapter, id)
+        .ok_or_else(|| format!("target {id} is not active"))?;
+    // `source_of` only returns source-mode records; writing a union field is safe.
+    modes[m].Anonymous.sourceMode.width = w;
+    modes[m].Anonymous.sourceMode.height = h;
+    // The old target timing does not fit the new size: Windows picks one that does.
+    paths[p].targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
+    let flags =
+        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE;
+    // SAFETY: slices are valid for the call; SetDisplayConfig copies them.
+    let e = unsafe { SetDisplayConfig(Some(&paths), Some(&modes), flags) };
+    if e != 0 {
+        return Err(format!("SetDisplayConfig({w}x{h}) failed: {e}"));
+    }
+    Ok(())
+}
+
+/// The index of target `id`'s path and of its source mode record.
+fn source_of(
+    paths: &[DISPLAYCONFIG_PATH_INFO],
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+    adapter: (u32, i32),
+    id: u32,
+) -> Option<(usize, usize)> {
+    let p = paths.iter().position(|p| {
+        let a = p.targetInfo.adapterId;
+        (a.LowPart, a.HighPart) == adapter && p.targetInfo.id == id
+    })?;
+    // SAFETY: the union member QDC fills for a path without virtual-mode support.
+    let m = unsafe { paths[p].sourceInfo.Anonymous.modeInfoIdx } as usize;
+    modes
+        .get(m)
+        .filter(|r| r.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+        .map(|_| (p, m))
 }
 
 /// Put `t` back; if Windows refuses the saved arrays, extend onto every connected display.

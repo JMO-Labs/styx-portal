@@ -89,6 +89,10 @@ namespace Microsoft
 
 			uint8_t* pEdidData = nullptr;
 			VirtualMonitorMode preferredMode{};
+			// The mode before the last IOCTL_SET_DISPLAY_MODE, still offered: the display is in it
+			// until the caller sets the new one, and a mode list without the current mode makes
+			// Windows re-commit the display at a size of its own choosing.
+			VirtualMonitorMode previousMode{};
 			IDDCX_ADAPTER m_Adapter{};
 
 			IndirectMonitorContext(_In_ IDDCX_MONITOR Monitor);

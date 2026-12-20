@@ -18,6 +18,7 @@ Environment:
 #include "Driver.h"
 #include "edid.h"
 
+#include <algorithm>
 #include <tuple>
 #include <list>
 #include <iostream>
@@ -1130,7 +1131,7 @@ static UINT PreferredModeIndex(const vector<VirtualMonitorMode>& modes)
 }
 
 // The preferred mode of the display whose EDID is `edid`, or none. Unlocked for the same reason
-// as PreferredModeOf: IddCxMonitorArrival parses the description with monitorListOp held.
+// as TargetModesOf: IddCxMonitorArrival parses the description with monitorListOp held.
 static VirtualMonitorMode PreferredModeOfEdid(const void* edid)
 {
 	for (auto* ctx : monitorCtxList) {
@@ -1219,18 +1220,32 @@ NTSTATUS SudoVDAMonitorGetDefaultModes(IDDCX_MONITOR MonitorObject, const IDARG_
 	return STATUS_SUCCESS;
 }
 
+// The target modes of a display: its preferred mode's list, and the mode it had before the
+// last re-mode where that one is not already in it.
+static vector<VirtualMonitorMode> TargetModeList(const IndirectMonitorContext* ctx)
+{
+	auto modes = ModeList(ctx->preferredMode);
+	const auto& prev = ctx->previousMode;
+	if (prev.Width && std::none_of(modes.begin(), modes.end(), [&](const VirtualMonitorMode& m) {
+			return m.Width == prev.Width && m.Height == prev.Height && m.VSync == prev.VSync;
+		})) {
+		modes.push_back(prev);
+	}
+	return modes;
+}
+
 // Unlocked: IddCx calls the mode queries back from inside IddCxMonitorArrival and
 // IddCxMonitorUpdateModes2, which run with monitorListOp held.
-static VirtualMonitorMode PreferredModeOf(IDDCX_MONITOR MonitorObject)
+static vector<VirtualMonitorMode> TargetModesOf(IDDCX_MONITOR MonitorObject)
 {
-	return WdfObjectGet_IndirectMonitorContextWrapper(MonitorObject)->pContext->preferredMode;
+	return TargetModeList(WdfObjectGet_IndirectMonitorContextWrapper(MonitorObject)->pContext);
 }
 
 _Use_decl_annotations_
 NTSTATUS SudoVDAMonitorQueryModes(IDDCX_MONITOR MonitorObject, const IDARG_IN_QUERYTARGETMODES* pInArgs, IDARG_OUT_QUERYTARGETMODES* pOutArgs)
 {
 	try {
-		auto modes = ModeList(PreferredModeOf(MonitorObject));
+		auto modes = TargetModesOf(MonitorObject);
 		pOutArgs->TargetModeBufferOutputCount = (UINT)modes.size();
 		if (pInArgs->TargetModeBufferInputCount >= modes.size()) {
 			for (size_t i = 0; i < modes.size(); i++) {
@@ -1249,7 +1264,7 @@ _Use_decl_annotations_
 NTSTATUS SudoVDAMonitorQueryModes2(IDDCX_MONITOR MonitorObject, const IDARG_IN_QUERYTARGETMODES2* pInArgs, IDARG_OUT_QUERYTARGETMODES* pOutArgs)
 {
 	try {
-		auto modes = ModeList(PreferredModeOf(MonitorObject));
+		auto modes = TargetModesOf(MonitorObject);
 		pOutArgs->TargetModeBufferOutputCount = (UINT)modes.size();
 		if (pInArgs->TargetModeBufferInputCount >= modes.size()) {
 			for (size_t i = 0; i < modes.size(); i++) {
@@ -1462,6 +1477,61 @@ VOID SudoVDAIoDeviceControl(
 			}
 		}
 
+		break;
+	}
+	case IOCTL_SET_DISPLAY_MODE: {
+		if (InputBufferLength < sizeof(VIRTUAL_DISPLAY_SET_MODE_PARAMS)) {
+			Status = STATUS_BUFFER_TOO_SMALL;
+			break;
+		}
+		PVIRTUAL_DISPLAY_SET_MODE_PARAMS params;
+		Status = WdfRequestRetrieveInputBuffer(Request, sizeof(VIRTUAL_DISPLAY_SET_MODE_PARAMS), (PVOID*)&params, NULL);
+		if (!NT_SUCCESS(Status)) {
+			break;
+		}
+		if (!ValidMode(params->Width, params->Height, params->RefreshRate)) {
+			Status = STATUS_INVALID_PARAMETER;
+			break;
+		}
+		std::lock_guard<std::mutex> lg(monitorListOp);
+		auto* ctx = FindMonitor(params->MonitorGuid);
+		if (!ctx) {
+			Status = STATUS_NOT_FOUND;
+			break;
+		}
+		if (ctx->owner != WdfRequestGetFileObject(Request)) {
+			Status = STATUS_ACCESS_DENIED;
+			break;
+		}
+		VirtualMonitorMode mode = {params->Width, params->Height, params->RefreshRate};
+		if (mode.VSync < 1000) {
+			mode.VSync *= 1000;
+		}
+		auto previous = ctx->preferredMode;
+		auto before = ctx->previousMode;
+		// The mode queries IddCx calls back from inside the update read these unlocked.
+		ctx->previousMode = previous;
+		ctx->preferredMode = mode;
+		auto modes = TargetModeList(ctx);
+		if (IDD_IS_FUNCTION_AVAILABLE(IddCxMonitorUpdateModes2)) {
+			vector<IDDCX_TARGET_MODE2> targets;
+			for (const auto& m : modes) {
+				targets.push_back(CreateIddCxTargetMode2(m.Width, m.Height, m.VSync));
+			}
+			IDARG_IN_UPDATEMODES2 in = {IDDCX_UPDATE_REASON_OTHER, (UINT)targets.size(), targets.data()};
+			Status = IddCxMonitorUpdateModes2(ctx->GetMonitor(), &in);
+		} else {
+			vector<IDDCX_TARGET_MODE> targets;
+			for (const auto& m : modes) {
+				targets.push_back(CreateIddCxTargetMode(m.Width, m.Height, m.VSync));
+			}
+			IDARG_IN_UPDATEMODES in = {IDDCX_UPDATE_REASON_OTHER, (UINT)targets.size(), targets.data()};
+			Status = IddCxMonitorUpdateModes(ctx->GetMonitor(), &in);
+		}
+		if (!NT_SUCCESS(Status)) {
+			ctx->preferredMode = previous;
+			ctx->previousMode = before;
+		}
 		break;
 	}
 	case IOCTL_SET_RENDER_ADAPTER: {
