@@ -1,0 +1,60 @@
+From 32dbb21501126b9bfd9cbd87399d337581ceda8b Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Sun, 20 Dec 2026 16:04:29 -0500
+Subject: [PATCH] fix(display): leave a Windows display alone when it already
+ shows the asked mode
+
+Every ChangeDisplaySettingsExW re-commits the display set; on a host with
+physical screens one that landed right after Styx switched displays
+brought the switched-off display back attached, and the capture took it.
+---
+ crates/selkies/src/display/win32_display.rs | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
+index 94502ea..358a727 100644
+--- a/crates/selkies/src/display/win32_display.rs
++++ b/crates/selkies/src/display/win32_display.rs
+@@ -319,6 +319,9 @@ pub fn set_client_mode_transient(
+     {
+         return false;
+     }
++    if already_shows(name, width, height, None, None) {
++        return true;
++    }
+     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+     let mut mode = DEVMODEW {
+         dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+@@ -405,6 +408,9 @@ fn set_mode_inner(
+     if width <= 0 || height <= 0 {
+         return false;
+     }
++    if already_shows(name, width, height, x, y) {
++        return true;
++    }
+     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+     let mut mode = DEVMODEW {
+         dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+@@ -464,6 +470,19 @@ fn set_mode_inner(
+     status == DISP_CHANGE_SUCCESSFUL && mode_is_realized(name, width, height, x, y)
+ }
+ 
++/// Whether `name` already shows `width`x`height` (at `x`, `y` where given), so a mode set is a
++/// no-op. A mode set is never a no-op to Windows: every `ChangeDisplaySettingsExW` re-commits the
++/// display set, and one that lands while a Styx display was just switched for another can bring
++/// the switched-off display back attached, where the capture then finds it.
++fn already_shows(name: &str, width: i32, height: i32, x: Option<i32>, y: Option<i32>) -> bool {
++    current_mode(name).is_some_and(|actual| {
++        actual.width == width
++            && actual.height == height
++            && x.is_none_or(|expected| actual.x == expected)
++            && y.is_none_or(|expected| actual.y == expected)
++    })
++}
++
+ /// Check the geometry Windows actually realized after a successful mode-set call.
+ fn mode_is_realized(name: &str, width: i32, height: i32, x: Option<i32>, y: Option<i32>) -> bool {
+     let Some(actual) = current_mode(name) else {
+-- 
+2.53.0
+
