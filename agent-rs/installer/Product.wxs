@@ -97,6 +97,9 @@
                               Program="[ENGINEDIR]selkies.exe" Protocol="udp" Profile="private" Scope="localSubnet" />
         <fw:FirewallException Id="StyxEngineUdpPublic" Name="Styx engine media (local subnet, public profile)"
                               Program="[ENGINEDIR]selkies.exe" Protocol="udp" Profile="public" Scope="localSubnet" />
+        <!-- StyxVDA drops every display when the agent's 1 s keepalive is silent this long (its
+             default, 3 s, is tight under a game's load); a closed handle drops them anyway. -->
+        <RegistryValue Root="HKLM" Key="SOFTWARE\Styx\StyxVDA" Name="watchdog" Type="integer" Value="15" />
       </Component>
     </ComponentGroup>
   </Fragment>
