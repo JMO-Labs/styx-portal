@@ -11,9 +11,12 @@ $ErrorActionPreference = 'Stop'
 $Subject = 'CN=Styx Virtual Display (this PC)'
 
 function Remove-StyxCerts {
-    foreach ($store in 'Root', 'TrustedPublisher', 'My') {
-        Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Subject -eq $Subject |
-            Remove-Item -DeleteKey -ErrorAction SilentlyContinue
+    foreach ($store in 'My', 'Root', 'TrustedPublisher') {
+        foreach ($c in Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Subject -eq $Subject) {
+            # -DeleteKey binds only with a literal Cert: path, and only My holds keys.
+            $path = "Cert:\LocalMachine\$store\$($c.Thumbprint)"
+            if ($store -eq 'My') { Remove-Item -LiteralPath $path -DeleteKey } else { Remove-Item -LiteralPath $path }
+        }
     }
 }
 

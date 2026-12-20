@@ -43,8 +43,17 @@ pub fn ensure(pkg: &Path, state: &Path) -> Result<bool, String> {
     if same && Dev::open(&INTERFACE).is_some() {
         return Ok(false);
     }
-    let _ = fs::remove_dir_all(&dest);
-    fs::create_dir_all(&dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
+    let r = install(pkg, &dest);
+    if r.is_err() {
+        // A half-done copy must not pass for an installed driver on the next start.
+        let _ = fs::remove_dir_all(&dest);
+    }
+    r.map(|()| true)
+}
+
+fn install(pkg: &Path, dest: &Path) -> Result<(), String> {
+    let _ = fs::remove_dir_all(dest);
+    fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
     for f in FILES {
         fs::copy(pkg.join(f), dest.join(f)).map_err(|e| format!("copy {f}: {e}"))?;
     }
@@ -59,7 +68,7 @@ pub fn ensure(pkg: &Path, state: &Path) -> Result<bool, String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Remove the device, the package from the driver store, this machine's Styx certificates, and
