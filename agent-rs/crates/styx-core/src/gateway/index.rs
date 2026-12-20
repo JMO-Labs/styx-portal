@@ -17,6 +17,7 @@ pub const FAVICON: &str = shim!("favicon");
 pub const IDLE: &str = shim!("idle");
 pub const WEBRTC: &str = shim!("webrtc");
 pub const GAMEMODE: &str = shim!("gamemode");
+pub const TOUCH_CURSOR: &str = shim!("touchcursor");
 pub const CODECPREF: &str = shim!("codecpref");
 pub const CODEC_AUTO: &str = shim!("codec_auto");
 pub const TOUCH_SCROLL: &str = shim!("touch_scroll");
@@ -67,7 +68,7 @@ pub fn inject(html: &str, cfg: &GatewayConfig, icon_etag: Option<&str>) -> Strin
         );
     }
     // The rest need a <head>; the vid tagger (refit) is always on, there is no seat dir.
-    for s in [WEBRTC, GAMEMODE, CODECPREF, CODEC_AUTO, TOUCH_SCROLL, REFIT] {
+    for s in [WEBRTC, GAMEMODE, TOUCH_CURSOR, CODECPREF, CODEC_AUTO, TOUCH_SCROLL, REFIT] {
         put(&mut h, s, false);
     }
     h
@@ -103,7 +104,8 @@ mod tests {
         let out = inject("<head></head>", &c, None);
         let pos = |n: &str| out.find(n).unwrap();
         assert!(pos("styx-webrtc") < pos("styx-gamemode"));
-        assert!(pos("styx-gamemode") < pos("styx-codecpref"));
+        assert!(pos("styx-gamemode") < pos("styx-touchcursor"));
+        assert!(pos("styx-touchcursor") < pos("styx-codecpref"));
         assert!(pos("styx-codecpref") < pos("styx-codec-auto"));
         assert!(pos("styx-codec-auto") < pos("styx-refit"));
         assert!(out.ends_with("</head>"));
