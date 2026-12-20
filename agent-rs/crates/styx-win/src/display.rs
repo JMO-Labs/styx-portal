@@ -21,11 +21,12 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `virtual-only` waits for a freshly added monitor to appear in the display config.
 const APPEAR_TIMEOUT: Duration = Duration::from_secs(8);
 
-pub const OPS: [&str; 7] = [
+pub const OPS: [&str; 8] = [
     "serve",
     "snapshot",
     "virtual-only",
     "virtual-target",
+    "virtual-size",
     "virtual-existing",
     "restore",
     "dump",
@@ -41,6 +42,15 @@ pub fn target_path() -> PathBuf {
 pub fn record_path() -> PathBuf {
     state_dir().join("privacy.json")
 }
+
+/// The shown display's wanted size: `[adapter LowPart, adapter HighPart, target id, width,
+/// height]`, written by the service before `virtual-size`.
+pub fn size_path() -> PathBuf {
+    state_dir().join("virtual-size.json")
+}
+
+/// How long `virtual-size` waits for the size to hold.
+const SIZE_TIMEOUT: Duration = Duration::from_secs(4);
 
 fn log_path() -> PathBuf {
     state_dir().join("logs").join("privacy-display.log")
@@ -204,6 +214,30 @@ pub fn helper_main(op: &str) -> Result<(), String> {
                     Err(e) if Instant::now() >= end => return Err(e),
                     Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
+            }
+        }
+        "virtual-size" => {
+            let (lo, hi, id, w, h): (u32, i32, u32, u32, u32) =
+                serde_json::from_slice(&std::fs::read(size_path()).map_err(|e| e.to_string())?)
+                    .map_err(|e| format!("display size unreadable: {e}"))?;
+            // A mode-list update makes Windows re-commit the display a moment later, at a size
+            // of its own choosing: set ours until it has held for a few reads in a row.
+            let (end, mut held) = (Instant::now() + SIZE_TIMEOUT, 0);
+            loop {
+                match topology::target_size((lo, hi), id)? {
+                    Some(s) if s == (w, h) => held += 1,
+                    _ => {
+                        held = 0;
+                        topology::set_target_size((lo, hi), id, (w, h))?;
+                    }
+                }
+                if held >= 3 {
+                    return Ok(());
+                }
+                if Instant::now() >= end {
+                    return Err(format!("{w}x{h} did not hold on target {id}"));
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
         }
         "virtual-existing" => topology::virtual_only(MTT_MONITOR).map(|_| ()),
