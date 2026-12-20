@@ -140,34 +140,25 @@ fn run_agent(
         0,
     ));
 
-    // Ensure driver is installed on a background thread (non-blocking).
-    let install_dir = {
-        use std::env;
-        env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(PathBuf::from))
-            .unwrap_or_default()
-    };
-    let state_dir = platform.state_dir().map(PathBuf::from);
-    std::thread::spawn(move || {
-        if let Some(state) = state_dir {
-            let pkg_dir = install_dir.join("driver");
-            if pkg_dir.exists() {
-                let start = std::time::Instant::now();
-                match styx_win::driver::ensure(&pkg_dir, &state) {
-                    Ok(installed) => {
-                        let ms = start.elapsed().as_millis();
-                        if installed {
-                            tracing::info!("driver installed in {ms}ms");
-                        }
-                    }
-                    Err(e) => {
-                        tracing::warn!("driver ensure failed: {e}");
-                    }
-                }
+    // The Styx display driver, if the MSI carries it: installed off the start path. Until it
+    // answers, privacy mode falls back to the other virtual displays.
+    let pkg = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("driver")))
+        .filter(|d| d.is_dir());
+    if let Some(pkg) = pkg {
+        std::thread::spawn(move || {
+            let t = std::time::Instant::now();
+            match styx_win::driver::ensure(&pkg, &styx_win::state_dir()) {
+                Ok(true) => tracing::info!(
+                    ms = t.elapsed().as_millis() as u64,
+                    "display driver installed"
+                ),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("display driver: {e}"),
             }
-        }
-    });
+        });
+    }
 
     let opts = RunOptions {
         config_path: config,
