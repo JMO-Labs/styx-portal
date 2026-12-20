@@ -251,6 +251,7 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
         "/styx/activity" if post => super::webrtc::activity(&sh, req).await,
         "/styx/refit" if post => super::webrtc::refit(req).await,
         "/styx/gamemode" if post => misc::gamemode(&sh, req).await,
+        "/styx/viewport" if post => misc::viewport(&sh, req).await,
         "/" if get => index_page(&sh).await,
         "/styx-favicon" if get => misc::favicon(&sh),
         p if (get || req.method() == Method::HEAD)

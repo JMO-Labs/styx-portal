@@ -215,6 +215,31 @@ async fn gamemode_reports_the_physical_size_to_the_platform() {
 }
 
 #[tokio::test]
+async fn viewport_reports_the_requested_stream_size_to_the_platform() {
+    let (_e, g) = gw().await;
+    let post = |body: Value| {
+        client()
+            .post(g.url("/styx/viewport"))
+            .basic_auth(USER, Some(PASS))
+            .json(&body)
+            .send()
+    };
+    assert_eq!(post(json!({"w":0,"h":1450})).await.unwrap().status(), 400);
+    assert_eq!(
+        post(json!({"w":2448,"h":1450})).await.unwrap().status(),
+        204
+    );
+    for _ in 0..100 {
+        if !g.platform.viewports().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(g.platform.viewports(), vec![(2448, 1450)]);
+    assert!(g.platform.game_modes().is_empty());
+}
+
+#[tokio::test]
 async fn gamemode_bad_size_400_and_origin_403() {
     let (_e, g) = gw().await;
     let post = |body: Value, origin: Option<&str>| {

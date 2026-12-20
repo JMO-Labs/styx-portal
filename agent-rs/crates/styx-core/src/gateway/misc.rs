@@ -44,17 +44,10 @@ fn num(v: Option<&Value>) -> Option<f64> {
 /// `POST /styx/gamemode {active, w, h, dpr?}` or `{diag}`; the size is only validated
 /// (no seat to pin here), then reported to the platform.
 pub async fn gamemode(sh: &Shared, req: axum::extract::Request) -> Response {
-    if !origin_ok(req.headers()) {
-        return text(403, "forbidden origin");
-    }
-    let body = match http_body_util::Limited::new(req.into_body(), 4096)
-        .collect()
-        .await
-    {
-        Ok(b) => b.to_bytes(),
-        Err(_) => return text(400, "bad size"),
+    let d = match json_body(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
     };
-    let d: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if d.get("diag").is_some_and(Value::is_object) {
         return empty(204);
     }
@@ -68,4 +61,34 @@ pub async fn gamemode(sh: &Shared, req: axum::extract::Request) -> Response {
     } else {
         text(400, "bad size")
     }
+}
+
+/// A same-origin JSON body of at most 4 KiB, or the response refusing it.
+async fn json_body(req: axum::extract::Request) -> Result<Value, Response> {
+    if !origin_ok(req.headers()) {
+        return Err(text(403, "forbidden origin"));
+    }
+    let body = http_body_util::Limited::new(req.into_body(), 4096)
+        .collect()
+        .await
+        .map_err(|_| text(400, "bad size"))?
+        .to_bytes();
+    Ok(serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// `POST /styx/viewport {w, h}`: the stream size in physical pixels the page asked the engine
+/// for (its `r,WxH`), reported to the platform so a later stream can get it natively.
+pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
+    let d = match json_body(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    if !size_ok(&d) {
+        return text(400, "bad size");
+    }
+    let px = |k| num(d.get(k)).unwrap_or(0.0).round() as u32;
+    let size = (px("w"), px("h"));
+    let platform = sh.platform.clone();
+    tokio::task::spawn_blocking(move || platform.viewport(size));
+    empty(204)
 }

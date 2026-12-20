@@ -108,6 +108,8 @@ pub trait Platform: Send + Sync + 'static {
     }
     /// Client entered/left fullscreen game mode at `size` physical pixels.
     fn game_mode(&self, _active: bool, _size: (u32, u32)) {}
+    /// The page asked the engine for a `size` physical-pixel stream (its `r,WxH`).
+    fn viewport(&self, _size: (u32, u32)) {}
     /// Start the updater outside our own process tree.
     fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()>;
     fn updater_running(&self) -> bool;
