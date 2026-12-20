@@ -7,7 +7,10 @@ fn bin() -> Command {
 #[test]
 fn version_flag() {
     let o = bin().arg("--version").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "styx-agent 0.1.0\n");
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!("styx-agent {}\n", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 #[test]

@@ -4,8 +4,9 @@
 use super::gw_state::kill_path;
 use super::misc::size_ok;
 use super::server::{Shared, empty, origin_ok, text};
+use super::takeover::{Handover, split_flags};
 use super::turn::{RelayCounter, credit, parse_relay};
-use super::viewers::{split_sub, split_vid};
+use super::viewers::{is_shared, split_sub, split_vid};
 use super::ws::{BUSY_CODE, FINAL_CODE, Upstream, close_msg, connect_up, reject, to_client, to_up};
 use crate::fsutil::now_unix;
 use axum::extract::FromRequest;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message as TMsg;
 use tokio_util::sync::CancellationToken;
@@ -153,7 +155,14 @@ pub async fn signaling(sh: Arc<Shared>, req: axum::extract::Request) -> Response
         return text(409, "WebRTC is paused (TURN budget reached)");
     }
     let raw = req.uri().query().unwrap_or("").to_string();
-    let (qs, sid) = split_vid(&raw, &format!("wr{}", uuid::Uuid::new_v4().simple()));
+    let ua = req
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let (qs, flags) = split_flags(&raw, &ua);
+    let (qs, sid) = split_vid(&qs, &format!("wr{}", uuid::Uuid::new_v4().simple()));
     let (qs, owner) = split_sub(&qs);
     let up = match WebSocketUpgrade::from_request(req, &()).await {
         Ok(u) => u.max_message_size(usize::MAX).max_frame_size(usize::MAX),
@@ -164,18 +173,33 @@ pub async fn signaling(sh: Arc<Shared>, req: axum::extract::Request) -> Response
     if let Some(owner) = owner {
         return sub_signaling(sh, up, qs, owner, sid, now).await;
     }
-    let refuse = {
+    let shared = is_shared(&qs);
+    let takeover = flags.takeover && !shared;
+    let mut handover = None;
+    let refuse: Option<(u16, String)> = {
         let mut rt = sh.rt.lock().unwrap();
         rt.sessions
             .retain(|_, s| !s.socks.is_empty() || s.gone_at.is_none_or(|g| now - g <= grace));
         if let Some(why) = sh.platform.hold() {
-            Some((FINAL_CODE, why))
+            Some((FINAL_CODE, why.to_string()))
         } else if rt.sessions.get(&sid).is_some_and(|s| s.dead) {
-            Some((FINAL_CODE, "session ended"))
-        } else if rt.viewers.busy(&sid, now, sh.cfg.hold().as_secs_f64()) {
-            Some((BUSY_CODE, "superseded: in use on another device"))
-        } else {
+            Some((FINAL_CODE, "session ended".to_string()))
+        } else if takeover {
+            // Close the old device's sockets before the engine sees the new controller.
+            match rt.viewers.take_over(&sid, &flags.label, now) {
+                Ok(0) => None,
+                Ok(_) => {
+                    handover = Some(Handover::acquire(&sh, &mut rt));
+                    None
+                }
+                Err(who) => Some((BUSY_CODE, format!("busy:{who}"))),
+            }
+        } else if shared {
             None
+        } else {
+            rt.viewers
+                .busy_label(&sid, now, sh.cfg.hold().as_secs_f64())
+                .map(|who| (BUSY_CODE, format!("busy:{who}")))
         }
     };
     if let Some((code, why)) = refuse {
@@ -184,11 +208,21 @@ pub async fn signaling(sh: Arc<Shared>, req: axum::extract::Request) -> Response
     let Some(upstream) = connect_up(&sh, PATH, &qs).await else {
         return text(502, "stream backend unavailable");
     };
-    up.on_upgrade(move |s| session(sh, s, upstream, sid))
+    let label = flags.label;
+    up.on_upgrade(move |s| session(sh, s, upstream, sid, shared, label, handover))
 }
 
-async fn session(sh: Arc<Shared>, socket: WebSocket, up: Upstream, sid: String) {
+async fn session(
+    sh: Arc<Shared>,
+    socket: WebSocket,
+    up: Upstream,
+    sid: String,
+    shared: bool,
+    label: String,
+    handover: Option<Handover>,
+) {
     let sock = sh.next_sock();
+    let (ktx, krx) = unbounded_channel();
     let now = now_unix();
     let first = {
         let mut rt = sh.rt.lock().unwrap();
@@ -200,15 +234,17 @@ async fn session(sh: Arc<Shared>, socket: WebSocket, up: Upstream, sid: String) 
             .or_insert_with(|| Session::new(now));
         s.socks.insert(sock);
         s.gone_at = None;
-        rt.viewers.attach(&sid, sock, false, now);
+        rt.viewers.attach(&sid, sock, shared, now);
+        rt.viewers.register(&sid, sock, &label, ktx);
         rt.state.last_input_ts = now;
         sh.write_state_locked(&mut rt);
         before == 0
     };
+    drop(handover); // counted: the old sockets' closes can no longer zero the count
     if first {
         sh.notify_stream(true).await;
     }
-    raw_pump(&sh, socket, up, || watch(&sh, &sid)).await;
+    raw_pump(&sh, socket, up, || watch(&sh, &sid), Some(krx)).await;
     let now = now_unix();
     let (zero, cancels) = {
         let mut rt = sh.rt.lock().unwrap();
@@ -221,7 +257,7 @@ async fn session(sh: Arc<Shared>, socket: WebSocket, up: Upstream, sid: String) 
         rt.viewers.detach(&sid, sock, now);
         let cancels = if gone { rt.subs.remove(&sid) } else { None };
         sh.write_state_locked(&mut rt);
-        (rt.ws_conns + rt.rtc_conns == 0, cancels)
+        (rt.ws_conns + rt.rtc_conns + rt.handover == 0, cancels)
     };
     for (_, t) in cancels.into_iter().flatten() {
         t.cancel();
@@ -269,6 +305,7 @@ async fn raw_pump(
     socket: WebSocket,
     up: Upstream,
     check: impl Fn() -> Result<Duration, (u16, &'static str)>,
+    mut kick: Option<UnboundedReceiver<(u16, String)>>,
 ) {
     let hb = sh.cfg.timing.ws_heartbeat;
     let (csink, mut cstream) = socket.split();
@@ -304,7 +341,7 @@ async fn raw_pump(
         loop {
             let wait = match check() {
                 Ok(w) => w,
-                Err(c) => return Some(c),
+                Err((c, r)) => return Some((c, r.to_string())),
             };
             tokio::select! {
                 _ = tick.tick() => {
@@ -321,12 +358,13 @@ async fn raw_pump(
             }
         }
     };
-    let close = {
+    let close: Option<(u16, String)> = {
         tokio::pin!(c2u, u2c, ctl);
         tokio::select! {
             _ = &mut c2u => None,
-            _ = &mut u2c => Some((1000, "")),
+            _ = &mut u2c => Some((1000, String::new())),
             c = &mut ctl => c,
+            Some(k) = async { kick.as_mut()?.recv().await } => Some(k),
         }
     };
     if let Some((code, reason)) = close {
@@ -386,7 +424,7 @@ async fn sub_signaling(
                 Ok(Duration::from_millis(200))
             }
         };
-        raw_pump(&sh, s, upstream, check).await;
+        raw_pump(&sh, s, upstream, check, None).await;
         if let Some(v) = sh.rt.lock().unwrap().subs.get_mut(&owner) {
             v.retain(|(k, _)| *k != sock);
         }

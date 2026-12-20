@@ -25,7 +25,7 @@ async fn v11_9_busy_refused_4003() {
     let mut b = ws_connect(&g, "styx_vid=B").await;
     assert_eq!(
         expect_close(&mut b, MS(2000)).await,
-        (4003, "superseded: in use on another device".into())
+        (4003, "busy:another device".into())
     );
     send_echo(&mut a, "kd,65").await;
 }
@@ -225,4 +225,60 @@ async fn a_hold_cuts_live_streams_and_refuses_new_ones() {
     g.platform.hold_with(None);
     let mut c = ws_connect(&g, "styx_vid=H").await;
     send_echo(&mut c, "kd,1").await;
+}
+
+#[tokio::test]
+async fn takeover_skips_busy_and_moves_old_device() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=A&styx_dev=Phone").await;
+    send_echo(&mut a, "m2,10,10,0,0").await;
+    let mut b = ws_connect(&g, "styx_vid=B&styx_dev=Desk%20Top&styx_takeover=1").await;
+    send_echo(&mut b, "kd,1").await;
+    assert_eq!(
+        expect_close(&mut a, MS(2000)).await,
+        (4004, "moved:Desk Top".into())
+    );
+    assert_eq!(
+        g.platform.stream_events(),
+        vec![true],
+        "privacy never toggled"
+    );
+    drop(a); // the old socket finishes closing
+    wait_for("one connection", || g.state()["active_connections"] == 1).await;
+    assert_eq!(
+        g.platform.stream_events(),
+        vec![true],
+        "privacy never toggled"
+    );
+}
+
+#[tokio::test]
+async fn busy_reason_names_the_active_device() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=A&styx_dev=Phone").await;
+    send_echo(&mut a, "m2,10,10,0,0").await;
+    let mut b = ws_connect(&g, "styx_vid=B").await;
+    assert_eq!(
+        expect_close(&mut b, MS(2000)).await,
+        (4003, "busy:Phone".into())
+    );
+}
+
+#[tokio::test]
+async fn takeover_never_closes_a_viewer_and_rapid_repeat_is_refused() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect(&g, "styx_vid=A&styx_dev=Phone").await;
+    send_echo(&mut a, "m2,10,10,0,0").await;
+    let mut v = ws_connect(&g, "styx_vid=V&role=viewer").await;
+    send_echo(&mut v, "hello").await;
+    let mut b = ws_connect(&g, "styx_vid=B&styx_dev=Mac&styx_takeover=1").await;
+    send_echo(&mut b, "kd,1").await;
+    assert_eq!(expect_close(&mut a, MS(2000)).await.0, 4004);
+    send_echo(&mut v, "still here").await;
+    let mut c = ws_connect(&g, "styx_vid=C&styx_dev=Phone&styx_takeover=1").await;
+    assert_eq!(
+        expect_close(&mut c, MS(2000)).await,
+        (4003, "busy:Mac".into())
+    );
+    send_echo(&mut b, "kd,2").await;
 }

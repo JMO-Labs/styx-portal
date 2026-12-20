@@ -1,6 +1,11 @@
 //! Per-tab viewer bookkeeping and query-string helpers (contract §5.1-5.2).
+use super::takeover::{FALLBACK, GUARD_S, MOVED_CODE};
 use percent_encoding::percent_decode_str;
 use std::collections::{HashMap, HashSet};
+use tokio::sync::mpsc::UnboundedSender;
+
+/// Close request for one downstream socket: `(code, reason)`.
+pub type Kick = UnboundedSender<(u16, String)>;
 
 pub const MAX_VID: usize = 64;
 
@@ -41,6 +46,10 @@ pub fn split_sub(qs: &str) -> (String, Option<String>) {
     (keep.join("&"), owner)
 }
 
+fn label_or_default(l: &str) -> String {
+    if l.is_empty() { FALLBACK } else { l }.to_string()
+}
+
 /// selkies `role=viewer`: read-only, never owns the seat.
 pub fn is_shared(qs: &str) -> bool {
     qs.split('&').any(|p| p == "role=viewer")
@@ -54,11 +63,14 @@ struct Rec {
     start: Option<f64>,
     left_at: Option<f64>,
     ended: bool,
+    label: String,
+    kicks: Vec<(u64, Kick)>,
 }
 
 #[derive(Debug, Default)]
 pub struct Viewers {
     by_vid: HashMap<String, Rec>,
+    last_takeover: Option<(f64, String)>,
 }
 
 impl Viewers {
@@ -71,6 +83,7 @@ impl Viewers {
     pub fn detach(&mut self, vid: &str, sock: u64, now: f64) {
         if let Some(r) = self.by_vid.get_mut(vid) {
             r.socks.remove(&sock);
+            r.kicks.retain(|(s, _)| *s != sock);
             if r.socks.is_empty() {
                 r.left_at = Some(now);
             }
@@ -91,15 +104,56 @@ impl Viewers {
         }
     }
 
-    /// Another controller tab is connected and had input within `hold` seconds.
+    /// Device label and close channel of a freshly attached socket.
+    pub fn register(&mut self, vid: &str, sock: u64, label: &str, kick: Kick) {
+        let r = self.by_vid.entry(vid.to_string()).or_default();
+        r.label = label.to_string();
+        r.kicks.push((sock, kick));
+    }
+
+    /// Label of the controller that makes `vid` busy: another connected, non-shared tab
+    /// with input within `hold` seconds (the most recent one).
+    pub fn busy_label(&self, vid: &str, now: f64, hold: f64) -> Option<String> {
+        self.by_vid
+            .iter()
+            .filter(|(k, r)| {
+                !r.socks.is_empty()
+                    && !r.shared
+                    && *k != vid
+                    && r.last_input > 0.0
+                    && now - r.last_input < hold
+            })
+            .max_by(|a, b| a.1.last_input.total_cmp(&b.1.last_input))
+            .map(|(_, r)| label_or_default(&r.label))
+    }
+
     pub fn busy(&self, vid: &str, now: f64, hold: f64) -> bool {
-        self.by_vid.iter().any(|(k, r)| {
-            !r.socks.is_empty()
-                && !r.shared
-                && k != vid
-                && r.last_input > 0.0
-                && now - r.last_input < hold
-        })
+        self.busy_label(vid, now, hold).is_some()
+    }
+
+    /// Move the stream to `vid`: ask every other live non-shared vid's sockets to close
+    /// `4004 moved:<label>`. `Err(label)` when a take-over happened less than
+    /// [`GUARD_S`] ago (nothing is closed). Nothing to move (a reload of the same tab)
+    /// is `Ok(0)` and does not arm the guard. Shared viewers are never closed.
+    pub fn take_over(&mut self, vid: &str, label: &str, now: f64) -> Result<usize, String> {
+        let others = |r: &Rec| !r.shared && !r.socks.is_empty();
+        if !self.by_vid.iter().any(|(k, r)| k != vid && others(r)) {
+            return Ok(0);
+        }
+        if let Some((t, who)) = &self.last_takeover
+            && now - *t < GUARD_S
+        {
+            return Err(label_or_default(who));
+        }
+        let reason = format!("moved:{label}");
+        let mut n = 0;
+        for (_, r) in self.by_vid.iter().filter(|(k, r)| *k != vid && others(r)) {
+            for (_, k) in &r.kicks {
+                n += usize::from(k.send((MOVED_CODE, reason.clone())).is_ok());
+            }
+        }
+        self.last_takeover = Some((now, label.to_string()));
+        Ok(n)
     }
 
     /// A sub-display window needs its owner tab to be a live, non-shared viewer.
@@ -253,5 +307,62 @@ mod tests {
         v.attach("A", 2, false, T + 70.0);
         assert_eq!(v.session_start("A", T + 70.0, 60.0), T + 70.0);
         assert!(!v.is_ended("A", T + 71.0, 60.0));
+    }
+    #[test]
+    fn busy_label_is_the_active_vids() {
+        let mut v = Viewers::default();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        v.attach("A", 1, false, T);
+        v.register("A", 1, "iPhone", tx);
+        assert_eq!(v.busy_label("B", T + 1.0, 300.0), None, "no input yet");
+        v.mark_input("A", T);
+        assert_eq!(v.busy_label("B", T + 1.0, 300.0).as_deref(), Some("iPhone"));
+        assert_eq!(
+            v.busy_label("A", T + 1.0, 300.0),
+            None,
+            "never against itself"
+        );
+        v.attach("C", 2, false, T);
+        v.mark_input("C", T + 0.5);
+        assert_eq!(
+            v.busy_label("B", T + 1.0, 300.0).as_deref(),
+            Some("another device")
+        );
+    }
+    #[test]
+    fn take_over_kicks_others_not_viewers_or_self() {
+        let mut v = Viewers::default();
+        let mut rx = vec![];
+        for (vid, sock, shared) in [("A", 1, false), ("S", 2, true), ("N", 3, false)] {
+            let (tx, r) = tokio::sync::mpsc::unbounded_channel();
+            v.attach(vid, sock, shared, T);
+            v.register(vid, sock, vid, tx);
+            rx.push(r);
+        }
+        assert_eq!(v.take_over("N", "Mac", T + 1.0), Ok(1));
+        assert_eq!(rx[0].try_recv(), Ok((4004, "moved:Mac".to_string())));
+        assert!(rx[1].try_recv().is_err(), "shared viewer untouched");
+        assert!(rx[2].try_recv().is_err(), "new vid untouched");
+    }
+    #[test]
+    fn rapid_second_take_over_refused() {
+        let mut v = Viewers::default();
+        let mut keep = vec![];
+        for (vid, sock) in [("A", 1), ("B", 2)] {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            keep.push(rx);
+            v.attach(vid, sock, false, T);
+            v.register(vid, sock, vid, tx);
+        }
+        assert_eq!(v.take_over("B", "B", T), Ok(1));
+        assert_eq!(v.take_over("A", "A", T + 1.0), Err("B".to_string()));
+        assert_eq!(v.take_over("A", "A", T + 2.0), Ok(1), "guard expired");
+    }
+    #[test]
+    fn take_over_with_nobody_else_is_free() {
+        let mut v = Viewers::default();
+        v.attach("A", 1, false, T);
+        assert_eq!(v.take_over("A", "A", T), Ok(0));
+        assert_eq!(v.take_over("A", "A", T), Ok(0), "no guard armed");
     }
 }
