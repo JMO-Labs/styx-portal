@@ -21,6 +21,8 @@ pub const CODECPREF: &str = shim!("codecpref");
 pub const CODEC_AUTO: &str = shim!("codec_auto");
 pub const TOUCH_SCROLL: &str = shim!("touch_scroll");
 pub const REFIT: &str = shim!("refit");
+/// Plain JS (no `<script>` tag, so `node --check` works); wrapped on injection.
+pub const TAKEOVER: &str = shim!("takeover");
 
 /// Visible-during-connect grace of the title shim (ms).
 pub const VIS_GRACE_MS: u32 = 12000;
@@ -67,7 +69,16 @@ pub fn inject(html: &str, cfg: &GatewayConfig, icon_etag: Option<&str>) -> Strin
         );
     }
     // The rest need a <head>; the vid tagger (refit) is always on, there is no seat dir.
-    for s in [WEBRTC, GAMEMODE, CODECPREF, CODEC_AUTO, TOUCH_SCROLL, REFIT] {
+    let takeover = format!("<script id=\"styx-takeover\">{TAKEOVER}</script>");
+    for s in [
+        takeover.as_str(),
+        WEBRTC,
+        GAMEMODE,
+        CODECPREF,
+        CODEC_AUTO,
+        TOUCH_SCROLL,
+        REFIT,
+    ] {
         put(&mut h, s, false);
     }
     h
@@ -95,13 +106,18 @@ mod tests {
         let out = inject("<body>x</body>", &c, Some("e"));
         assert!(out.ends_with("<body>x</body>"));
         assert!(out.contains("styx-favicon?v=e") && out.contains("styx-rc"));
-        assert!(!out.contains("styx-refit") && !out.contains("styx-webrtc"));
+        assert!(
+            !out.contains("styx-refit")
+                && !out.contains("styx-webrtc")
+                && !out.contains("styx-takeover")
+        );
     }
     #[test]
     fn order_with_head() {
         let c = cfg(json!({}), "h");
         let out = inject("<head></head>", &c, None);
         let pos = |n: &str| out.find(n).unwrap();
+        assert!(pos("styx-takeover") < pos("styx-webrtc"));
         assert!(pos("styx-webrtc") < pos("styx-gamemode"));
         assert!(pos("styx-gamemode") < pos("styx-codecpref"));
         assert!(pos("styx-codecpref") < pos("styx-codec-auto"));

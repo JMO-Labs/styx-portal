@@ -172,7 +172,7 @@ async fn busy_signaling_4003_and_counts() {
     let mut b = sig(&g, "B").await;
     assert_eq!(
         expect_close(&mut b, MS(2000)).await,
-        (4003, "superseded: in use on another device".into())
+        (4003, "busy:another device".into())
     );
     assert_eq!(g.platform.stream_events(), vec![true]);
 }
@@ -197,4 +197,28 @@ async fn sub_signaling_follows_owner() {
         expect_close(&mut s, MS(3000)).await,
         (4003, "owner closed".into())
     );
+}
+
+#[tokio::test]
+async fn signaling_takeover_and_viewer_exempt() {
+    let (_e, g) = gw_with(|_| {}).await;
+    let mut a = ws_connect_at(&g, SIG, "styx_vid=A&styx_dev=Phone", None)
+        .await
+        .unwrap();
+    send_echo(&mut a, "hi").await;
+    assert_eq!(beacon(&g, json!({"sid":"A"})).await, 204);
+    let mut v = ws_connect_at(&g, SIG, "styx_vid=V&role=viewer", None)
+        .await
+        .unwrap();
+    send_echo(&mut v, "watch").await; // viewer is not refused as busy
+    let mut b = ws_connect_at(&g, SIG, "styx_vid=B&styx_dev=Mac&styx_takeover=1", None)
+        .await
+        .unwrap();
+    send_echo(&mut b, "go").await;
+    assert_eq!(
+        expect_close(&mut a, MS(2000)).await,
+        (4004, "moved:Mac".into())
+    );
+    send_echo(&mut v, "still here").await;
+    assert_eq!(g.platform.stream_events(), vec![true]);
 }

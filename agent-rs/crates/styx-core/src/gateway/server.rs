@@ -31,6 +31,8 @@ pub struct GwRuntime {
     pub got_frame: bool,
     pub last_frame: f64,
     pub flushed: f64,
+    /// Take-overs between closing the old sockets and counting the new one.
+    pub handover: u64,
     /// Sub-display windows by owner vid, closed when the owner's last socket goes.
     pub subs: std::collections::HashMap<String, Vec<(u64, CancellationToken)>>,
     /// WebRTC sessions by sid.

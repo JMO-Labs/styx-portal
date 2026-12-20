@@ -2,10 +2,11 @@
 //! activity tracking (contract §4.5, §5.1-5.6).
 use super::activity::{Msg, StallClock, is_frame};
 use super::server::{Shared, origin_ok, text};
+use super::takeover::{Handover, split_flags};
 use super::viewers::{is_shared, split_sub, split_vid};
 use crate::fsutil::now_unix;
 use axum::extract::FromRequest;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message as TMsg;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -20,13 +22,12 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use tokio_util::sync::CancellationToken;
 
 pub type Upstream = WebSocketStream<MaybeTlsStream<TcpStream>>;
-type Close = Option<(u16, &'static str)>;
+type Close = Option<(u16, String)>;
 
 pub const BUSY_CODE: u16 = 4003;
 pub const FINAL_CODE: u16 = 4001;
 /// How often a live stream re-asks [`crate::platform::Platform::hold`].
 const HOLD_CHECK: Duration = Duration::from_secs(1);
-const BUSY_MSG: &str = "superseded: in use on another device";
 
 pub async fn connect_up(sh: &Shared, path: &str, qs: &str) -> Option<Upstream> {
     let q = if qs.is_empty() {
@@ -44,7 +45,7 @@ pub async fn connect_up(sh: &Shared, path: &str, qs: &str) -> Option<Upstream> {
         .map(|(s, _)| s)
 }
 
-pub fn close_msg(code: u16, reason: &'static str) -> Message {
+pub fn close_msg(code: u16, reason: impl Into<Utf8Bytes>) -> Message {
     Message::Close(Some(CloseFrame {
         code,
         reason: reason.into(),
@@ -52,7 +53,7 @@ pub fn close_msg(code: u16, reason: &'static str) -> Message {
 }
 
 /// Complete the handshake, close with `code`, and give the peer a moment to echo it.
-pub async fn reject(mut s: WebSocket, code: u16, reason: &'static str) {
+pub async fn reject(mut s: WebSocket, code: u16, reason: impl Into<Utf8Bytes>) {
     let _ = s.send(close_msg(code, reason)).await;
     let _ = tokio::time::timeout(Duration::from_secs(2), async {
         while let Some(Ok(m)) = s.recv().await {
@@ -93,7 +94,14 @@ pub async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
         return text(403, "forbidden origin");
     }
     let raw = req.uri().query().unwrap_or("").to_string();
-    let (qs, vid) = split_vid(&raw, &format!("ws{}", uuid::Uuid::new_v4().simple()));
+    let ua = req
+        .headers()
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let (qs, flags) = split_flags(&raw, &ua);
+    let (qs, vid) = split_vid(&qs, &format!("ws{}", uuid::Uuid::new_v4().simple()));
     let (qs, owner) = split_sub(&qs);
     let up = match WebSocketUpgrade::from_request(req, &()).await {
         Ok(u) => u.max_message_size(usize::MAX).max_frame_size(usize::MAX),
@@ -103,11 +111,17 @@ pub async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
         return sub_handle(sh, up, qs, owner).await;
     }
     let shared = is_shared(&qs);
+    let takeover = flags.takeover && !shared;
     let now = now_unix();
     let (busy, ended) = {
         let rt = sh.rt.lock().unwrap();
         (
-            !shared && rt.viewers.busy(&vid, now, sh.cfg.hold().as_secs_f64()),
+            if shared || takeover {
+                None
+            } else {
+                rt.viewers
+                    .busy_label(&vid, now, sh.cfg.hold().as_secs_f64())
+            },
             sh.cfg.max_session_s > 0
                 && rt
                     .viewers
@@ -117,20 +131,45 @@ pub async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
     if let Some(why) = sh.platform.hold() {
         return up.on_upgrade(move |s| reject(s, FINAL_CODE, why));
     }
-    if busy {
-        return up.on_upgrade(|s| reject(s, BUSY_CODE, BUSY_MSG));
+    if let Some(who) = busy {
+        return up.on_upgrade(move |s| reject(s, BUSY_CODE, format!("busy:{who}")));
     }
     if ended {
         return up.on_upgrade(|s| reject(s, FINAL_CODE, "session ended"));
     }
+    // Close the old device's sockets before the engine sees the new controller (it would
+    // supersede the old one with its own close); the guard holds the connection count.
+    let handover = if takeover {
+        let mut rt = sh.rt.lock().unwrap();
+        match rt.viewers.take_over(&vid, &flags.label, now) {
+            Ok(0) => None,
+            Ok(_) => Some(Handover::acquire(&sh, &mut rt)),
+            Err(who) => {
+                drop(rt);
+                return up.on_upgrade(move |s| reject(s, BUSY_CODE, format!("busy:{who}")));
+            }
+        }
+    } else {
+        None
+    };
     let Some(upstream) = connect_up(&sh, "/api/websockets", &qs).await else {
         return text(502, "stream backend unavailable");
     };
-    up.on_upgrade(move |s| session(sh, s, upstream, vid, shared))
+    let label = flags.label;
+    up.on_upgrade(move |s| session(sh, s, upstream, vid, shared, label, handover))
 }
 
-async fn session(sh: Arc<Shared>, socket: WebSocket, up: Upstream, vid: String, shared: bool) {
+async fn session(
+    sh: Arc<Shared>,
+    socket: WebSocket,
+    up: Upstream,
+    vid: String,
+    shared: bool,
+    label: String,
+    handover: Option<Handover>,
+) {
     let sock = sh.next_sock();
+    let (ktx, krx) = unbounded_channel();
     let opened = now_unix();
     let (first, start) = {
         let mut rt = sh.rt.lock().unwrap();
@@ -143,15 +182,17 @@ async fn session(sh: Arc<Shared>, socket: WebSocket, up: Upstream, vid: String, 
             rt.last_frame = opened;
         }
         rt.viewers.attach(&vid, sock, shared, opened);
+        rt.viewers.register(&vid, sock, &label, ktx);
         let grace = sh.cfg.timing.grace.as_secs_f64();
         let start = rt.viewers.session_start(&vid, opened, grace);
         sh.write_state_locked(&mut rt);
         (before == 0, start)
     };
+    drop(handover); // counted: the old sockets' closes can no longer zero the count
     if first {
         sh.notify_stream(true).await;
     }
-    pump(&sh, socket, up, &vid, opened, start).await;
+    pump(&sh, socket, up, &vid, opened, start, krx).await;
     let now = now_unix();
     let (zero, cancels) = {
         let mut rt = sh.rt.lock().unwrap();
@@ -163,7 +204,7 @@ async fn session(sh: Arc<Shared>, socket: WebSocket, up: Upstream, vid: String, 
             rt.subs.remove(&vid)
         };
         sh.write_state_locked(&mut rt);
-        (rt.ws_conns + rt.rtc_conns == 0, cancels)
+        (rt.ws_conns + rt.rtc_conns + rt.handover == 0, cancels)
     };
     for (_, t) in cancels.into_iter().flatten() {
         t.cancel();
@@ -173,7 +214,15 @@ async fn session(sh: Arc<Shared>, socket: WebSocket, up: Upstream, vid: String, 
     }
 }
 
-async fn pump(sh: &Shared, socket: WebSocket, up: Upstream, vid: &str, opened: f64, start: f64) {
+async fn pump(
+    sh: &Shared,
+    socket: WebSocket,
+    up: Upstream,
+    vid: &str,
+    opened: f64,
+    start: f64,
+    mut kick: UnboundedReceiver<(u16, String)>,
+) {
     let t = &sh.cfg.timing;
     let (csink, mut cstream) = socket.split();
     let csink = Mutex::new(csink);
@@ -221,7 +270,7 @@ async fn pump(sh: &Shared, socket: WebSocket, up: Upstream, vid: &str, opened: f
         let mut tick = tokio::time::interval_at(Instant::now() + hb, hb);
         loop {
             if let Some(why) = sh.platform.hold() {
-                return Some((FINAL_CODE, why));
+                return Some((FINAL_CODE, why.to_string()));
             }
             let now = now_unix();
             let idle_wait = if sh.cfg.idle_active() {
@@ -229,7 +278,7 @@ async fn pump(sh: &Shared, socket: WebSocket, up: Upstream, vid: &str, opened: f
                 let idle = now - last;
                 let lim = sh.cfg.idle_timeout_s as f64;
                 if idle >= lim {
-                    return Some((FINAL_CODE, "idle timeout"));
+                    return Some((FINAL_CODE, "idle timeout".to_string()));
                 }
                 Duration::from_secs_f64((lim - idle).min(1.0) + 0.001)
             } else {
@@ -239,7 +288,7 @@ async fn pump(sh: &Shared, socket: WebSocket, up: Upstream, vid: &str, opened: f
                 let left = start + sh.cfg.max_session_s as f64 - now;
                 if left <= 0.0 {
                     sh.rt.lock().unwrap().viewers.mark_ended(vid);
-                    return Some((FINAL_CODE, "max-session"));
+                    return Some((FINAL_CODE, "max-session".to_string()));
                 }
                 Duration::from_secs_f64(left.min(3600.0))
             } else {
@@ -262,8 +311,9 @@ async fn pump(sh: &Shared, socket: WebSocket, up: Upstream, vid: &str, opened: f
         tokio::pin!(c2u, u2c, ctl);
         tokio::select! {
             _ = &mut c2u => None,
-            _ = &mut u2c => Some((1000, "")),
+            _ = &mut u2c => Some((1000, String::new())),
             c = &mut ctl => c,
+            Some(k) = kick.recv() => Some(k),
         }
     };
     if let Some((code, reason)) = close {

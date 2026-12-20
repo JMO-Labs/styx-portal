@@ -1,6 +1,6 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor (default: all). Exits non-zero
+// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover (default: all). Exits non-zero
 // on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
 // privacy hold (2 min by default), so the connect switches the console to the virtual display.
 // Point it at a test machine: each case connects as the controller and moves the remote pointer.
@@ -116,6 +116,34 @@ const CASES = {
       await p.evaluate(() => window.webrtcInput.send('SET_NATIVE_CURSOR_RENDERING,0'));
       return { pass: r.drawn, ...r };
     } finally { await b.close(); }
+  },
+  async takeover() {
+    // A busy desktop; a phone asks, takes over, and the desktop takes it back.
+    const a = await open(false);
+    const b = await chromium.launch({ executablePath: CHROME, headless: true,
+      args: [`--unsafely-treat-insecure-origin-as-secure=${new globalThis.URL(URL).origin}`, '--no-sandbox'] });
+    try {
+      await a.p.mouse.click(700, 600);
+      const c = await b.newContext({ httpCredentials: { username: USER, password: PASS },
+        viewport: { width: 900, height: 600 }, hasTouch: true, isMobile: true });
+      const p = await c.newPage();
+      await p.goto(URL);
+      const ask = p.locator('[aria-labelledby="styx-tk-h"]');
+      await ask.waitFor({ timeout: 20000 });
+      const asked = (await ask.textContent()) || '';
+      const t0 = Date.now();
+      await p.getByRole('button', { name: 'Take over' }).click();
+      await a.p.locator('[aria-labelledby="styx-tk-h"]').waitFor({ timeout: 15000 });
+      const moved = (await a.p.locator('[aria-labelledby="styx-tk-h"]').textContent()) || '';
+      await p.waitForFunction(() => window.webrtcInput && window.webrtcInput.inputAttached, null, { timeout: 40000 });
+      const tookMs = Date.now() - t0;
+      await p.waitForTimeout(2000); // past the gateway's take-over guard
+      await a.p.getByRole('button', { name: 'Take back' }).click();
+      await p.locator('[aria-labelledby="styx-tk-h"]').waitFor({ timeout: 15000 });
+      await a.p.waitForFunction(() => window.webrtcInput && window.webrtcInput.inputAttached, null, { timeout: 40000 });
+      const pass = /^In use on /.test(asked) && /^Moved to /.test(moved);
+      return { pass, asked: asked.slice(0, 40), moved: moved.slice(0, 40), tookMs };
+    } finally { await b.close(); await a.b.close(); }
   },
 };
 

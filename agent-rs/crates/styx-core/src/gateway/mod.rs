@@ -10,6 +10,7 @@ pub mod index;
 pub mod misc;
 pub mod proxy;
 pub mod server;
+pub mod takeover;
 pub mod turn;
 pub mod viewers;
 pub mod webrtc;
