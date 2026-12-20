@@ -1,0 +1,36 @@
+From bb1678c461e0889c344368bef291bbe6c3fc0d44 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Sun, 20 Dec 2026 12:29:44 -0500
+Subject: [PATCH] fix(selkies): restart a Windows capture whose output size
+ changed
+
+classify_running_captures tracked the new size before the realized-layout
+pass compared against it, so a resized Windows output kept its desktop
+duplication at the old size (WebSocket mode).
+---
+ crates/selkies/src/ws/server.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index f87197b..938fdb8 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -4652,7 +4652,14 @@ impl WsService {
+             match fresh.filter(|f| vnc || structurally_same(f, &old)) {
+                 Some(mut fresh) => {
+                     if (fresh.width, fresh.height) != (old.width, old.height) {
+-                        self.settle_depth_on_resize(&did, &mut fresh);
++                        if cfg!(target_os = "windows") {
++                            // Desktop duplication is sized when it starts: the tracked size stays
++                            // the running one, so the realized-layout pass sees the change and
++                            // restarts the output (`retarget_realized_windows`).
++                            (fresh.width, fresh.height) = (old.width, old.height);
++                        } else {
++                            self.settle_depth_on_resize(&did, &mut fresh);
++                        }
+                     }
+                     self.track_capture(&did, |cs| *cs = fresh);
+                     keep.insert(did);
+-- 
+2.53.0
+
