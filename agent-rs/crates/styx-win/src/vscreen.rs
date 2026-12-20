@@ -118,6 +118,20 @@ impl Screen {
     }
 }
 
+impl Screen {
+    /// Show the display alone again if Windows has brought other displays back: it re-applies
+    /// its saved layout for the displays present some time after a display arrives or leaves,
+    /// which can land after a swap's own re-show (seen on NVIDIA). Applies nothing when the
+    /// layout is right. The target file still names `shown`: every show writes it first.
+    pub fn enforce(&mut self) -> Result<(), String> {
+        self.helper.run("virtual-target").or_else(|first| {
+            tracing::warn!("display guard: {first}; restarting the helper");
+            self.helper = Helper::start()?;
+            self.helper.run("virtual-target")
+        })
+    }
+}
+
 fn add_and_show(
     vda: &StyxVda,
     helper: &mut Helper,

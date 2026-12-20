@@ -21,9 +21,12 @@ pub struct WinPlatform {
 
 impl Default for WinPlatform {
     fn default() -> Self {
+        let privacy = Arc::new(Privacy::new(state_dir()));
+        // ponytail: an idle sleeper in CLI runs too; spawn it from the service if that matters.
+        Privacy::guard(privacy.clone());
         WinPlatform {
             updater: Mutex::default(),
-            privacy: Arc::new(Privacy::new(state_dir())),
+            privacy,
             hold: Hold::default(),
             framerate: AtomicU32::new(60),
             grace_s: AtomicU64::new(DEFAULT_GRACE_S),
