@@ -68,7 +68,15 @@ pub fn inject(html: &str, cfg: &GatewayConfig, icon_etag: Option<&str>) -> Strin
         );
     }
     // The rest need a <head>; the vid tagger (refit) is always on, there is no seat dir.
-    for s in [WEBRTC, GAMEMODE, TOUCH_CURSOR, CODECPREF, CODEC_AUTO, TOUCH_SCROLL, REFIT] {
+    for s in [
+        WEBRTC,
+        GAMEMODE,
+        TOUCH_CURSOR,
+        CODECPREF,
+        CODEC_AUTO,
+        TOUCH_SCROLL,
+        REFIT,
+    ] {
         put(&mut h, s, false);
     }
     h
