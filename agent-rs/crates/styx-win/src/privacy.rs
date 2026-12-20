@@ -19,7 +19,7 @@ use crate::launch::{WinProcess, spawn_as_console_user, spawn_in_console_persiste
 use crate::session::console_locked;
 use crate::vdd::Vdd;
 use crate::vscreen::{DEFAULT_SIZE, Screen, SwapError, sane};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -45,6 +45,10 @@ pub struct Ops {
     pub lock: Step,
     /// Put the saved display layout back.
     pub restore: Step,
+    /// Mute the PC's speakers, saving their state in the given dir ([`crate::audio`]).
+    pub mute: Box<dyn Fn(&Path) -> Result<usize, String> + Send + Sync>,
+    /// Put the speakers' saved state back.
+    pub unmute: Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>,
 }
 
 impl Ops {
@@ -52,6 +56,8 @@ impl Ops {
         Ops {
             lock: Box::new(lock_confirmed),
             restore: Box::new(|| run_helper("restore")),
+            mute: Box::new(crate::audio::mute_local),
+            unmute: Box::new(crate::audio::restore),
         }
     }
 }
@@ -266,6 +272,11 @@ impl Privacy {
         let t = std::time::Instant::now();
         self.blank_displays(st);
         self.ensure_hook(st);
+        // After the screens and input: sound is the lesser leak, and it must not delay them.
+        match (self.ops.mute)(&self.dir) {
+            Ok(n) => tracing::info!(speakers = n, "privacy mode: local speakers muted"),
+            Err(e) => Self::fail(st, "mute the local speakers", e),
+        }
         tracing::info!(ms = t.elapsed().as_millis() as u64, "privacy mode: on");
     }
 
@@ -348,6 +359,9 @@ impl Privacy {
             let _ = h.kill(); // the hook is not job-bound: it outlives a crashed agent on purpose
         }
         self.undo_displays(st);
+        if let Err(e) = (self.ops.unmute)(&self.dir) {
+            Self::fail(st, "unmute the local speakers", e);
+        }
         let _ = std::fs::remove_file(self.marker());
     }
 
@@ -396,6 +410,9 @@ impl Privacy {
             return;
         }
         self.undo_displays(&mut st);
+        if let Err(e) = (self.ops.unmute)(&self.dir) {
+            Self::fail(&mut st, "unmute the local speakers", e);
+        }
         let _ = std::fs::remove_file(self.marker());
     }
 

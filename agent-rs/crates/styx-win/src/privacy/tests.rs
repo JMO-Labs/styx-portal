@@ -17,6 +17,8 @@ fn fixture(lock_ok: bool) -> (tempfile::TempDir, Privacy, Log) {
             l2.lock().unwrap().push("restore");
             Ok(())
         }),
+        mute: Box::new(|_| Ok(0)),
+        unmute: Box::new(|_| Ok(())),
     };
     let p = Privacy::with_ops(dir.path().to_path_buf(), ops);
     (dir, p, log)
