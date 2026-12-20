@@ -1,0 +1,55 @@
+From 36eb3e865cc24dc16d4263439567f42c6c52a459 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Sun, 20 Dec 2026 14:49:26 -0500
+Subject: [PATCH] fix(selkies): never start a stream under the default rate a
+ page remembered
+
+A page remembered the rate its last session held; one that collapsed
+(a stall, a resize storm) left about 1.3 Mbit/s, and every session after
+it opened there, starved on a path that carries 33. Start no lower than
+START_KBPS.
+---
+ crates/selkies/src/ws/steer.rs | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
+index fd328ba..a32f5b4 100644
+--- a/crates/selkies/src/ws/steer.rs
++++ b/crates/selkies/src/ws/steer.rs
+@@ -837,11 +837,14 @@ pub fn remembered_kbps(remembered: Option<&serde_json::Value>) -> Option<f64> {
+     (kbps.is_finite() && kbps > 0.0).then_some(kbps)
+ }
+ 
+-/// The rate a steered stream starts at: the one its page remembered, else `START_KBPS`, within
+-/// the configured range and under the ceiling.
++/// The rate a steered stream starts at: the one its page remembered, never under `START_KBPS`,
++/// within the configured range and under the ceiling. A remembered rate is a floor no lower than
++/// the default start: a session that collapsed (a stall, a resize storm) left its page a rate
++/// of a megabit or so, and every session after it opened there and was starved; the climb
++/// from `START_KBPS` costs a path that really carries less a second of queue.
+ pub fn start_kbps(remembered: Option<&serde_json::Value>, lo_kbps: f64, ceiling_kbps: f64) -> f64 {
+     remembered_kbps(remembered)
+-        .unwrap_or(START_KBPS)
++        .map_or(START_KBPS, |k| k.max(START_KBPS))
+         .min(ceiling_kbps)
+         .max(lo_kbps)
+ }
+@@ -2104,8 +2107,13 @@ pub(crate) mod tests {
+         );
+         assert_eq!(hold.note(2000.0, 30.0), None);
+         assert_eq!(hold.note(2000.0, 31.0), Some(2000));
+-        assert_eq!(start_kbps(Some(&json!("3000")), 100.0, 30000.0), 3000.0);
+-        assert_eq!(start_kbps(Some(&json!(50)), 100.0, 30000.0), 100.0);
++        assert_eq!(start_kbps(Some(&json!("12000")), 100.0, 30000.0), 12000.0);
++        assert_eq!(
++            start_kbps(Some(&json!("1292")), 100.0, 30000.0),
++            START_KBPS,
++            "a collapsed rate is not kept"
++        );
++        assert_eq!(start_kbps(Some(&json!(50)), 100.0, 30000.0), START_KBPS);
+         assert_eq!(start_kbps(Some(&json!(90000)), 100.0, 30000.0), 30000.0);
+         assert_eq!(
+             start_kbps(Some(&json!("inf")), 100.0, 30000.0),
+-- 
+2.53.0
+
