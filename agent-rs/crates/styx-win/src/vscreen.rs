@@ -9,6 +9,22 @@
 use crate::display::{Helper, target_path};
 use crate::styxvda::{Display, StyxVda};
 
+/// Largest side a page may ask for; the driver's widest stock mode fits.
+pub const MAX_SIDE: u32 = 8192;
+
+/// A size the driver can make: both sides in `1..=MAX_SIDE`.
+pub fn sane((w, h): (u32, u32)) -> bool {
+    (1..=MAX_SIDE).contains(&w) && (1..=MAX_SIDE).contains(&h)
+}
+
+/// A swap that failed. `Exposed`: the old display is gone and the new one could not be shown
+/// alone, so Windows may have extended the desktop onto the physical screens.
+#[derive(Debug)]
+pub enum SwapError {
+    Kept(String),
+    Exposed(String),
+}
+
 /// Used before any page has reported its size.
 pub const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
 /// Scale factors the driver offers each display at (`mode_scale_factors` in the driver).
@@ -59,24 +75,38 @@ impl Screen {
 
     /// Give the stream `size`: nothing when the display offers it (the engine sets it in place),
     /// else a new display, shown before the old one is removed (`true`).
-    pub fn resize(&mut self, size: (u32, u32), hz: u32) -> Result<bool, String> {
+    pub fn resize(&mut self, size: (u32, u32), hz: u32) -> Result<bool, SwapError> {
+        if !sane(size) {
+            return Err(SwapError::Kept(format!("{size:?} is out of range")));
+        }
         if offers(self.size(), size) {
             return Ok(false);
         }
         let t = std::time::Instant::now();
-        let next = self.vda.add(size.0, size.1, hz * 1000, "Styx")?;
+        let next = self
+            .vda
+            .add(size.0, size.1, hz * 1000, "Styx")
+            .map_err(SwapError::Kept)?;
         let added = t.elapsed().as_millis() as u64;
         if let Err(e) = show(&mut self.helper, &next) {
             let _ = self.vda.remove(&next.guid);
-            return Err(e);
+            return Err(SwapError::Kept(e));
         }
         let shown = t.elapsed().as_millis() as u64;
         let old = std::mem::replace(&mut self.shown, next);
-        self.vda.remove(&old.guid)?;
+        // The new display is shown alone: a failed remove leaves the old one dark, not exposed.
+        self.vda.remove(&old.guid).map_err(SwapError::Kept)?;
         let removed = t.elapsed().as_millis() as u64;
         // A display leaving makes Windows apply the layout it keeps for the displays that
-        // remain, which extends onto the physical screens: show the new one alone again.
-        let r = show(&mut self.helper, &self.shown);
+        // remain, which extends onto the physical screens: show the new one alone again,
+        // through a fresh helper if this one is gone.
+        let r = show(&mut self.helper, &self.shown)
+            .or_else(|first| {
+                tracing::warn!("re-show failed ({first}); restarting the helper");
+                self.helper = Helper::start()?;
+                show(&mut self.helper, &self.shown)
+            })
+            .map_err(SwapError::Exposed);
         tracing::info!(
             added,
             shown,

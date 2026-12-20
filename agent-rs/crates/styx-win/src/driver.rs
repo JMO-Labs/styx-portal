@@ -32,6 +32,9 @@ const START_TIMEOUT: Duration = Duration::from_secs(15);
 /// Install the package in `pkg` unless this machine already runs it: `Ok(false)` when the copy
 /// in `<state>\driver` matches it and the device answers, `Ok(true)` after installing.
 pub fn ensure(pkg: &Path, state: &Path) -> Result<bool, String> {
+    // The catalog signed here is trusted machine-wide: stage it only where SYSTEM and
+    // Administrators alone can write.
+    crate::acl::secure_state_dir(state).map_err(|e| format!("secure {}: {e}", state.display()))?;
     let dest = state.join("driver");
     // The catalog is compared by neither copy: ours is signed.
     let same = FILES[..2].iter().all(
@@ -62,6 +65,7 @@ pub fn ensure(pkg: &Path, state: &Path) -> Result<bool, String> {
 /// Remove the device, the package from the driver store, this machine's Styx certificates, and
 /// the state dir's copy. Every step runs; the first failure is returned.
 pub fn remove(script_dir: &Path, state: &Path) -> Result<(), String> {
+    crate::acl::secure_state_dir(state).map_err(|e| format!("secure {}: {e}", state.display()))?;
     let mut first = None;
     let mut note = |r: Result<(), String>| {
         if let Err(e) = r {

@@ -225,6 +225,9 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
             .send()
     };
     assert_eq!(post(json!({"w":0,"h":1450})).await.unwrap().status(), 400);
+    // A tiny `dpr` must not smuggle a huge size past the check.
+    let huge = json!({"w":4_000_000_000u64,"h":1450,"dpr":0.000001});
+    assert_eq!(post(huge).await.unwrap().status(), 400);
     assert_eq!(
         post(json!({"w":2448,"h":1450})).await.unwrap().status(),
         204

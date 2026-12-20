@@ -41,4 +41,4 @@ pub mod vdd;
 #[cfg(windows)]
 pub mod vscreen;
 #[cfg(windows)]
-pub use platform::WinPlatform;
+pub use platform::{WinPlatform, state_dir};

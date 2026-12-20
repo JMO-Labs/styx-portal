@@ -198,10 +198,7 @@ fn driver_command(args: &[String]) -> ExitCode {
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))
         .unwrap_or_default();
-    let state_dir = match std::env::var("ProgramData") {
-        Ok(pd) => PathBuf::from(pd).join("Styx"),
-        Err(_) => return ExitCode::from(1),
-    };
+    let state_dir = styx_win::state_dir();
 
     match subcommand {
         Some("install") => {

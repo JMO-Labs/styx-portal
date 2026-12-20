@@ -18,7 +18,7 @@ use crate::display::run_helper;
 use crate::launch::{WinProcess, spawn_as_console_user, spawn_in_console_persistent};
 use crate::session::console_locked;
 use crate::vdd::Vdd;
-use crate::vscreen::{DEFAULT_SIZE, Screen};
+use crate::vscreen::{DEFAULT_SIZE, Screen, SwapError, sane};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,6 +93,7 @@ impl Privacy {
         let want = std::fs::read(state_dir.join(WANT))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
+            .filter(|&(size, hz): &((u32, u32), u32)| sane(size) && (1..=500).contains(&hz))
             .unwrap_or((DEFAULT_SIZE, 60));
         Privacy {
             dir: state_dir,
@@ -108,6 +109,9 @@ impl Privacy {
     /// state is left to the call that superseded it, so a drag-resize settles on its last size.
     /// `true` when a new display took the size.
     pub fn viewport(&self, size: (u32, u32), hz: u32) -> bool {
+        if !sane(size) || !(1..=500).contains(&hz) {
+            return false;
+        }
         let want = (size, hz);
         *self.want.lock().unwrap_or_else(|e| e.into_inner()) = want;
         if let Ok(b) = serde_json::to_vec(&want) {
@@ -133,8 +137,16 @@ impl Privacy {
                 }
                 replaced
             }
-            Err(e) => {
+            Err(SwapError::Kept(e)) => {
                 tracing::warn!("virtual display cannot take {size:?}: {e}");
+                false
+            }
+            // Fail to locked: the physical screens may show the session.
+            Err(SwapError::Exposed(e)) => {
+                Self::fail(&mut st, "keep the physical screens dark", &e);
+                if let Err(l) = (self.ops.lock)() {
+                    tracing::error!("privacy mode: cannot lock after a failed swap: {l}");
+                }
                 false
             }
         }
