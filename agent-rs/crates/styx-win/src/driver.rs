@@ -149,8 +149,10 @@ fn devices(mut f: impl FnMut(HDEVINFO, &SP_DEVINFO_DATA)) -> Result<bool, String
             continue;
         }
         let wide: Vec<u16> = buf
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         if multi_sz_has(&wide, HARDWARE_ID) {
             found = true;
@@ -230,9 +232,11 @@ fn published_infs() -> Result<Vec<PathBuf>, String> {
         };
         // Published INFs keep the package's encoding: ours is UTF-16 LE.
         let wide: Vec<u16> = bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| {
-                let u = u16::from_le_bytes([c[0], c[1]]);
+                let u = u16::from_le_bytes(*c);
                 u8::try_from(u).map_or(u, |b| b.to_ascii_lowercase().into())
             })
             .collect();
