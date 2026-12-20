@@ -156,7 +156,7 @@ pub fn describe() -> Result<Vec<String>, String> {
 
 /// Activate only the display whose monitor device path contains `needle` (case-insensitive);
 /// every other output goes dark. Verified by re-querying.
-pub fn virtual_only(needle: &str) -> Result<(), String> {
+pub fn virtual_only(needle: &str) -> Result<bool, String> {
     let needle = needle.to_ascii_lowercase();
     only(&format!("{needle:?}"), |p| {
         target_device_path(p).is_some_and(|d| d.to_ascii_lowercase().contains(&needle))
@@ -165,14 +165,20 @@ pub fn virtual_only(needle: &str) -> Result<(), String> {
 
 /// Activate only target `id` of the adapter `adapter` (`LowPart`, `HighPart`): the display a
 /// driver just added, told apart from another of the same model that it replaces.
-pub fn target_only(adapter: (u32, i32), id: u32) -> Result<(), String> {
+pub fn target_only(adapter: (u32, i32), id: u32) -> Result<bool, String> {
     only(&format!("target {id}"), |p| {
         let a = p.targetInfo.adapterId;
         (a.LowPart, a.HighPart) == adapter && p.targetInfo.id == id
     })
 }
 
-fn only(what: &str, matches: impl Fn(&DISPLAYCONFIG_PATH_INFO) -> bool) -> Result<(), String> {
+/// Make the display `matches` picks the only active one: `Ok(false)` when it already is (nothing
+/// applied, no flicker), `Ok(true)` after switching.
+fn only(what: &str, matches: impl Fn(&DISPLAYCONFIG_PATH_INFO) -> bool) -> Result<bool, String> {
+    let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    if now.len() == 1 && matches(&now[0]) {
+        return Ok(false);
+    }
     let (all, _) = query(QDC_ALL_PATHS)?;
     let mut path = all
         .into_iter()
@@ -186,7 +192,7 @@ fn only(what: &str, matches: impl Fn(&DISPLAYCONFIG_PATH_INFO) -> bool) -> Resul
     apply(&[path], &[])?;
     let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
     if now.len() == 1 && matches(&now[0]) {
-        Ok(())
+        Ok(true)
     } else {
         Err(format!(
             "topology did not switch ({} active paths)",

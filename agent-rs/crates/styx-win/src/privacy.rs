@@ -219,6 +219,25 @@ impl Privacy {
     }
 
     /// Gateway callback: a viewer connected (`true`) or the last one left (`false`). Idempotent.
+    /// While privacy mode holds a Styx display, check every second that it is still the only
+    /// active display and show it alone again if not (see [`Screen::enforce`]).
+    pub fn guard(me: std::sync::Arc<Self>) {
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let mut st = me.state();
+                if !st.active {
+                    continue;
+                }
+                if let Some(screen) = st.screen.as_mut()
+                    && let Err(e) = screen.enforce()
+                {
+                    Self::fail(&mut st, "keep the virtual display alone", e);
+                }
+            }
+        });
+    }
+
     pub fn on_stream(&self, active: bool) {
         let mut st = self.state();
         tracing::info!(active, was = st.active, "stream activity");

@@ -180,7 +180,7 @@ pub fn helper_main(op: &str) -> Result<(), String> {
         "virtual-only" => {
             let end = Instant::now() + APPEAR_TIMEOUT;
             loop {
-                let r = topology::virtual_only(PARSEC_MONITOR);
+                let r = topology::virtual_only(PARSEC_MONITOR).map(|_| ());
                 match r {
                     Ok(()) => return Ok(()),
                     Err(e) if Instant::now() >= end => return Err(e),
@@ -195,8 +195,10 @@ pub fn helper_main(op: &str) -> Result<(), String> {
             let (t, end) = (Instant::now(), Instant::now() + APPEAR_TIMEOUT);
             loop {
                 match topology::target_only((lo, hi), id) {
-                    Ok(()) => {
-                        eprintln!("target {id} shown in {} ms", t.elapsed().as_millis());
+                    Ok(applied) => {
+                        if applied {
+                            eprintln!("target {id} shown in {} ms", t.elapsed().as_millis());
+                        }
                         return Ok(());
                     }
                     Err(e) if Instant::now() >= end => return Err(e),
@@ -204,7 +206,7 @@ pub fn helper_main(op: &str) -> Result<(), String> {
                 }
             }
         }
-        "virtual-existing" => topology::virtual_only(MTT_MONITOR),
+        "virtual-existing" => topology::virtual_only(MTT_MONITOR).map(|_| ()),
         "restore" => {
             let t: Topology =
                 serde_json::from_slice(&std::fs::read(&record).map_err(|e| e.to_string())?)
