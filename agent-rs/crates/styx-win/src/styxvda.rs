@@ -24,6 +24,7 @@ const fn ctl(function: u32) -> u32 {
 const IOCTL_ADD: u32 = ctl(0x800);
 const IOCTL_REMOVE: u32 = ctl(0x801);
 const IOCTL_LIST: u32 = ctl(0x805);
+const IOCTL_SET_MODE: u32 = ctl(0x806);
 const IOCTL_PING: u32 = ctl(0x888);
 const IOCTL_VERSION: u32 = ctl(0x8FF);
 const ADD_LEN: usize = 12 + 16 + 14 + 14;
@@ -32,8 +33,9 @@ const INFO_LEN: usize = 44;
 /// The most displays one adapter holds (connector slots in the driver).
 const MAX_DISPLAYS: usize = 16;
 const KEEPALIVE: Duration = Duration::from_secs(1);
-/// The protocol this agent speaks; a driver with another major or minor is refused.
-pub const PROTOCOL: (u8, u8) = (0, 5);
+/// The protocol this agent speaks; a driver with another major, or a minor below 5, is refused.
+/// 0.6 adds [`StyxVda::set_mode`].
+pub const PROTOCOL: (u8, u8) = (0, 6);
 
 /// One virtual display.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -125,7 +127,7 @@ impl StyxVda {
         );
         let mut v = [0u8; 4];
         dev.call(IOCTL_VERSION, &[], &mut v)?;
-        if (v[0], v[1]) != PROTOCOL {
+        if v[0] != PROTOCOL.0 || v[1] < 5 {
             return Err(format!(
                 "Styx virtual display driver speaks {}.{}.{}, the agent {}.{}",
                 v[0], v[1], v[2], PROTOCOL.0, PROTOCOL.1
@@ -179,6 +181,17 @@ impl StyxVda {
             target_id: u32_at(&out, 8),
             owned: true,
         })
+    }
+
+    /// Re-mode an owned display in place: its target modes become those of a display added at
+    /// `width`x`height` (protocol 0.6). Windows may still refuse to set the mode; the caller checks.
+    pub fn set_mode(&self, d: &Display, width: u32, height: u32) -> Result<(), String> {
+        let mut b = [0u8; 28];
+        b[..16].copy_from_slice(&guid_bytes(&d.guid));
+        b[16..20].copy_from_slice(&width.to_le_bytes());
+        b[20..24].copy_from_slice(&height.to_le_bytes());
+        b[24..28].copy_from_slice(&d.refresh_mhz.to_le_bytes());
+        self.dev.call(IOCTL_SET_MODE, &b, &mut []).map(|_| ())
     }
 
     pub fn remove(&self, guid: &GUID) -> Result<(), String> {

@@ -98,6 +98,18 @@ impl Screen {
             return Ok(false);
         }
         let t = std::time::Instant::now();
+        // spike: re-mode the shown display in place; the engine then sets the mode.
+        match self.vda.set_mode(&self.shown, size.0, size.1) {
+            Ok(()) => {
+                (self.shown.width, self.shown.height) = size;
+                tracing::info!(
+                    ms = t.elapsed().as_millis() as u64,
+                    "display re-moded in place"
+                );
+                return Ok(false);
+            }
+            Err(e) => tracing::info!("in-place mode refused ({e}); switching displays"),
+        }
         let next = match self
             .spare
             .iter()
