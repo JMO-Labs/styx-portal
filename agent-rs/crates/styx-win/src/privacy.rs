@@ -65,6 +65,8 @@ struct State {
     /// Bumped by every viewer arrival and departure: a departure's grace timer ends the session
     /// only if nothing happened since ([`Privacy::left`], [`Privacy::end_if_still_gone`]).
     seen: u64,
+    /// Parsec opened at least once: a later miss is an adapter re-enumerating, worth a wait.
+    parsec_seen: bool,
 }
 
 pub struct Privacy {
@@ -194,7 +196,18 @@ impl Privacy {
         crate::parsec_modes::restart_adapter_if_pending(
             &self.dir.join(crate::parsec_modes::PENDING_FILE),
         );
-        let vdd = Vdd::open().and_then(|v| v.add().map(|_| v));
+        // An adapter restarting (new custom modes, or a session that just ended) re-enumerates
+        // for a moment, and a missing device then would put the stream on the fallback display.
+        let mut vdd = Vdd::open();
+        for _ in 0..6 {
+            if vdd.is_ok() || !st.parsec_seen {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            vdd = Vdd::open();
+        }
+        st.parsec_seen |= vdd.is_ok();
+        let vdd = vdd.and_then(|v| v.add().map(|_| v));
         if let Err(e) = &vdd {
             tracing::info!("no Parsec virtual display ({e}); looking for an installed one");
         }
