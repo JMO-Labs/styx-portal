@@ -62,6 +62,9 @@ struct State {
     problem: Option<String>,
     vdd: Option<Vdd>,
     hook: Option<WinProcess>,
+    /// Bumped by every viewer arrival and departure: a departure's grace timer ends the session
+    /// only if nothing happened since ([`Privacy::left`], [`Privacy::end_if_still_gone`]).
+    seen: u64,
 }
 
 pub struct Privacy {
@@ -155,6 +158,7 @@ impl Privacy {
     pub fn on_stream(&self, active: bool) {
         let mut st = self.state();
         tracing::info!(active, was = st.active, "stream activity");
+        st.seen += 1;
         if active {
             st.end_pending = false; // a viewer is back: the session simply continues
             if !st.active && self.enabled.load(Ordering::Relaxed) {
@@ -239,6 +243,27 @@ impl Privacy {
         }
         self.undo_displays(st);
         let _ = std::fs::remove_file(self.marker());
+    }
+
+    /// The last viewer left: keep the session (screens dark, input blocked, desktop unlocked) and
+    /// return the ticket [`Privacy::end_if_still_gone`] ends it with once its grace has passed, so
+    /// a phone switching apps for a moment comes back to its desktop rather than a lock screen.
+    pub fn left(&self) -> u64 {
+        let mut st = self.state();
+        tracing::info!(
+            was = st.active,
+            "stream activity: last viewer left; held for a return"
+        );
+        st.seen += 1;
+        st.seen
+    }
+
+    /// End the session if no viewer arrived or left since `ticket` was handed out.
+    pub fn end_if_still_gone(&self, ticket: u64) {
+        let mut st = self.state();
+        if st.seen == ticket && st.active {
+            self.end(&mut st);
+        }
     }
 
     /// End the session now, whatever the stream does (the console was taken back locally).
@@ -357,6 +382,20 @@ mod tests {
         assert!(!dir.path().join(MARKER).exists());
         assert!(!dir.path().join(RECORD).exists());
         assert_eq!(p.status(), "ok");
+    }
+
+    #[test]
+    fn a_viewer_back_within_the_grace_keeps_the_session() {
+        let (dir, p, log) = fixture(true);
+        mid_stream(&dir, &p);
+        let ticket = p.left();
+        p.on_stream(true);
+        p.end_if_still_gone(ticket);
+        assert!(log.lock().unwrap().is_empty());
+        assert!(p.state().active);
+        let ticket = p.left();
+        p.end_if_still_gone(ticket);
+        assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
     }
 
     #[test]

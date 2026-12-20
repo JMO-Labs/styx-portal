@@ -28,13 +28,11 @@ impl Default for WinPlatform {
     }
 }
 
-impl WinPlatform {
-    fn remember_mode(&self, size: (u32, u32)) {
-        let hz = self.framerate.load(Ordering::Relaxed).max(60);
-        let marker = state_dir().join(parsec_modes::PENDING_FILE);
-        parsec_modes::remember(size, hz, &marker);
-    }
+/// How long privacy mode outlives the last viewer before it locks the console: a phone that
+/// switches apps drops its stream and comes back to its unlocked desktop within this.
+const STREAM_RETURN_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
 
+impl WinPlatform {
     /// Hand the console to the person at the machine: refuse streams (the gateway cuts live ones
     /// within a second), then end privacy mode off the caller's thread (it locks and runs the
     /// display helper), and keep refusing until the console has been unlocked and locked again.
@@ -135,7 +133,15 @@ impl Platform for WinPlatform {
         if active && self.hold.reason().is_some() {
             return; // refused at the gateway; never blank the screens of the person now using them
         }
-        self.privacy.on_stream(active);
+        if active {
+            self.privacy.on_stream(true);
+            return;
+        }
+        let (privacy, ticket) = (self.privacy.clone(), self.privacy.left());
+        std::thread::spawn(move || {
+            std::thread::sleep(STREAM_RETURN_GRACE);
+            privacy.end_if_still_gone(ticket);
+        });
     }
     fn hold(&self) -> Option<&'static str> {
         if takeover::signaled() {
@@ -165,15 +171,13 @@ impl Platform for WinPlatform {
             self.framerate.store(fps, Ordering::Relaxed);
         }
     }
-    fn game_mode(&self, active: bool, size: (u32, u32)) {
-        if active {
-            self.remember_mode(size);
-        }
-    }
-    /// The stream size the page asked for is kept as a Parsec custom mode, so the next privacy
-    /// start (adapter restart) streams it natively instead of a scaled preset.
+    /// The stream size the page asked for (game mode or not) is kept as a Parsec custom mode, so
+    /// the next privacy start (adapter restart) streams it natively instead of a scaled preset.
+    /// Game mode's own `screen * dpr` report is not kept: it rounds differently from the request.
     fn viewport(&self, size: (u32, u32)) {
-        self.remember_mode(size);
+        let hz = self.framerate.load(Ordering::Relaxed).max(60);
+        let marker = state_dir().join(parsec_modes::PENDING_FILE);
+        parsec_modes::remember(size, hz, &marker);
     }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())
