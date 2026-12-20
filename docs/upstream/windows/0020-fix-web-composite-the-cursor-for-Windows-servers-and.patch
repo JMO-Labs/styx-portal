@@ -1,0 +1,196 @@
+From 3c96dea7ae4184ebd88f5385f844ebb9dea1d514 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Sun, 20 Dec 2026 04:37:13 -0500
+Subject: [PATCH] fix(web): composite the cursor for Windows servers and keep
+ fingers out of pointer lock
+
+The Windows capture now composites the pointer (desktop duplication draws
+the shape it reports), so a Windows server is asked to draw it exactly as
+a Linux one is: the page no longer special-cases server_os windows, which
+skipped the request under pointer lock and left gaming mode's locked
+pointer invisible.
+
+A finger takes no pointer lock: a locked tap reaches the server as a zero
+delta and clicks where the pointer was, not where the finger landed. While
+a finger drives the pointer outside trackpad mode the page has no cursor
+to show, so the server composites one.
+---
+ web/selkies-web-core/lib/input.ts       | 69 +++++++++++++++----------
+ web/selkies-web-core/selkies-wr-core.ts |  2 -
+ web/selkies-web-core/selkies-ws-core.ts |  2 -
+ 3 files changed, 42 insertions(+), 31 deletions(-)
+
+diff --git a/web/selkies-web-core/lib/input.ts b/web/selkies-web-core/lib/input.ts
+index a90bfe6..a5576c6 100644
+--- a/web/selkies-web-core/lib/input.ts
++++ b/web/selkies-web-core/lib/input.ts
+@@ -2023,8 +2023,8 @@ export class Input {
+     _TAP_MAX_DURATION!: number;
+     _touchScrollMode!: boolean;
+     _trackpadMode!: boolean;
+-    /** Whether the server streams a Windows desktop, where the cursor is drawn from shape updates and never composited into the frames. */
+-    _serverWindows!: boolean;
++    /** Whether the last pointer pressed or moved was a finger, which has no cursor of its own and takes no pointer lock. */
++    _fingerLast!: boolean;
+     _trackpadTouches!: Map<number, TrackpadTouch>;
+     _trackpadGestureMode!: string | null;
+     _trackpadReleaseTimer!: ReturnType<typeof setTimeout> | null;
+@@ -2262,7 +2262,8 @@ export class Input {
+         /** Whether a one-finger drag in direct touch scrolls rather than drags (`setTouchScrollMode`). */
+         this._touchScrollMode = false;
+         this._trackpadMode = false;
+-        this._serverWindows = false;
++        this._fingerLast = typeof matchMedia === 'function'
++            && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+         this._trackpadTouches = new Map();
+         this._trackpadGestureMode = null;
+         /** Pending release of the button a trackpad tap pressed; a touch landing before it fires drags. */
+@@ -5098,6 +5099,7 @@ export class Input {
+         }
+ 
+         this._resetPointerState();
++        this._pointerLock();
+ 
+         if (this._trackpadMode) {
+             this.element.style.setProperty('cursor', 'none', 'important');
+@@ -5132,13 +5134,6 @@ export class Input {
+         if (this._trackpadMode) this._startPointerEcho();
+     }
+ 
+-    /**
+-     * @param windows Whether the server streams a Windows desktop.
+-     */
+-    setServerWindows(windows: boolean): void {
+-        this._serverWindows = windows;
+-    }
+-
+     /**
+      * The transport connected again: a page that still holds pointer lock on
+      * the stream asks the new connection to composite the cursor again (`p,1`,
+@@ -5148,9 +5143,9 @@ export class Input {
+      * would move with no cursor drawn at all.
+      */
+     resumePointerLock(): void {
+-        if (!this._isStreamLocked()) return;
++        if (!this._serverDrawsCursor()) return;
+         this.send("p,1");
+-        if (!this._serverWindows) this.send("SET_NATIVE_CURSOR_RENDERING,1");
++        this.send("SET_NATIVE_CURSOR_RENDERING,1");
+     }
+ 
+     /**
+@@ -6462,19 +6457,38 @@ export class Input {
+     _pointerLock(): void {
+         this._relCarryX = 0;
+         this._relCarryY = 0;
+-        if (this._isStreamLocked()) {
+-            this.send("p,1");
+-            if (this._serverWindows) {
+-                this.cursorDiv.style.visibility = 'visible';
+-            } else {
+-                this.send("SET_NATIVE_CURSOR_RENDERING,1");
+-                this.cursorDiv.style.visibility = 'hidden';
+-            }
+-        } else {
+-            this.send("p,0");
+-            this.send("SET_NATIVE_CURSOR_RENDERING,0");
+-            this.cursorDiv.style.visibility = 'visible';
++        const drawn = this._serverDrawsCursor() ? 1 : 0;
++        this.send(`p,${drawn}`);
++        this.send(`SET_NATIVE_CURSOR_RENDERING,${drawn}`);
++        this.cursorDiv.style.visibility = this._isStreamLocked() ? 'hidden' : 'visible';
++    }
++
++    /**
++     * Whether the server composites the cursor into the video: while the
++     * stream holds pointer lock, and while a finger drives a pointer the page
++     * draws no cursor for (outside trackpad mode, whose echo draws one).
++     */
++    _serverDrawsCursor(): boolean {
++        return this._isStreamLocked() || (this._fingerLast && !this._trackpadMode);
++    }
++
++    /**
++     * Follows whether a finger or a mouse/pen drives the pointer, so a phone
++     * gets the composited cursor and never takes pointer lock (a locked tap
++     * reaches the server as a zero delta, clicking where the pointer was
++     * rather than where the finger landed), and a mouse taking over again
++     * gets the page's cursor back. A touch-only device starts as a finger.
++     * @param event
++     */
++    _notePointerType(event: PointerEvent): void {
++        const finger = event.pointerType === 'touch';
++        if (finger === this._fingerLast) return;
++        this._fingerLast = finger;
++        if (finger && this._isStreamLocked()) {
++            document.exitPointerLock();
++            return;
+         }
++        this._pointerLock();
+     }
+ 
+     /** Derives the client-to-frame mapping of the element (letterbox offset and scale) into `this.m`, or null when it has no size. */
+@@ -6707,7 +6721,6 @@ export class Input {
+      * @param onFailure
+      */
+     _requestPointerLock(element: Element, again: () => void, onFailure: (err: Error) => void): void {
+-        if (this._serverWindows) return;
+         const askRaw = Input._asksRawMotion();
+         const lockPromise: Promise<void> | undefined = askRaw
+             ? element.requestPointerLock({ unadjustedMovement: true })
+@@ -6740,7 +6753,7 @@ export class Input {
+      */
+     _armPointerLock(attempt: number = 0, frames: number = 0): void {
+         if (!this.inputAttached || !this.gamingMode || !this._isStreamFullscreen()) return;
+-        if (this._isStreamLocked()) return;
++        if (this._isStreamLocked() || this._fingerLast) return;
+         if (frames < LOCK_SETTLE_FRAMES && !Input._viewportSettled()) {
+             requestAnimationFrame((): void => this._armPointerLock(attempt, frames + 1));
+             return;
+@@ -6831,6 +6844,8 @@ export class Input {
+         this._focusCompositionHost();
+         this.listeners.push(addListener(this.element, 'resize', this._windowMath, this));
+         this.listeners.push(addListener(document, 'pointerlockchange', this._pointerLock, this));
++        this.listeners.push(addListener(window, 'pointerdown', this._notePointerType, this, true));
++        this.listeners.push(addListener(window, 'pointermove', this._notePointerType, this, true));
+         this.listeners.push(addListener(document, 'fullscreenchange', this._onFullscreenChange, this));
+         this.listeners.push(addListener(window, 'resize', this._windowMath, this));
+         this.listeners.push(addListener(window, 'resize', this._placeEchoCursor, this));
+@@ -7129,7 +7144,7 @@ export class Input {
+         };
+         setTimeout(go, LOCK_GESTURE_WAIT_MS);
+         const el = this.element;
+-        if (!this.inputAttached || !el || this._isStreamLocked()) {
++        if (!this.inputAttached || !el || this._isStreamLocked() || this._fingerLast) {
+             go();
+             return;
+         }
+diff --git a/web/selkies-web-core/selkies-wr-core.ts b/web/selkies-web-core/selkies-wr-core.ts
+index e502e8c..51509b2 100644
+--- a/web/selkies-web-core/selkies-wr-core.ts
++++ b/web/selkies-web-core/selkies-wr-core.ts
+@@ -3968,8 +3968,6 @@ perms = parsed;
+ 				}
+ 				const ce = obj.settings && obj.settings.command_enabled;
+ 				serverCommandEnabled = (ce && typeof ce.value === 'boolean') ? ce.value : true;
+-				const so = obj.settings && obj.settings.server_os;
+-				if (input && so && typeof so.value === 'string') input.setServerWindows(so.value === 'windows');
+ 				if (!startPolicyApplied) {
+ 					startPolicyApplied = true;
+ 					applyStartPolicy(obj.settings);
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index ead63b1..11a65a5 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -9241,8 +9241,6 @@ class WorkerWebSocket {
+               // for an unlocked bool keeps the client's persisted value.
+               const ce = obj.settings && obj.settings.command_enabled;
+               serverCommandEnabled = (ce && typeof ce.value === 'boolean') ? ce.value : true;
+-              const so = obj.settings && obj.settings.server_os;
+-              if (window.webrtcInput && typeof window.webrtcInput.setServerWindows === 'function' && so && typeof so.value === 'string') window.webrtcInput.setServerWindows(so.value === 'windows');
+               // The start policy reads the server values (same reasoning as
+               // command_enabled) and runs before the held initial audio
+               // request is resolved, so nothing is started only to be stopped.
+-- 
+2.53.0
+

@@ -1,6 +1,8 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: touch-cursor, touch-game, desktop-game, live-cursor (default: all). Exits non-zero on a failure.
+// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor (default: all). Exits non-zero
+// on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
+// privacy hold (2 min by default), so the connect switches the console to the virtual display.
 // Point it at a test machine: each case connects as the controller and moves the remote pointer.
 import { chromium } from '@playwright/test';
 import { readFileSync } from 'fs';
@@ -58,13 +60,27 @@ async function pointerDrawn(p, at, away, move) {
 }
 
 const CASES = {
+  async 'first-picture'() {
+    const { b, p } = await open(false);
+    try {
+      // A still desktop: a picture only arrives if the capture gets one without anything moving.
+      const t0 = Date.now();
+      while (Date.now() - t0 < 10000) {
+        const shot = await p.screenshot({ type: 'png' });
+        if (shot.length > 40000) return { pass: Date.now() - t0 < 5000, ms: Date.now() - t0 };
+        await p.waitForTimeout(150);
+      }
+      return { pass: false, ms: null };
+    } finally { await b.close(); }
+  },
   async 'touch-cursor'() {
     const { b, p } = await open(true);
     try {
       const tap = (q) => p.touchscreen.tap(q.x, q.y);
       const r = await pointerDrawn(p, { x: 450, y: 300 }, { x: 150, y: 450 }, tap);
       const asks = (await p.evaluate(() => self.__sent)).filter((m) => m.startsWith('SET_NATIVE')).length;
-      return { pass: r.drawn && asks >= 1 && asks <= 2, ...r, asks };
+      // A touch-only page asks at connect; taps must not ask again.
+      return { pass: r.drawn && asks <= 1, ...r, asks };
     } finally { await b.close(); }
   },
   async 'touch-game'() {
