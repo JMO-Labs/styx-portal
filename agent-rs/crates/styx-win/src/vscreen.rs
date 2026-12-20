@@ -25,6 +25,9 @@ pub enum SwapError {
     Exposed(String),
 }
 
+/// Dark displays kept for a return to their size; past this the oldest is removed.
+const SPARES: usize = 3;
+
 /// Used before any page has reported its size.
 pub const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
 /// Scale factors the driver offers each display at (`mode_scale_factors` in the driver).
@@ -56,6 +59,8 @@ pub struct Screen {
     vda: StyxVda,
     helper: Helper,
     shown: Display,
+    /// Displays made for earlier sizes, connected but dark, oldest first.
+    spare: Vec<Display>,
 }
 
 impl Screen {
@@ -66,15 +71,23 @@ impl Screen {
         let mut helper = Helper::start()?;
         helper.run("snapshot")?;
         let shown = add_and_show(&vda, &mut helper, size, hz)?;
-        Ok(Screen { vda, helper, shown })
+        Ok(Screen {
+            vda,
+            helper,
+            shown,
+            spare: Vec::new(),
+        })
     }
 
     pub fn size(&self) -> (u32, u32) {
         (self.shown.width, self.shown.height)
     }
 
-    /// Give the stream `size`: nothing when the display offers it (the engine sets it in place),
-    /// else a new display, shown before the old one is removed (`true`).
+    /// Give the stream `size`: nothing when the shown display offers it (the engine sets it in
+    /// place); else show a display that does (`true`): a spare kept from an earlier size, or a
+    /// new one. The display it replaces stays connected but dark: removing a display makes
+    /// Windows re-extend onto the physical screens for a moment, which the engine follows and
+    /// the stream drops. Spares go when the screen is dropped (privacy end), or past [`SPARES`].
     pub fn resize(&mut self, size: (u32, u32), hz: u32) -> Result<bool, SwapError> {
         if !sane(size) {
             return Err(SwapError::Kept(format!("{size:?} is out of range")));
@@ -83,36 +96,42 @@ impl Screen {
             return Ok(false);
         }
         let t = std::time::Instant::now();
-        let next = self
-            .vda
-            .add(size.0, size.1, hz * 1000, "Styx")
-            .map_err(SwapError::Kept)?;
-        let added = t.elapsed().as_millis() as u64;
+        let next = match self
+            .spare
+            .iter()
+            .position(|d| offers((d.width, d.height), size))
+        {
+            Some(i) => self.spare.remove(i),
+            None => self
+                .vda
+                .add(size.0, size.1, hz * 1000, "Styx")
+                .map_err(SwapError::Kept)?,
+        };
         if let Err(e) = show(&mut self.helper, &next) {
-            let _ = self.vda.remove(&next.guid);
+            // Back to the display that was shown; `next` waits as a spare.
+            self.spare.push(next);
+            let _ = show(&mut self.helper, &self.shown);
             return Err(SwapError::Kept(e));
         }
-        let shown = t.elapsed().as_millis() as u64;
         let old = std::mem::replace(&mut self.shown, next);
-        // The new display is shown alone: a failed remove leaves the old one dark, not exposed.
-        self.vda.remove(&old.guid).map_err(SwapError::Kept)?;
-        let removed = t.elapsed().as_millis() as u64;
-        // A display leaving makes Windows apply the layout it keeps for the displays that
-        // remain, which extends onto the physical screens: show the new one alone again,
-        // through a fresh helper if this one is gone.
-        let r = show(&mut self.helper, &self.shown)
-            .or_else(|first| {
-                tracing::warn!("re-show failed ({first}); restarting the helper");
-                self.helper = Helper::start()?;
-                show(&mut self.helper, &self.shown)
-            })
-            .map_err(SwapError::Exposed);
+        self.spare.push(old);
+        let mut r = Ok(());
+        if self.spare.len() > SPARES {
+            // Rare: the oldest goes, and Windows' re-extend is undone at once.
+            let gone = self.spare.remove(0);
+            let _ = self.vda.remove(&gone.guid);
+            r = show(&mut self.helper, &self.shown)
+                .or_else(|first| {
+                    tracing::warn!("re-show failed ({first}); restarting the helper");
+                    self.helper = Helper::start()?;
+                    show(&mut self.helper, &self.shown)
+                })
+                .map_err(SwapError::Exposed);
+        }
         tracing::info!(
-            added,
-            shown,
-            removed,
-            reshown = t.elapsed().as_millis() as u64,
-            "display swap"
+            ms = t.elapsed().as_millis() as u64,
+            spares = self.spare.len(),
+            "display switch"
         );
         r.map(|()| true)
     }
