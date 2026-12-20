@@ -38,6 +38,7 @@
       <Directory Id="StyxDir" Name="Styx">
         <Directory Id="INSTALLFOLDER" Name="Agent">
           <Directory Id="ENGINEDIR" Name="engine" />
+          <Directory Id="DRIVERDIR" Name="driver" />
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -101,12 +102,8 @@
 
   <Fragment>
     <?ifdef DriverDir?>
-    <ComponentGroup Id="DriverFiles" Directory="INSTALLFOLDER">
-      <Component Id="DriverPkg" Bitness="always64">
-        <Directory Id="DriverDir" Name="driver">
-          <Files Include="$(DriverDir)\**" />
-        </Directory>
-      </Component>
+    <ComponentGroup Id="DriverFiles" Directory="DRIVERDIR">
+      <Files Include="$(DriverDir)\**" />
     </ComponentGroup>
     <?endif?>
   </Fragment>
