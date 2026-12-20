@@ -97,5 +97,11 @@ def test_windows_010_gets_stream_and_webrtc_keys():
     assert "encoder" in eff and "transport" in eff
 
 
+def test_windows_privacy_grace_follows_the_system_setting():
+    assert resolve_stream_settings({}, SYS, "0.1.0", platform="windows")["privacy_grace_s"] == 120
+    sys30 = {**SYS, "WORKSTATION_PRIVACY_GRACE_S": 30}
+    assert resolve_stream_settings({}, sys30, "0.1.0", platform="windows")["privacy_grace_s"] == 30
+
+
 def test_linux_has_no_privacy_mode():
     assert "privacy_mode" not in resolve_stream_settings({}, SYS, "1.0.1")

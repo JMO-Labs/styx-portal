@@ -125,6 +125,8 @@ def resolve_stream_settings(ws_ss: dict | None, sys: Mapping[str, Any],
             eff.pop(k, None)
         pm = ss.get("privacy_mode", sys.get("WORKSTATION_PRIVACY_MODE", True))
         eff["privacy_mode"] = pm if isinstance(pm, bool) else True
+        grace = sys.get("WORKSTATION_PRIVACY_GRACE_S", 120)
+        eff["privacy_grace_s"] = grace if type(grace) is int and grace >= 0 else 120
         return eff
     want = ss.get("engine")
     sysv = sys.get("WORKSTATION_ENGINE")

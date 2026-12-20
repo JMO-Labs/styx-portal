@@ -61,7 +61,8 @@ On by default (toggle per workstation under *Stream settings*). While someone st
 
 1. The agent adds a virtual display (Parsec VDD, or an already-present virtual display such as MttVDD) and makes it the **only** active display. Physical monitors go dark.
 2. A low-level hook swallows local keyboard and mouse input. Input injected by the stream still works.
-3. When the last viewer leaves, the agent **locks the console first**, then removes the hook, restores the original display layout and removes the virtual display.
+3. When the last viewer leaves, the agent holds the session for a while (screens still dark, input still blocked) so a viewer who comes back, such as a phone that switched apps, finds the desktop unlocked. The hold is **Settings → Streaming → Privacy hold after disconnect** (seconds, default 120; 0 locks at once).
+4. Once the hold passes with nobody back, the agent **locks the console first**, then removes the hook, restores the original display layout and removes the virtual display. A local takeover or an agent stop ends the session at once.
 
 **Fails to locked.** If anything goes wrong (agent crash, service stop, restore error) the console ends locked, never open. The input hook runs as its own process, locks the console if the agent dies, and exits once the console is locked. On restart the agent finishes any interrupted privacy session before doing anything else.
 

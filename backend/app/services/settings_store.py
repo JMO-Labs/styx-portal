@@ -172,6 +172,10 @@ _SPECS: list[SettingSpec] = [
     _spec("WORKSTATION_PRIVACY_MODE", "webrtc", "Windows privacy mode",
           "Windows workstations: blank physical monitors and block local input while "
           "streaming; the PC locks when the stream ends.", "bool", default=True),
+    _spec("WORKSTATION_PRIVACY_GRACE_S", "webrtc", "Privacy hold after disconnect",
+          "Windows workstations: seconds privacy mode waits for a viewer to come back (a phone "
+          "switching apps) before locking the PC. 0 = lock at once.", "int",
+          default=120, min=0, max=3600),
     _spec("WEBRTC_TURN_PROVIDER", "webrtc", "TURN provider",
           "Relay for WebRTC when a direct connection is blocked. none = direct/STUN only; "
           "cloudflare = Cloudflare Realtime TURN (billed per GB, 1,000 GB/month free); "
