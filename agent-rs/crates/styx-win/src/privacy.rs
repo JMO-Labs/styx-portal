@@ -248,6 +248,8 @@ impl Privacy {
     /// The last viewer left: keep the session (screens dark, input blocked, desktop unlocked) and
     /// return the ticket [`Privacy::end_if_still_gone`] ends it with once its grace has passed, so
     /// a phone switching apps for a moment comes back to its desktop rather than a lock screen.
+    /// The grace never outlives the agent unlocked: a clean exit ends the session ([`Privacy::stop`])
+    /// and a crash leaves the marker, which [`Privacy::recover`] locks on before anything else.
     pub fn left(&self) -> u64 {
         let mut st = self.state();
         tracing::info!(
