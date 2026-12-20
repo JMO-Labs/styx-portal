@@ -25,8 +25,11 @@ pub enum SwapError {
     Exposed(String),
 }
 
-/// Dark displays kept for a return to their size; past this the oldest is removed.
-const SPARES: usize = 3;
+/// Dark displays kept for a return to their size; past this the oldest is removed. Removing one
+/// mid-stream makes Windows re-extend onto every connected screen for a moment (the physical
+/// ones too), so the cap sits high: the driver allows 10, leaving room for a shown display and
+/// a second screen. All spares go when the stream ends.
+const SPARES: usize = 7;
 
 /// Used before any page has reported its size.
 pub const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
