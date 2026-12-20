@@ -47,12 +47,11 @@ const STOCK: [(u32, u32); 10] = [
 ];
 
 /// Whether a display made at `made` offers `size` as a mode, so the engine can switch to it in
-/// place.
+/// place. A turned size is not offered: Windows reaches it only by rotating the output, which a
+/// plain mode set does not do, so a turned page gets (or reuses) a display made portrait.
 pub fn offers(made: (u32, u32), size: (u32, u32)) -> bool {
     let (w, h) = made;
-    size == (h, w)
-        || STOCK.contains(&size)
-        || SCALES.iter().any(|f| size == (w * f / 100, h * f / 100))
+    STOCK.contains(&size) || SCALES.iter().any(|f| size == (w * f / 100, h * f / 100))
 }
 
 pub struct Screen {
@@ -191,7 +190,10 @@ mod tests {
     fn a_display_offers_its_scaled_and_turned_sizes_and_the_stock_ones() {
         let made = (2532, 1170);
         assert!(offers(made, (2532, 1170)));
-        assert!(offers(made, (1170, 2532)), "rotated");
+        assert!(
+            !offers(made, (1170, 2532)),
+            "turned: a display made portrait"
+        );
         assert!(offers(made, (1266, 585)), "50%");
         assert!(offers(made, (1899, 877)), "75%, integer division");
         assert!(offers(made, (1920, 1080)), "stock");

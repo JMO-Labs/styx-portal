@@ -149,39 +149,50 @@ const CASES = {
   },
   async resize() {
     // A size the display does not offer gets a new display at that exact size; the picture
-    // keeps coming. The host's layout is checked from the agent log (`follows the page`).
+    // arrives at that size on the same connection.
     const { b, p } = await open(false);
-    try {
-      await p.setViewportSize({ width: 1300, height: 700 });
-      const t0 = Date.now();
-      let alive = false;
-      await p.waitForTimeout(1500);
-      while (Date.now() - t0 < 10000 && !alive) {
-        alive = (await p.screenshot({ type: 'png' })).length > 40000;
-        if (!alive) await p.waitForTimeout(250);
-      }
-      const ms = Date.now() - t0;
-      await p.waitForTimeout(5000); // the size report and the display swap
-      const after = (await p.screenshot({ type: 'png' })).length > 40000;
-      return { pass: alive && after, ms };
-    } finally { await b.close(); }
+    try { return await followed(p, 1300, 700, 10000); } finally { await b.close(); }
   },
   async rotate() {
-    // A phone turned a quarter: the display offers the turned size, so it switches in place.
+    // A phone turned a quarter: a display made portrait (or the spare from before) takes over.
     const { b, p } = await open(true);
-    try {
-      await p.setViewportSize({ width: 600, height: 900 });
-      await p.waitForTimeout(3000);
-      const t0 = Date.now();
-      let alive = false;
-      while (Date.now() - t0 < 5000 && !alive) {
-        alive = (await p.screenshot({ type: 'png' })).length > 20000;
-        if (!alive) await p.waitForTimeout(250);
-      }
-      return { pass: alive, ms: Date.now() - t0 };
-    } finally { await b.close(); }
+    try { return await followed(p, 600, 900, 6000); } finally { await b.close(); }
   },
 };
+
+/** The picture's own size: the playing video's, else the largest canvas's. */
+function frameSize(p) {
+  return p.evaluate(() => {
+    const v = document.querySelector('video');
+    if (v && v.videoWidth && v.currentTime > 0) return [v.videoWidth, v.videoHeight];
+    const c = [...document.querySelectorAll('canvas')].sort((a, z) => z.width * z.height - a.width * a.height)[0];
+    return c ? [c.width, c.height] : [0, 0];
+  });
+}
+
+/** Resize the page and time until the picture is that size, without a reconnect. */
+async function followed(p, width, height, limit) {
+  const pcs = await p.evaluate(() => (self.__pcs = 0, 0));
+  await p.evaluate(() => { const P = self.RTCPeerConnection; if (P) self.RTCPeerConnection = function (...a) { self.__pcs++; return new P(...a); }; });
+  await p.setViewportSize({ width, height });
+  const t0 = Date.now();
+  await p.waitForTimeout(50);
+  // What the page asks for: its inner size in device pixels, even.
+  [width, height] = await p.evaluate(() => [innerWidth, innerHeight].map((v) => Math.round(v * devicePixelRatio) & ~1));
+  let got = [0, 0];
+  while (Date.now() - t0 < limit) {
+    got = await frameSize(p);
+    if (got[0] === width && got[1] === height) break;
+    await p.waitForTimeout(100);
+  }
+  const ms = Date.now() - t0;
+  await p.waitForTimeout(3000); // a late drop shows as a new connection or a lost size
+  const after = await frameSize(p);
+  const reconnects = (await p.evaluate(() => self.__pcs)) - pcs;
+  const pass = after[0] === width && after[1] === height && reconnects === 0 && ms < limit;
+  const asked = await p.evaluate(() => (JSON.parse(localStorage.getItem('styx-last-r') || '{}').r || ''));
+  return { pass, ms, want: `${width}x${height}`, got: after.join('x'), asked, reconnects };
+}
 
 let failed = 0;
 for (const name of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(CASES)) {
