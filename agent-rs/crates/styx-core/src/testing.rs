@@ -44,6 +44,7 @@ pub struct FakePlatform {
     updater_targets: Mutex<Vec<String>>,
     extra: Mutex<Map<String, Value>>,
     game_modes: Mutex<Vec<(bool, (u32, u32))>>,
+    viewports: Mutex<Vec<(u32, u32)>>,
     hold: Mutex<Option<&'static str>>,
 }
 
@@ -61,6 +62,7 @@ impl FakePlatform {
             updater_targets: Mutex::new(vec![]),
             extra: Mutex::new(Map::new()),
             game_modes: Mutex::new(vec![]),
+            viewports: Mutex::new(vec![]),
             hold: Mutex::new(None),
         }
     }
@@ -72,6 +74,9 @@ impl FakePlatform {
     }
     pub fn game_modes(&self) -> Vec<(bool, (u32, u32))> {
         self.game_modes.lock().unwrap().clone()
+    }
+    pub fn viewports(&self) -> Vec<(u32, u32)> {
+        self.viewports.lock().unwrap().clone()
     }
     pub fn updater_targets(&self) -> Vec<String> {
         self.updater_targets.lock().unwrap().clone()
@@ -168,6 +173,9 @@ impl Platform for FakePlatform {
     }
     fn game_mode(&self, active: bool, size: (u32, u32)) {
         self.game_modes.lock().unwrap().push((active, size));
+    }
+    fn viewport(&self, size: (u32, u32)) {
+        self.viewports.lock().unwrap().push(size);
     }
     fn launch_updater(&self, _config: &Path, target: &str) -> io::Result<()> {
         self.updater_targets.lock().unwrap().push(target.into());

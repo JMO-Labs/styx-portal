@@ -29,6 +29,12 @@ impl Default for WinPlatform {
 }
 
 impl WinPlatform {
+    fn remember_mode(&self, size: (u32, u32)) {
+        let hz = self.framerate.load(Ordering::Relaxed).max(60);
+        let marker = state_dir().join(parsec_modes::PENDING_FILE);
+        parsec_modes::remember(size, hz, &marker);
+    }
+
     /// Hand the console to the person at the machine: refuse streams (the gateway cuts live ones
     /// within a second), then end privacy mode off the caller's thread (it locks and runs the
     /// display helper), and keep refusing until the console has been unlocked and locked again.
@@ -159,12 +165,15 @@ impl Platform for WinPlatform {
             self.framerate.store(fps, Ordering::Relaxed);
         }
     }
-    /// The page reports its viewport on load and its screen on game mode: either size is kept as
-    /// a Parsec custom mode, so the next privacy start (adapter restart) streams it natively.
-    fn game_mode(&self, _active: bool, size: (u32, u32)) {
-        let hz = self.framerate.load(Ordering::Relaxed).max(60);
-        let marker = state_dir().join(parsec_modes::PENDING_FILE);
-        parsec_modes::remember(size, hz, &marker);
+    fn game_mode(&self, active: bool, size: (u32, u32)) {
+        if active {
+            self.remember_mode(size);
+        }
+    }
+    /// The stream size the page asked for is kept as a Parsec custom mode, so the next privacy
+    /// start (adapter restart) streams it natively instead of a scaled preset.
+    fn viewport(&self, size: (u32, u32)) {
+        self.remember_mode(size);
     }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())

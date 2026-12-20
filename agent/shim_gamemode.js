@@ -11,7 +11,10 @@ function post(b){try{fetch('styx/gamemode',{method:'POST',headers:{'Content-Type
 addEventListener('message',function(e){try{if(e.source!==window||!e.data||e.data.type!=='gamingModeUpdate')return;
 on=!!e.data.active;var d=devicePixelRatio||1;if(on){T0=performance.now();esc=[];setTimeout(kb,2500)}
 post(on?{active:true,w:screen.width,h:screen.height,dpr:d}:{active:false,w:innerWidth,h:innerHeight,dpr:d})}catch(x){}});
-post({active:false,w:innerWidth,h:innerHeight,dpr:devicePixelRatio||1});
+var lastR='',rT=0;function sawR(d){try{if(on||typeof d!=='string'||d.slice(0,2)!=='r,')return;var m=/^r,(\d+)x(\d+)/.exec(d);if(!m||m[0]===lastR)return;lastR=m[0];clearTimeout(rT);rT=setTimeout(function(){try{fetch('styx/viewport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({w:+m[1],h:+m[2]}),keepalive:true}).catch(function(){})}catch(e){}},1500)}catch(x){}}
+function tap(P,get){var f=P.send;P.send=function(d){sawR(get?get(d):d);return f.apply(this,arguments)}}
+if(self.RTCDataChannel)tap(RTCDataChannel.prototype);tap(WebSocket.prototype);
+var WP=Worker.prototype.postMessage;Worker.prototype.postMessage=function(m){if(m&&m.type==='send')sawR(m.data);return WP.apply(this,arguments)};
 var esc=[],T0=0;function rel(){return Math.round(performance.now()-T0)}
 addEventListener('keydown',function(e){if(on&&e.key==='Escape'&&!e.repeat){esc.push('d'+rel());esc=esc.slice(-6)}},true);
 addEventListener('keyup',function(e){if(on&&e.key==='Escape'){esc.push('u'+rel());esc=esc.slice(-6)}},true);
