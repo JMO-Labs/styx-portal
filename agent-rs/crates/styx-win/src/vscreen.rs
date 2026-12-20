@@ -72,9 +72,7 @@ impl Screen {
     /// Open the driver, save the layout (privacy mode's record), add a display at `size` and
     /// `hz`, and show it alone.
     pub fn start(size: (u32, u32), hz: u32) -> Result<Screen, String> {
-        let (size, hz) = (self.size(), self.shown.refresh_mhz / 1000);
         let vda = StyxVda::open()?;
-        let shown = add_and_show(&vda, &mut self.helper, size, hz)?;
         let mut helper = Helper::start()?;
         helper.run("snapshot")?;
         let shown = add_and_show(&vda, &mut helper, size, hz)?;
@@ -223,13 +221,9 @@ impl Screen {
     /// spares went with the old driver instance.
     fn rebuild(&mut self) -> Result<(), String> {
         let t = std::time::Instant::now();
+        let (size, hz) = (self.size(), self.shown.refresh_mhz / 1000);
         let vda = StyxVda::open()?;
-        let shown = add_and_show(
-            &vda,
-            &mut self.helper,
-            self.size(),
-            self.shown.refresh_mhz / 1000,
-        )?;
+        let shown = add_and_show(&vda, &mut self.helper, size, hz)?;
         (self.vda, self.shown) = (vda, shown);
         self.spare.clear();
         tracing::warn!(
