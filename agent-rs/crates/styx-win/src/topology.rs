@@ -217,11 +217,9 @@ pub fn set_target_size(adapter: (u32, i32), id: u32, (w, h): (u32, u32)) -> Resu
     let (mut paths, mut modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
     let (p, m) = source_of(&paths, &modes, adapter, id)
         .ok_or_else(|| format!("target {id} is not active"))?;
-    // SAFETY: `source_of` only returns source-mode records.
-    unsafe {
-        modes[m].Anonymous.sourceMode.width = w;
-        modes[m].Anonymous.sourceMode.height = h;
-    }
+    // `source_of` only returns source-mode records; writing a union field is safe.
+    modes[m].Anonymous.sourceMode.width = w;
+    modes[m].Anonymous.sourceMode.height = h;
     // The old target timing does not fit the new size: Windows picks one that does.
     paths[p].targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
     let flags =
