@@ -33,6 +33,8 @@ const WANT: &str = "viewport.json";
 const LOCK_CONFIRM: Duration = Duration::from_secs(3);
 
 type Step = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
+/// A step on the state dir.
+type DirStep<T> = Box<dyn Fn(&Path) -> Result<T, String> + Send + Sync>;
 
 /// Fixed path of the "a privacy session is (or was) active" marker. The hook watches it.
 pub fn marker_path() -> PathBuf {
@@ -46,9 +48,9 @@ pub struct Ops {
     /// Put the saved display layout back.
     pub restore: Step,
     /// Mute the PC's speakers, saving their state in the given dir ([`crate::audio`]).
-    pub mute: Box<dyn Fn(&Path) -> Result<usize, String> + Send + Sync>,
+    pub mute: DirStep<usize>,
     /// Put the speakers' saved state back.
-    pub unmute: Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>,
+    pub unmute: DirStep<()>,
 }
 
 impl Ops {
