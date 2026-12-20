@@ -61,7 +61,9 @@ pub fn offers(made: (u32, u32), size: (u32, u32)) -> bool {
 }
 
 pub struct Screen {
-    vda: StyxVda,
+    /// None while a restarted driver is not back: the dead handle is closed so Windows can
+    /// restart the device, which it does not do while a handle is open.
+    vda: Option<StyxVda>,
     helper: Helper,
     shown: Display,
     /// Displays made for earlier sizes, connected but dark, oldest first.
@@ -77,7 +79,7 @@ impl Screen {
         helper.run("snapshot")?;
         let shown = add_and_show(&vda, &mut helper, size, hz)?;
         Ok(Screen {
-            vda,
+            vda: Some(vda),
             helper,
             shown,
             spare: Vec::new(),
@@ -126,7 +128,8 @@ impl Screen {
         {
             Some(i) => self.spare.remove(i),
             None => self
-                .vda
+                .vda()
+                .map_err(SwapError::Kept)?
                 .add(size.0, size.1, hz * 1000, "Styx")
                 .map_err(SwapError::Kept)?,
         };
@@ -154,7 +157,7 @@ impl Screen {
     /// helper sets and holds the size. On failure the display goes back to its old mode.
     fn remode(&mut self, size: (u32, u32)) -> Result<(), String> {
         let old = self.size();
-        self.vda.set_mode(&self.shown, size.0, size.1)?;
+        self.vda()?.set_mode(&self.shown, size.0, size.1)?;
         let d = &self.shown;
         let rec = (
             d.adapter.LowPart,
@@ -166,7 +169,9 @@ impl Screen {
         let bytes = serde_json::to_vec(&rec).map_err(|e| e.to_string())?;
         styx_core::fsutil::write_atomic_private(&size_path(), &bytes).map_err(|e| e.to_string())?;
         if let Err(e) = self.helper.run("virtual-size") {
-            let _ = self.vda.set_mode(&self.shown, old.0, old.1);
+            if let Ok(v) = self.vda() {
+                let _ = v.set_mode(&self.shown, old.0, old.1);
+            }
             return Err(e);
         }
         (self.shown.width, self.shown.height) = size;
@@ -181,7 +186,9 @@ impl Screen {
         }
         while self.spare.len() > SPARES {
             let gone = self.spare.remove(0);
-            let _ = self.vda.remove(&gone.guid);
+            if let Ok(v) = self.vda() {
+                let _ = v.remove(&gone.guid);
+            }
         }
         show(&mut self.helper, &self.shown)
             .or_else(|first| {
@@ -196,12 +203,49 @@ impl Screen {
     /// its saved layout for the displays present some time after a display arrives or leaves,
     /// which can land after a swap's own re-show (seen on NVIDIA). Applies nothing when the
     /// layout is right. The target file still names `shown`: every show writes it first.
+    ///
+    /// A display the driver no longer holds means the driver restarted (a crash ends every
+    /// display it had and voids the handle): open it again and show a fresh display at the
+    /// shown size.
     pub fn enforce(&mut self) -> Result<(), String> {
+        if !self.driver_holds_shown() {
+            return self.rebuild();
+        }
         self.helper.run("virtual-target").or_else(|first| {
             tracing::warn!("display guard: {first}; restarting the helper");
             self.helper = Helper::start()?;
             self.helper.run("virtual-target")
         })
+    }
+
+    fn driver_holds_shown(&self) -> bool {
+        self.vda.as_ref().is_some_and(|v| {
+            v.list()
+                .is_ok_and(|all| all.iter().any(|d| d.guid == self.shown.guid))
+        })
+    }
+
+    fn vda(&self) -> Result<&StyxVda, String> {
+        self.vda
+            .as_ref()
+            .ok_or_else(|| "the display driver is restarting".to_string())
+    }
+
+    /// Reopen the driver after it restarted and show a new display at the shown size. The
+    /// spares went with the old driver instance.
+    fn rebuild(&mut self) -> Result<(), String> {
+        let t = std::time::Instant::now();
+        let (size, hz) = (self.size(), self.shown.refresh_mhz / 1000);
+        self.vda = None;
+        let vda = StyxVda::open()?;
+        let shown = add_and_show(&vda, &mut self.helper, size, hz)?;
+        (self.vda, self.shown) = (Some(vda), shown);
+        self.spare.clear();
+        tracing::warn!(
+            ms = t.elapsed().as_millis() as u64,
+            "display driver restarted; the stream's display was made again"
+        );
+        Ok(())
     }
 }
 

@@ -230,17 +230,32 @@ impl Privacy {
     /// While privacy mode holds a Styx display, check every second that it is still the only
     /// active display and show it alone again if not (see [`Screen::enforce`]).
     pub fn guard(me: std::sync::Arc<Self>) {
+        // A failing check can block for seconds while it holds the state; backing off leaves
+        // the lock to a local takeover, the portal's end and a service stop.
         std::thread::spawn(move || {
+            let mut failures = 0u32;
             loop {
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(Duration::from_secs(1 << failures.min(5)));
                 let mut st = me.state();
                 if !st.active {
+                    failures = 0;
                     continue;
                 }
-                if let Some(screen) = st.screen.as_mut()
-                    && let Err(e) = screen.enforce()
-                {
-                    Self::fail(&mut st, "keep the virtual display alone", e);
+                let Some(screen) = st.screen.as_mut() else {
+                    continue;
+                };
+                match screen.enforce() {
+                    Ok(()) => failures = 0,
+                    Err(e) => {
+                        failures += 1;
+                        Self::fail(&mut st, "keep the virtual display alone", e);
+                        // The session may be on the physical screens: lock it, once.
+                        if failures == 3
+                            && let Err(l) = (me.ops.lock)()
+                        {
+                            tracing::error!("privacy mode: cannot lock: {l}");
+                        }
+                    }
                 }
             }
         });
