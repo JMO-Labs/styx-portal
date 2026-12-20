@@ -1,0 +1,119 @@
+From d3c37839661713dcc32a8c3c5226febb54226baa Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Sun, 20 Dec 2026 11:16:55 -0500
+Subject: [PATCH] feat(pixelflux): stream the Styx virtual display first on
+ Windows
+
+Styx shows its virtual display alone while it streams. Windows can make a
+physical screen primary for a moment while displays come and go; the
+capture followed it and the stream restarted. Monitors now sort a Styx
+display (hardware id SMKD1CE) ahead of the primary.
+---
+ crates/pixelflux/src/windows/mod.rs | 47 +++++++++++++++++++++++------
+ 1 file changed, 37 insertions(+), 10 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index 64d5e76..b83c831 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -77,7 +77,8 @@ use windows::Win32::Graphics::Dxgi::{
+     IDXGIOutput1,
+ };
+ use windows::Win32::Graphics::Gdi::{
+-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
++    DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
++    MONITORINFO, MONITORINFOEXW,
+ };
+ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+ use windows::Win32::System::WinRT::Direct3D11::{
+@@ -1011,6 +1012,21 @@ struct Monitor {
+     handle: HMONITOR,
+     bounds: RECT,
+     primary: bool,
++    /// A Styx virtual display (monitor hardware id `SMKD1CE`): the stream's own screen.
++    styx: bool,
++}
++
++/// Whether the monitor on GDI device `device` (`\\.\DISPLAYn`) is a Styx virtual display.
++fn is_styx_monitor(device: &[u16]) -> bool {
++    let mut dd = DISPLAY_DEVICEW {
++        cb: u32::try_from(std::mem::size_of::<DISPLAY_DEVICEW>()).unwrap_or_default(),
++        ..Default::default()
++    };
++    // SAFETY: `device` is the NUL-terminated name GetMonitorInfoW filled in; `dd.cb` is set.
++    let ok = unsafe { EnumDisplayDevicesW(windows::core::PCWSTR(device.as_ptr()), 0, &mut dd, 0) }
++        .as_bool();
++    let id = String::from_utf16_lossy(&dd.DeviceID);
++    ok && id.to_ascii_uppercase().contains("SMKD1CE")
+ }
+ 
+ /// The number of live WGC sessions on each display, including independent recorder captures.
+@@ -1054,21 +1070,28 @@ unsafe extern "system" fn collect_monitor(
+     data: LPARAM,
+ ) -> BOOL {
+     let monitors = unsafe { &mut *(data.0 as *mut Vec<Monitor>) };
+-    let mut info = MONITORINFO {
+-        cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>()).unwrap_or_default(),
++    let mut info = MONITORINFOEXW {
++        monitorInfo: MONITORINFO {
++            cbSize: u32::try_from(std::mem::size_of::<MONITORINFOEXW>()).unwrap_or_default(),
++            ..Default::default()
++        },
+         ..Default::default()
+     };
+-    if unsafe { GetMonitorInfoW(handle, &mut info) }.as_bool() {
++    // SAFETY: a MONITORINFOEXW with its size set, passed as its leading MONITORINFO.
++    if unsafe { GetMonitorInfoW(handle, &mut info.monitorInfo) }.as_bool() {
+         monitors.push(Monitor {
+             handle,
+-            bounds: info.rcMonitor,
+-            primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
++            bounds: info.monitorInfo.rcMonitor,
++            primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
++            styx: is_styx_monitor(&info.szDevice),
+         });
+     }
+     true.into()
+ }
+ 
+-/// Real desktop monitors, primary first. WGC works in physical monitor pixels, so the output
++/// Real desktop monitors: a Styx virtual display first (Styx shows it alone while it streams,
++/// and Windows can bring the physical screens back as primary for a moment while displays
++/// come and go: the stream stays on its own screen), then the primary. WGC works in physical monitor pixels, so the output
+ /// scale is one rather than a window manager's logical-coordinate scale.
+ fn monitors() -> Vec<Monitor> {
+     let mut monitors: Vec<Monitor> = Vec::new();
+@@ -1080,7 +1103,7 @@ fn monitors() -> Vec<Monitor> {
+             LPARAM((&mut monitors as *mut Vec<Monitor>) as isize),
+         );
+     }
+-    monitors.sort_by_key(|monitor| !monitor.primary);
++    monitors.sort_by_key(|monitor| (!monitor.styx, !monitor.primary));
+     monitors
+ }
+ 
+@@ -1118,7 +1141,9 @@ fn capture_item(display_id: u32) -> Result<(GraphicsCaptureItem, String), String
+             .map_err(|e| format!("IGraphicsCaptureItemInterop factory: {e}"))?;
+     let item = unsafe { interop.CreateForMonitor(monitor.handle) }
+         .map_err(|e| format!("CreateForMonitor: {e}"))?;
+-    let name = if monitor.primary {
++    let name = if monitor.styx {
++        "the Styx display".to_string()
++    } else if monitor.primary {
+         "the primary monitor".to_string()
+     } else {
+         format!("display {display_id}")
+@@ -1318,7 +1343,9 @@ fn open_dda(factory: &IDXGIFactory1, display_id: u32) -> Result<Opened, String>
+         adapter_desc,
+         hardware_device,
+         nvidia: desc.VendorId == 0x10DE,
+-        display_name: if monitor.primary {
++        display_name: if monitor.styx {
++            "the Styx display".to_string()
++        } else if monitor.primary {
+             "the primary monitor".to_string()
+         } else {
+             format!("display {display_id}")
+-- 
+2.53.0
+

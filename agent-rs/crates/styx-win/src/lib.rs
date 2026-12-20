@@ -7,6 +7,8 @@ pub mod parsec_modes;
 #[cfg(windows)]
 pub mod acl;
 #[cfg(windows)]
+pub mod audio;
+#[cfg(windows)]
 mod devio;
 #[cfg(windows)]
 pub mod display;
