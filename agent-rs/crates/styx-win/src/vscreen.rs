@@ -196,12 +196,45 @@ impl Screen {
     /// its saved layout for the displays present some time after a display arrives or leaves,
     /// which can land after a swap's own re-show (seen on NVIDIA). Applies nothing when the
     /// layout is right. The target file still names `shown`: every show writes it first.
+    ///
+    /// A display the driver no longer holds means the driver restarted (a crash ends every
+    /// display it had and voids the handle): open it again and show a fresh display at the
+    /// shown size.
     pub fn enforce(&mut self) -> Result<(), String> {
+        if !self.driver_holds_shown() {
+            return self.rebuild();
+        }
         self.helper.run("virtual-target").or_else(|first| {
             tracing::warn!("display guard: {first}; restarting the helper");
             self.helper = Helper::start()?;
             self.helper.run("virtual-target")
         })
+    }
+
+    fn driver_holds_shown(&self) -> bool {
+        self.vda
+            .list()
+            .is_ok_and(|all| all.iter().any(|d| d.guid == self.shown.guid))
+    }
+
+    /// Reopen the driver after it restarted and show a new display at the shown size. The
+    /// spares went with the old driver instance.
+    fn rebuild(&mut self) -> Result<(), String> {
+        let t = std::time::Instant::now();
+        let vda = StyxVda::open()?;
+        let shown = add_and_show(
+            &vda,
+            &mut self.helper,
+            self.size(),
+            self.shown.refresh_mhz / 1000,
+        )?;
+        (self.vda, self.shown) = (vda, shown);
+        self.spare.clear();
+        tracing::warn!(
+            ms = t.elapsed().as_millis() as u64,
+            "display driver restarted; the stream's display was made again"
+        );
+        Ok(())
     }
 }
 
