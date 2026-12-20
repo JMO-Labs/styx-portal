@@ -1,4 +1,4 @@
-From 5664f7d0a1b1d6d0f2dd3af397255fc1ddbded4a Mon Sep 17 00:00:00 2001
+From ddc2253195a57ea30aca6f0662d8f9a35ca2c4be Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 19 Dec 2026 19:55:08 -0500
 Subject: [PATCH] fix(pixelflux): draw the pointer into Windows
@@ -16,8 +16,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  crates/pixelflux/src/windows/cursor.rs | 481 +++++++++++++++++++++++++
  crates/pixelflux/src/windows/dda.rs    | 189 +++++++++-
  crates/pixelflux/src/windows/hdr.rs    |  25 +-
- crates/pixelflux/src/windows/mod.rs    |  14 +-
- 4 files changed, 683 insertions(+), 26 deletions(-)
+ crates/pixelflux/src/windows/mod.rs    |  16 +-
+ 4 files changed, 684 insertions(+), 27 deletions(-)
  create mode 100644 crates/pixelflux/src/windows/cursor.rs
 
 diff --git a/crates/pixelflux/src/windows/cursor.rs b/crates/pixelflux/src/windows/cursor.rs
@@ -827,7 +827,7 @@ index 29dc070..e35f903 100644
                  break;
              }
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index 98ca163..657424e 100644
+index 98ca163..64d5e76 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
 @@ -12,8 +12,9 @@
@@ -873,7 +873,7 @@ index 98ca163..657424e 100644
                  let wait = u32::try_from(period.as_millis().clamp(1, 16)).unwrap_or(16);
                  let outcome = match dda {
 -                    Some(active) => active.next(context, wait)?,
-+                    Some(active) => active.next(context, wait, settings.capture_cursor)?,
++                    Some(active) => active.next(context, wait, live.capture_cursor)?,
                      None => dda::DdaFrame::Lost,
                  };
                  match outcome {
@@ -886,6 +886,15 @@ index 98ca163..657424e 100644
                          first = true;
                          dda_pending = false;
                          continue;
+@@ -1578,7 +1580,7 @@ where
+                     content,
+                 )
+                 .map_err(|e| format!("Recreate the native frame pool: {e}"))?;
+-                if let Err(error) = session.SetIsCursorCaptureEnabled(settings.capture_cursor) {
++                if let Err(error) = session.SetIsCursorCaptureEnabled(live.capture_cursor) {
+                     eprintln!("[Windows] cursor capture into frames could not be set: {error}");
+                 }
+                 session
 -- 
 2.53.0
 
