@@ -139,6 +139,36 @@ fn run_agent(
         0,
         0,
     ));
+
+    // Ensure driver is installed on a background thread (non-blocking).
+    let install_dir = {
+        use std::env;
+        env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(PathBuf::from))
+            .unwrap_or_default()
+    };
+    let state_dir = platform.state_dir().map(PathBuf::from);
+    std::thread::spawn(move || {
+        if let Some(state) = state_dir {
+            let pkg_dir = install_dir.join("driver");
+            if pkg_dir.exists() {
+                let start = std::time::Instant::now();
+                match styx_win::driver::ensure(&pkg_dir, &state) {
+                    Ok(installed) => {
+                        let ms = start.elapsed().as_millis();
+                        if installed {
+                            tracing::info!("driver installed in {ms}ms");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("driver ensure failed: {e}");
+                    }
+                }
+            }
+        }
+    });
+
     let opts = RunOptions {
         config_path: config,
         agent_version: VERSION,

@@ -158,21 +158,34 @@ pub fn describe() -> Result<Vec<String>, String> {
 /// every other output goes dark. Verified by re-querying.
 pub fn virtual_only(needle: &str) -> Result<(), String> {
     let needle = needle.to_ascii_lowercase();
+    only(&format!("{needle:?}"), |p| {
+        target_device_path(p).is_some_and(|d| d.to_ascii_lowercase().contains(&needle))
+    })
+}
+
+/// Activate only target `id` of the adapter `adapter` (`LowPart`, `HighPart`): the display a
+/// driver just added, told apart from another of the same model that it replaces.
+pub fn target_only(adapter: (u32, i32), id: u32) -> Result<(), String> {
+    only(&format!("target {id}"), |p| {
+        let a = p.targetInfo.adapterId;
+        (a.LowPart, a.HighPart) == adapter && p.targetInfo.id == id
+    })
+}
+
+fn only(what: &str, matches: impl Fn(&DISPLAYCONFIG_PATH_INFO) -> bool) -> Result<(), String> {
     let (all, _) = query(QDC_ALL_PATHS)?;
     let mut path = all
         .into_iter()
         .filter(|p| p.targetInfo.targetAvailable.as_bool())
-        .find(|p| target_device_path(p).is_some_and(|d| d.to_ascii_lowercase().contains(&needle)))
-        .ok_or_else(|| format!("no connected display matching {needle:?}"))?;
+        .find(|p| matches(p))
+        .ok_or_else(|| format!("no connected display matching {what}"))?;
     path.flags |= PATH_ACTIVE;
     // Mode indexes are only meaningful for the array they came from: let Windows pick modes.
     path.sourceInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
     path.targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
     apply(&[path], &[])?;
     let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
-    let ok = now.len() == 1
-        && target_device_path(&now[0]).is_some_and(|d| d.to_ascii_lowercase().contains(&needle));
-    if ok {
+    if now.len() == 1 && matches(&now[0]) {
         Ok(())
     } else {
         Err(format!(

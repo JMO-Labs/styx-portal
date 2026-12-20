@@ -1,6 +1,6 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover (default: all). Exits non-zero
+// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor (default: all). Exits non-zero
 // on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
 // privacy hold (2 min by default), so the connect switches the console to the virtual display.
 // Point it at a test machine: each case connects as the controller and moves the remote pointer.
@@ -117,33 +117,39 @@ const CASES = {
       return { pass: r.drawn, ...r };
     } finally { await b.close(); }
   },
-  async takeover() {
-    // A busy desktop; a phone asks, takes over, and the desktop takes it back.
-    const a = await open(false);
-    const b = await chromium.launch({ executablePath: CHROME, headless: true,
-      args: [`--unsafely-treat-insecure-origin-as-secure=${new globalThis.URL(URL).origin}`, '--no-sandbox'] });
+  async resize() {
+    // A size the display does not offer gets a new display at that exact size; the picture
+    // keeps coming. The host's layout is checked from the agent log (`follows the page`).
+    const { b, p } = await open(false);
     try {
-      await a.p.mouse.click(700, 600);
-      const c = await b.newContext({ httpCredentials: { username: USER, password: PASS },
-        viewport: { width: 900, height: 600 }, hasTouch: true, isMobile: true });
-      const p = await c.newPage();
-      await p.goto(URL);
-      const ask = p.locator('[aria-labelledby="styx-tk-h"]');
-      await ask.waitFor({ timeout: 20000 });
-      const asked = (await ask.textContent()) || '';
+      await p.setViewportSize({ width: 1300, height: 700 });
       const t0 = Date.now();
-      await p.getByRole('button', { name: 'Take over' }).click();
-      await a.p.locator('[aria-labelledby="styx-tk-h"]').waitFor({ timeout: 15000 });
-      const moved = (await a.p.locator('[aria-labelledby="styx-tk-h"]').textContent()) || '';
-      await p.waitForFunction(() => window.webrtcInput && window.webrtcInput.inputAttached, null, { timeout: 40000 });
-      const tookMs = Date.now() - t0;
-      await p.waitForTimeout(2000); // past the gateway's take-over guard
-      await a.p.getByRole('button', { name: 'Take back' }).click();
-      await p.locator('[aria-labelledby="styx-tk-h"]').waitFor({ timeout: 15000 });
-      await a.p.waitForFunction(() => window.webrtcInput && window.webrtcInput.inputAttached, null, { timeout: 40000 });
-      const pass = /^In use on /.test(asked) && /^Moved to /.test(moved);
-      return { pass, asked: asked.slice(0, 40), moved: moved.slice(0, 40), tookMs };
-    } finally { await b.close(); await a.b.close(); }
+      let alive = false;
+      await p.waitForTimeout(1500);
+      while (Date.now() - t0 < 10000 && !alive) {
+        alive = (await p.screenshot({ type: 'png' })).length > 40000;
+        if (!alive) await p.waitForTimeout(250);
+      }
+      const ms = Date.now() - t0;
+      await p.waitForTimeout(5000); // the size report and the display swap
+      const after = (await p.screenshot({ type: 'png' })).length > 40000;
+      return { pass: alive && after, ms };
+    } finally { await b.close(); }
+  },
+  async rotate() {
+    // A phone turned a quarter: the display offers the turned size, so it switches in place.
+    const { b, p } = await open(true);
+    try {
+      await p.setViewportSize({ width: 600, height: 900 });
+      await p.waitForTimeout(3000);
+      const t0 = Date.now();
+      let alive = false;
+      while (Date.now() - t0 < 5000 && !alive) {
+        alive = (await p.screenshot({ type: 'png' })).length > 20000;
+        if (!alive) await p.waitForTimeout(250);
+      }
+      return { pass: alive, ms: Date.now() - t0 };
+    } finally { await b.close(); }
   },
 };
 

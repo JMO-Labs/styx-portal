@@ -2,7 +2,7 @@
 use super::server::{Shared, empty, origin_ok, text};
 use axum::body::Body;
 use axum::http::header;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use http_body_util::BodyExt;
 use serde_json::Value;
 
@@ -89,6 +89,8 @@ pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
     let px = |k| num(d.get(k)).unwrap_or(0.0).round() as u32;
     let size = (px("w"), px("h"));
     let platform = sh.platform.clone();
-    tokio::task::spawn_blocking(move || platform.viewport(size));
-    empty(204)
+    match tokio::task::spawn_blocking(move || platform.viewport(size)).await {
+        Ok(true) => axum::Json(serde_json::json!({ "replaced": true })).into_response(),
+        _ => empty(204),
+    }
 }

@@ -45,6 +45,9 @@
     <Feature Id="Main" Title="Styx Agent" Level="1">
       <ComponentGroupRef Id="AgentFiles" />
       <ComponentGroupRef Id="EngineFiles" />
+      <?ifdef DriverDir?>
+      <ComponentGroupRef Id="DriverFiles" />
+      <?endif?>
     </Feature>
 
     <!-- Enroll before the service starts (token from STYX_TOKEN, or from the token file); a non-zero exit aborts and rolls back the install.
@@ -56,9 +59,13 @@
     <!-- Best effort: an uninstall never fails because the portal is unreachable. -->
     <CustomAction Id="DeregisterAgent" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
       ExeCommand="&quot;[INSTALLFOLDER]styx-agent.exe&quot; deregister" />
+    <!-- Remove the driver once the service has let go of the device, before its files go. -->
+    <CustomAction Id="RemoveDriver" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
+      ExeCommand="&quot;[INSTALLFOLDER]styx-agent.exe&quot; driver remove" />
     <InstallExecuteSequence>
       <Custom Action="EnrollAgent" After="InstallFiles" Condition="NOT Installed AND STYX_TOKEN" />
       <Custom Action="EnrollAgentFile" After="EnrollAgent" Condition="NOT Installed AND NOT STYX_TOKEN AND STYX_TOKENFILE" />
+      <Custom Action="RemoveDriver" After="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="DeregisterAgent" Before="StopServices" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
   </Package>
@@ -90,5 +97,17 @@
     <ComponentGroup Id="EngineFiles" Directory="ENGINEDIR">
       <Files Include="$(EngineDir)\**" />
     </ComponentGroup>
+  </Fragment>
+
+  <Fragment>
+    <?ifdef DriverDir?>
+    <ComponentGroup Id="DriverFiles" Directory="INSTALLFOLDER">
+      <Component Id="DriverPkg" Bitness="always64">
+        <Directory Id="DriverDir" Name="driver">
+          <Files Include="$(DriverDir)\**" />
+        </Directory>
+      </Component>
+    </ComponentGroup>
+    <?endif?>
   </Fragment>
 </Wix>

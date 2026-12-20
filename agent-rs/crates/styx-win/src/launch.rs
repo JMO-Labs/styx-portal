@@ -101,29 +101,96 @@ fn running_as_system() -> bool {
 /// Start `spec` on the console desktop as SYSTEM, stdout/stderr appended to `log`.
 /// Not SYSTEM (debug run): a plain child process with the same env and log.
 pub fn spawn_in_console(spec: &EngineSpec, log: &Path) -> io::Result<WinProcess> {
-    spawn_impl(spec, log, true)
+    spawn_impl(spec, log, true, None).map(|(p, _)| p)
+}
+
+/// Like [`spawn_in_console`] but with stdin and stdout piped to the caller, which gets
+/// `(process, to its stdin, from its stdout)`; stderr still goes to `log`.
+pub fn spawn_in_console_piped(
+    spec: &EngineSpec,
+    log: &Path,
+) -> io::Result<(WinProcess, std::fs::File, std::fs::File)> {
+    let (stdin_r, stdin_w) = pipe()?;
+    let (stdout_r, stdout_w) = pipe()?;
+    // Our ends must not be inherited, or the child would hold its own stdin open.
+    let (to_child, from_child) = (into_file(stdin_w), into_file(stdout_r));
+    let (p, child) = spawn_impl(spec, log, true, Some((stdin_r.0, stdout_w.0)))?;
+    // The child's ends were inherited; ours close here, so its exit shows as end of file.
+    drop((stdin_r, stdout_w));
+    match child {
+        Some((i, o)) => Ok((p, i, o)),
+        None => Ok((p, to_child, from_child)),
+    }
+}
+
+/// An anonymous pipe `(read, write)`, both ends inheritable; the caller clears inheritance on
+/// the end it keeps.
+fn pipe() -> io::Result<(Owned, Owned)> {
+    use windows::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows::Win32::System::Pipes::CreatePipe;
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        bInheritHandle: true.into(),
+        ..Default::default()
+    };
+    let (mut r, mut w) = (HANDLE::default(), HANDLE::default());
+    // SAFETY: valid out pointers; both handles are owned below.
+    unsafe { CreatePipe(&mut r, &mut w, Some(&sa), 0) }.map_err(werr)?;
+    Ok((Owned(r), Owned(w)))
+}
+
+/// Our end of a pipe, kept out of later children.
+fn into_file(h: Owned) -> std::fs::File {
+    use std::os::windows::io::FromRawHandle;
+    // SAFETY: a live handle we own.
+    let _ = unsafe { SetHandleInformation(h.0, HANDLE_FLAG_INHERIT.0, Default::default()) };
+    let raw = h.0.0;
+    std::mem::forget(h);
+    // SAFETY: ownership moves from `h` to the file, which closes it once.
+    unsafe { std::fs::File::from_raw_handle(raw) }
 }
 
 /// Like [`spawn_in_console`] but the child is NOT killed when the service dies. For the privacy
 /// input hook, which must outlive a crashed agent so it can lock the console before letting go.
 /// Stopping it is then explicit (`kill`).
 pub fn spawn_in_console_persistent(spec: &EngineSpec, log: &Path) -> io::Result<WinProcess> {
-    spawn_impl(spec, log, false)
+    spawn_impl(spec, log, false, None).map(|(p, _)| p)
 }
 
-fn spawn_impl(spec: &EngineSpec, log: &Path, kill_with_service: bool) -> io::Result<WinProcess> {
+/// The child's stdio pipes the plain-process path makes itself: `(to its stdin, from its stdout)`.
+type ChildPipes = Option<(std::fs::File, std::fs::File)>;
+
+/// `stdio` is the child's `(stdin, stdout)` ends; `None` leaves stdin unset and stdout on `log`.
+fn spawn_impl(
+    spec: &EngineSpec,
+    log: &Path,
+    kill_with_service: bool,
+    stdio: Option<(HANDLE, HANDLE)>,
+) -> io::Result<(WinProcess, ChildPipes)> {
     let logf = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(log)?;
     if !running_as_system() {
-        let child = std::process::Command::new(&spec.program)
-            .args(&spec.args)
+        let mut cmd = std::process::Command::new(&spec.program);
+        cmd.args(&spec.args)
             .envs(&spec.env)
-            .stdout(logf.try_clone()?)
-            .stderr(logf)
-            .spawn()?;
-        return Ok(WinProcess(Inner::Child(child)));
+            .stderr(logf.try_clone()?);
+        if stdio.is_some() {
+            cmd.stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped());
+        } else {
+            cmd.stdout(logf);
+        }
+        let mut child = cmd.spawn()?;
+        let pipes = match (child.stdin.take(), child.stdout.take()) {
+            (Some(i), Some(o)) => Some((
+                std::fs::File::from(std::os::windows::io::OwnedHandle::from(i)),
+                std::fs::File::from(std::os::windows::io::OwnedHandle::from(o)),
+            )),
+            _ => None,
+        };
+        return Ok((WinProcess(Inner::Child(child)), pipes));
     }
     let session = console_session().ok_or_else(|| io::Error::other("no active console session"))?;
     let log_handle = HANDLE(logf.as_raw_handle());
@@ -176,7 +243,8 @@ fn spawn_impl(spec: &EngineSpec, log: &Path, kill_with_service: bool) -> io::Res
         cb: std::mem::size_of::<STARTUPINFOW>() as u32,
         lpDesktop: PWSTR(desktop.as_mut_ptr()),
         dwFlags: STARTF_USESTDHANDLES,
-        hStdOutput: log_handle,
+        hStdInput: stdio.map_or(HANDLE::default(), |(i, _)| i),
+        hStdOutput: stdio.map_or(log_handle, |(_, o)| o),
         hStdError: log_handle,
         ..Default::default()
     };
@@ -213,13 +281,16 @@ fn spawn_impl(spec: &EngineSpec, log: &Path, kill_with_service: bool) -> io::Res
     };
     // SAFETY: `thread` is the suspended primary thread.
     unsafe { ResumeThread(thread.0) };
-    Ok(WinProcess(Inner::Win {
-        process,
-        _job: job,
-        pid: pi.dwProcessId,
-        session,
-        signed_in: launched_signed_in(spec),
-    }))
+    Ok((
+        WinProcess(Inner::Win {
+            process,
+            _job: job,
+            pid: pi.dwProcessId,
+            session,
+            signed_in: launched_signed_in(spec),
+        }),
+        None,
+    ))
 }
 
 /// Whether an engine spec was built with someone signed in; `None` when it is not an engine's.
