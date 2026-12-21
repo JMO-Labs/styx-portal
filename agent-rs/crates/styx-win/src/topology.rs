@@ -158,40 +158,60 @@ pub fn describe() -> Result<Vec<String>, String> {
 /// every other output goes dark. Verified by re-querying.
 pub fn virtual_only(needle: &str) -> Result<bool, String> {
     let needle = needle.to_ascii_lowercase();
-    only(&format!("{needle:?}"), |p| {
+    only(&format!("{needle:?}"), 1, |p, _| {
         target_device_path(p).is_some_and(|d| d.to_ascii_lowercase().contains(&needle))
     })
 }
 
-/// Activate only target `id` of the adapter `adapter` (`LowPart`, `HighPart`): the display a
-/// driver just added, told apart from another of the same model that it replaces.
-pub fn target_only(adapter: (u32, i32), id: u32) -> Result<bool, String> {
-    only(&format!("target {id}"), |p| {
+/// Activate only targets `ids` of the adapter `adapter` (`LowPart`, `HighPart`), each on a
+/// source of its own (extended, never cloned): the stream's display, and its second screen when
+/// one is open. A target is told apart from another of the same model that it replaces.
+pub fn targets_only(adapter: (u32, i32), ids: &[u32]) -> Result<bool, String> {
+    let at = |p: &DISPLAYCONFIG_PATH_INFO, i: usize| {
         let a = p.targetInfo.adapterId;
-        (a.LowPart, a.HighPart) == adapter && p.targetInfo.id == id
-    })
+        (a.LowPart, a.HighPart) == adapter && p.targetInfo.id == ids[i]
+    };
+    only(&format!("targets {ids:?}"), ids.len(), at)
 }
 
-/// Make the display `matches` picks the only active one: `Ok(false)` when it already is (nothing
-/// applied, no flicker), `Ok(true)` after switching.
-fn only(what: &str, matches: impl Fn(&DISPLAYCONFIG_PATH_INFO) -> bool) -> Result<bool, String> {
+/// Make the displays `matches` picks (one per index below `n`) the only active ones:
+/// `Ok(false)` when they already are (nothing applied, no flicker), `Ok(true)` after switching.
+fn only(
+    what: &str,
+    n: usize,
+    matches: impl Fn(&DISPLAYCONFIG_PATH_INFO, usize) -> bool,
+) -> Result<bool, String> {
+    let exact = |now: &[DISPLAYCONFIG_PATH_INFO]| {
+        now.len() == n && (0..n).all(|i| now.iter().any(|p| matches(p, i)))
+    };
     let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
-    if now.len() == 1 && matches(&now[0]) {
+    if exact(&now) {
         return Ok(false);
     }
     let (all, _) = query(QDC_ALL_PATHS)?;
-    let mut path = all
-        .into_iter()
-        .filter(|p| p.targetInfo.targetAvailable.as_bool())
-        .find(|p| matches(p))
-        .ok_or_else(|| format!("no connected display matching {what}"))?;
-    path.flags |= PATH_ACTIVE;
-    // Mode indexes are only meaningful for the array they came from: let Windows pick modes.
-    path.sourceInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
-    path.targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
-    apply(&[path], &[])?;
+    let mut picked: Vec<DISPLAYCONFIG_PATH_INFO> = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut path = *all
+            .iter()
+            .filter(|p| p.targetInfo.targetAvailable.as_bool())
+            .find(|p| {
+                matches(p, i)
+                    && picked.iter().all(|q| {
+                        let (a, b) = (q.sourceInfo.adapterId, p.sourceInfo.adapterId);
+                        (a.LowPart, a.HighPart, q.sourceInfo.id)
+                            != (b.LowPart, b.HighPart, p.sourceInfo.id)
+                    })
+            })
+            .ok_or_else(|| format!("no connected display matching {what}"))?;
+        path.flags |= PATH_ACTIVE;
+        // Mode indexes are only meaningful for the array they came from: let Windows pick modes.
+        path.sourceInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
+        path.targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
+        picked.push(path);
+    }
+    apply(&picked, &[])?;
     let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
-    if now.len() == 1 && matches(&now[0]) {
+    if exact(&now) {
         Ok(true)
     } else {
         Err(format!(
@@ -199,6 +219,29 @@ fn only(what: &str, matches: impl Fn(&DISPLAYCONFIG_PATH_INFO) -> bool) -> Resul
             now.len()
         ))
     }
+}
+
+/// Keep target `first` the primary display (at the desktop origin) while `second` is active
+/// beside it. A layout the engine set with `first` at the origin is left alone; otherwise
+/// `first` goes to the origin and `second` to its right.
+pub fn keep_primary(adapter: (u32, i32), first: u32, second: u32) -> Result<(), String> {
+    let (paths, mut modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    let (Some((_, m1)), Some((_, m2))) = (
+        source_of(&paths, &modes, adapter, first),
+        source_of(&paths, &modes, adapter, second),
+    ) else {
+        return Err("a stream display is not active".into());
+    };
+    // SAFETY: `source_of` only returns source-mode records.
+    let s1 = unsafe { modes[m1].Anonymous.sourceMode };
+    if (s1.position.x, s1.position.y) == (0, 0) {
+        return Ok(());
+    }
+    // `source_of` only returns source-mode records; writing a union field is safe.
+    modes[m1].Anonymous.sourceMode.position = Default::default();
+    modes[m2].Anonymous.sourceMode.position.x = s1.width as i32;
+    modes[m2].Anonymous.sourceMode.position.y = 0;
+    apply(&paths, &modes)
 }
 
 /// The desktop size of target `id` on `adapter` while it is active.

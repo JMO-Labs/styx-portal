@@ -32,8 +32,9 @@ pub const OPS: [&str; 8] = [
     "dump",
 ];
 
-/// The Styx display to show alone: `[adapter LowPart, adapter HighPart, target id]`, written by
-/// the service before `virtual-target`.
+/// The Styx displays to show, alone on the desktop: `[adapter LowPart, adapter HighPart, [target
+/// ids]]`, the stream's display first and then its second screen, written by the service before
+/// `virtual-target`.
 pub fn target_path() -> PathBuf {
     state_dir().join("virtual-target.json")
 }
@@ -199,15 +200,21 @@ pub fn helper_main(op: &str) -> Result<(), String> {
             }
         }
         "virtual-target" => {
-            let (lo, hi, id): (u32, i32, u32) =
+            let (lo, hi, ids): (u32, i32, Vec<u32>) =
                 serde_json::from_slice(&std::fs::read(target_path()).map_err(|e| e.to_string())?)
                     .map_err(|e| format!("display target unreadable: {e}"))?;
+            if !(1..=2).contains(&ids.len()) {
+                return Err(format!("{} display targets", ids.len()));
+            }
             let (t, end) = (Instant::now(), Instant::now() + APPEAR_TIMEOUT);
             loop {
-                match topology::target_only((lo, hi), id) {
+                match topology::targets_only((lo, hi), &ids) {
                     Ok(applied) => {
                         if applied {
-                            eprintln!("target {id} shown in {} ms", t.elapsed().as_millis());
+                            eprintln!("targets {ids:?} shown in {} ms", t.elapsed().as_millis());
+                        }
+                        if let [first, second] = ids[..] {
+                            topology::keep_primary((lo, hi), first, second)?;
                         }
                         return Ok(());
                     }

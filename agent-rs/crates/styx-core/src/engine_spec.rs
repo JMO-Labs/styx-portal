@@ -171,7 +171,13 @@ pub fn build_engine_spec(
         format!("--mode={transport}"),
         format!("--framerate={framerate}"),
         format!("--encoder={}", encoders.join(",")),
-        "--second-screen=false".into(),
+        // A second screen is a Styx display beside the stream's, which privacy mode makes.
+        format!(
+            "--second-screen={}",
+            s.get("privacy_mode")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        ),
         "--printing-enabled=false|locked".into(),
         "--microphone-enabled=false|locked".into(),
         "--webcam-enabled=false|locked".into(),
@@ -376,6 +382,12 @@ mod tests {
         assert_eq!(read_stream_mode(d.path()), None);
     }
     #[test]
+    fn second_screen_follows_privacy_mode() {
+        let d = tempfile::tempdir().unwrap();
+        let off = json!({"privacy_mode": false});
+        assert!(has(&spec(&off, d.path()), "--second-screen=false"));
+    }
+    #[test]
     fn spec_fixed_flags_and_env() {
         let d = tempfile::tempdir().unwrap();
         let sp = spec(&json!({}), d.path());
@@ -383,7 +395,7 @@ mod tests {
             "--port=9000",
             "--enable-basic-auth=false",
             "--framerate=60",
-            "--second-screen=false",
+            "--second-screen=true",
             "--enable-sharing=false",
             "--raw-pointer-motion=false",
             "--video-10bit=false|locked",

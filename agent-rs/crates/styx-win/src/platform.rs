@@ -193,6 +193,10 @@ impl Platform for WinPlatform {
         parsec_modes::remember(size, hz, &marker);
         self.privacy.viewport(size, hz)
     }
+    fn second_screen(&self, size: (u32, u32)) -> bool {
+        let hz = self.framerate.load(Ordering::Relaxed).max(60);
+        self.privacy.second_screen(size, hz)
+    }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())
     }

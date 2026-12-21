@@ -76,8 +76,9 @@ async fn json_body(req: axum::extract::Request) -> Result<Value, Response> {
     Ok(serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
-/// `POST /styx/viewport {w, h}`: the stream size in physical pixels the page asked the engine
-/// for (its `r,WxH`), reported to the platform so a later stream can get it natively.
+/// `POST /styx/viewport {w, h, display?}`: the stream size in physical pixels the page asked the
+/// engine for (its `r,WxH`), reported to the platform so a later stream can get it natively.
+/// `display: "display2"` is a second-screen page, which repeats it while open.
 pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
     let d = match json_body(req).await {
         Ok(d) => d,
@@ -94,8 +95,16 @@ pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
         return text(400, "bad size");
     };
     let size = (w, h);
+    let second = d.get("display").and_then(Value::as_str) == Some("display2");
     let platform = sh.platform.clone();
-    match tokio::task::spawn_blocking(move || platform.viewport(size)).await {
+    let asked = move || {
+        if second {
+            platform.second_screen(size)
+        } else {
+            platform.viewport(size)
+        }
+    };
+    match tokio::task::spawn_blocking(asked).await {
         Ok(true) => axum::Json(serde_json::json!({ "replaced": true })).into_response(),
         _ => empty(204),
     }

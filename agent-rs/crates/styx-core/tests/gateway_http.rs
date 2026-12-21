@@ -240,6 +240,10 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
     }
     assert_eq!(g.platform.viewports(), vec![(2448, 1450)]);
     assert!(g.platform.game_modes().is_empty());
+    // A second-screen page's size goes to its own display, never the stream's.
+    let second = json!({"w":1280,"h":800,"display":"display2"});
+    assert_eq!(post(second).await.unwrap().status(), 204);
+    assert_eq!(g.platform.viewports(), vec![(2448, 1450), (101_280, 800)]);
 }
 
 #[tokio::test]

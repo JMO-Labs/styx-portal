@@ -1,6 +1,7 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, rotate (default: all). Exits non-zero
+// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, rotate,
+// second-screen (default: all). Exits non-zero
 // on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
 // privacy hold (2 min by default), so the connect switches the console to the virtual display.
 // Point it at a test machine: each case connects as the controller and moves the remote pointer.
@@ -157,6 +158,29 @@ const CASES = {
     // A phone turned a quarter: a display made portrait (or the spare from before) takes over.
     const { b, p } = await open(true);
     try { return await followed(p, 600, 900, 6000); } finally { await b.close(); }
+  },
+  async 'second-screen'() {
+    // The dashboard's second screen: a `#display2` page streams a display of its own size,
+    // extended beside the stream's, while the first page keeps its own picture.
+    const { b, p } = await open(false);
+    try {
+      const want1 = await frameSize(p);
+      const q = await p.context().newPage();
+      await q.setViewportSize({ width: 1280, height: 800 });
+      const t0 = Date.now();
+      await q.goto(`${URL}#display2`);
+      let got = [0, 0];
+      while (Date.now() - t0 < 30000 && !(got[0] === 1280 && got[1] === 800)) {
+        await q.waitForTimeout(250); got = await frameSize(q);
+      }
+      const ms = Date.now() - t0;
+      await q.waitForTimeout(3000);
+      const [first, second] = [await frameSize(p), await frameSize(q)];
+      // Resizing the second window resizes its screen, on the same connection.
+      const resized = await followed(q, 1000, 700, 10000);
+      const pass = second.join('x') === '1280x800' && first.join('x') === want1.join('x') && resized.pass;
+      return { pass, ms, first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms };
+    } finally { await b.close(); }
   },
 };
 

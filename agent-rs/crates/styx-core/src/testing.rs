@@ -178,6 +178,13 @@ impl Platform for FakePlatform {
         self.viewports.lock().unwrap().push(size);
         false
     }
+    fn second_screen(&self, size: (u32, u32)) -> bool {
+        self.viewports
+            .lock()
+            .unwrap()
+            .push((size.0 + 100_000, size.1));
+        false
+    }
     fn launch_updater(&self, _config: &Path, target: &str) -> io::Result<()> {
         self.updater_targets.lock().unwrap().push(target.into());
         Ok(())

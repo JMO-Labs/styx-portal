@@ -8,6 +8,7 @@
 //! the display.
 use crate::display::{Helper, size_path, target_path};
 use crate::styxvda::{Display, StyxVda};
+use std::time::Instant;
 
 /// Largest side a page may ask for; the driver's widest stock mode fits.
 pub const MAX_SIDE: u32 = 8192;
@@ -68,7 +69,14 @@ pub struct Screen {
     shown: Display,
     /// Displays made for earlier sizes, connected but dark, oldest first.
     spare: Vec<Display>,
+    /// The second screen a `#display2` page streams, extended beside `shown`, and when that
+    /// page last reported its size.
+    second: Option<(Display, Instant)>,
 }
+
+/// A second screen whose page has not reported its size for this long is closed (its page
+/// reports every 10 s while open).
+const SECOND_GONE: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Screen {
     /// Open the driver, save the layout (privacy mode's record), add a display at `size` and
@@ -83,6 +91,7 @@ impl Screen {
             helper,
             shown,
             spare: Vec::new(),
+            second: None,
         })
     }
 
@@ -133,10 +142,18 @@ impl Screen {
                 .add(size.0, size.1, hz * 1000, "Styx")
                 .map_err(SwapError::Kept)?,
         };
-        if let Err(e) = show(&mut self.helper, &next) {
+        if let Err(e) = show(
+            &mut self.helper,
+            &next,
+            self.second.as_ref().map(|(d, _)| d),
+        ) {
             // Back to the display that was shown; `next` waits as a spare.
             self.spare.push(next);
-            let _ = show(&mut self.helper, &self.shown);
+            let _ = show(
+                &mut self.helper,
+                &self.shown,
+                self.second.as_ref().map(|(d, _)| d),
+            );
             self.evict()?;
             return Err(SwapError::Kept(e));
         }
@@ -190,11 +207,12 @@ impl Screen {
                 let _ = v.remove(&gone.guid);
             }
         }
-        show(&mut self.helper, &self.shown)
+        let second = self.second.as_ref().map(|(d, _)| d);
+        show(&mut self.helper, &self.shown, second)
             .or_else(|first| {
                 tracing::warn!("re-show failed ({first}); restarting the helper");
                 self.helper = Helper::start()?;
-                show(&mut self.helper, &self.shown)
+                show(&mut self.helper, &self.shown, second)
             })
             .map_err(SwapError::Exposed)
     }
@@ -210,6 +228,13 @@ impl Screen {
     pub fn enforce(&mut self) -> Result<(), String> {
         if !self.driver_holds_shown() {
             return self.rebuild();
+        }
+        if self
+            .second
+            .as_ref()
+            .is_some_and(|(_, seen)| seen.elapsed() > SECOND_GONE)
+        {
+            return self.close_second();
         }
         self.helper.run("virtual-target").or_else(|first| {
             tracing::warn!("display guard: {first}; restarting the helper");
@@ -241,11 +266,64 @@ impl Screen {
         let shown = add_and_show(&vda, &mut self.helper, size, hz)?;
         (self.vda, self.shown) = (Some(vda), shown);
         self.spare.clear();
+        self.second = None;
         tracing::warn!(
             ms = t.elapsed().as_millis() as u64,
             "display driver restarted; the stream's display was made again"
         );
         Ok(())
+    }
+}
+
+impl Screen {
+    /// The `#display2` page asked for `size` (its periodic report included): extend the
+    /// desktop onto a display of that size beside the stream's, kept dark when the page goes.
+    /// Nothing changes when the second screen already offers the size (the engine sets it in
+    /// place); `true` when a display was made or switched for it.
+    pub fn second_screen(&mut self, size: (u32, u32), hz: u32) -> Result<bool, String> {
+        if !sane(size) {
+            return Err(format!("{size:?} is out of range"));
+        }
+        if let Some((d, seen)) = self.second.as_mut()
+            && offers((d.width, d.height), size)
+        {
+            *seen = Instant::now();
+            return Ok(false);
+        }
+        let next = match self
+            .spare
+            .iter()
+            .position(|d| offers((d.width, d.height), size))
+        {
+            Some(i) => self.spare.remove(i),
+            None => self.vda()?.add(size.0, size.1, hz * 1000, "Styx")?,
+        };
+        if let Err(e) = show(&mut self.helper, &self.shown, Some(&next)) {
+            self.spare.push(next);
+            let _ = show(
+                &mut self.helper,
+                &self.shown,
+                self.second.as_ref().map(|(d, _)| d),
+            );
+            return Err(e);
+        }
+        if let Some((old, _)) = self.second.replace((next, Instant::now())) {
+            self.spare.push(old);
+        }
+        self.evict().map_err(|e| format!("{e:?}"))?;
+        tracing::info!(?size, "second screen shown");
+        Ok(true)
+    }
+
+    /// The second screen's page is gone: its display goes dark and waits as a spare.
+    fn close_second(&mut self) -> Result<(), String> {
+        let Some((d, _)) = self.second.take() else {
+            return Ok(());
+        };
+        self.spare.push(d);
+        tracing::info!("second screen closed");
+        show(&mut self.helper, &self.shown, None)?;
+        self.evict().map_err(|e| format!("{e:?}"))
     }
 }
 
@@ -256,7 +334,7 @@ fn add_and_show(
     hz: u32,
 ) -> Result<Display, String> {
     let d = vda.add(w, h, hz * 1000, "Styx")?;
-    match show(helper, &d) {
+    match show(helper, &d, None) {
         Ok(()) => Ok(d),
         Err(e) => {
             let _ = vda.remove(&d.guid);
@@ -265,9 +343,12 @@ fn add_and_show(
     }
 }
 
-/// Make `d` the only active display.
-fn show(helper: &mut Helper, d: &Display) -> Result<(), String> {
-    let target = (d.adapter.LowPart, d.adapter.HighPart, d.target_id);
+/// Make `d`, and `second` beside it, the only active displays.
+fn show(helper: &mut Helper, d: &Display, second: Option<&Display>) -> Result<(), String> {
+    let ids: Vec<u32> = std::iter::once(d.target_id)
+        .chain(second.map(|s| s.target_id))
+        .collect();
+    let target = (d.adapter.LowPart, d.adapter.HighPart, ids);
     let bytes = serde_json::to_vec(&target).map_err(|e| e.to_string())?;
     styx_core::fsutil::write_atomic_private(&target_path(), &bytes).map_err(|e| e.to_string())?;
     helper.run("virtual-target")
