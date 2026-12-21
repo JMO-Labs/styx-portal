@@ -54,9 +54,12 @@ fn pick<'a>(s: &'a Value, new_key: &str, old_key: &str) -> Option<&'a Value> {
     s.get(new_key).or_else(|| s.get(old_key))
 }
 
+/// The stream's rate when the portal names none: quality first, as the owner asked.
+const DEFAULT_KBPS: i64 = 50_000;
+
 pub fn bitrate_arg(s: &Value) -> String {
     let kbps =
-        int_in(pick(s, "video_bitrate_kbps", "bitrate_kbps"), 500, 200_000).unwrap_or(30_000);
+        int_in(pick(s, "video_bitrate_kbps", "bitrate_kbps"), 500, 200_000).unwrap_or(DEFAULT_KBPS);
     format!("--video-bitrate={kbps},{}-{kbps}", kbps.min(1000))
 }
 
@@ -199,11 +202,13 @@ pub fn build_engine_spec(
     env.insert("SELKIES_RATE_CONTROL_MODE".into(), "cbr".into());
     let paint = s.get("use_paint_over_quality") != Some(&Value::Bool(false));
     env.insert("SELKIES_USE_PAINT_OVER_QUALITY".into(), paint.to_string());
+    // Off unless asked: on Windows a 4:4:4 stream leaves NVENC for the software encoder.
     env.insert(
         "SELKIES_VIDEO_FULLCOLOR".into(),
         flag(s.get("video_fullcolor")),
     );
-    let pcrf = int_in(pick(s, "video_paintover_crf", "h264_paintover_crf"), 5, 50).unwrap_or(12);
+    // A still screen is repainted near lossless.
+    let pcrf = int_in(pick(s, "video_paintover_crf", "h264_paintover_crf"), 5, 50).unwrap_or(8);
     env.insert("SELKIES_VIDEO_PAINTOVER_CRF".into(), pcrf.to_string());
     env.extend(turn_env(s.get("turn")));
     // With no upload folder (no one signed in) transfers are off rather than falling back to the
@@ -296,7 +301,7 @@ mod tests {
     }
     #[test]
     fn v11_5_default_and_values() {
-        assert_eq!(bitrate_arg(&json!({})), "--video-bitrate=30000,1000-30000");
+        assert_eq!(bitrate_arg(&json!({})), "--video-bitrate=50000,1000-50000");
         assert_eq!(
             bitrate_arg(&json!({"video_bitrate_kbps":20000})),
             "--video-bitrate=20000,1000-20000"
@@ -307,7 +312,7 @@ mod tests {
         );
         assert_eq!(
             bitrate_arg(&json!({"video_bitrate_kbps":"junk"})),
-            "--video-bitrate=30000,1000-30000"
+            "--video-bitrate=50000,1000-50000"
         );
     }
     #[test]
@@ -321,15 +326,15 @@ mod tests {
     fn v11_5_zero_default() {
         assert_eq!(
             bitrate_arg(&json!({"bitrate_kbps":0})),
-            "--video-bitrate=30000,1000-30000"
+            "--video-bitrate=50000,1000-50000"
         );
         assert_eq!(
             bitrate_arg(&json!({"bitrate_kbps":499})),
-            "--video-bitrate=30000,1000-30000"
+            "--video-bitrate=50000,1000-50000"
         );
         assert_eq!(
             bitrate_arg(&json!({"bitrate_kbps":200001})),
-            "--video-bitrate=30000,1000-30000"
+            "--video-bitrate=50000,1000-50000"
         );
     }
     #[test]
@@ -410,7 +415,7 @@ mod tests {
         assert_eq!(sp.env["SELKIES_VIDEO_STREAMING_MODE"], "false");
         assert_eq!(sp.env["SELKIES_USE_PAINT_OVER_QUALITY"], "true");
         assert_eq!(sp.env["SELKIES_VIDEO_FULLCOLOR"], "false");
-        assert_eq!(sp.env["SELKIES_VIDEO_PAINTOVER_CRF"], "12");
+        assert_eq!(sp.env["SELKIES_VIDEO_PAINTOVER_CRF"], "8");
         assert!(!sp.env.contains_key("SELKIES_VIDEO_CRF"));
         assert!(!sp.env.contains_key("SELKIES_AUDIO_ENABLED"));
         assert!(has(&sp, "--encoder=h264enc"));
@@ -427,7 +432,7 @@ mod tests {
         assert_eq!(sp.env["SELKIES_VIDEO_STREAMING_MODE"], "true");
         assert_eq!(sp.env["SELKIES_USE_PAINT_OVER_QUALITY"], "false");
         assert_eq!(sp.env["SELKIES_VIDEO_FULLCOLOR"], "true");
-        assert_eq!(sp.env["SELKIES_VIDEO_PAINTOVER_CRF"], "12");
+        assert_eq!(sp.env["SELKIES_VIDEO_PAINTOVER_CRF"], "8");
         assert!(has(&sp, "--framerate=30"));
     }
     #[test]
