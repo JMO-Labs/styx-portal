@@ -80,6 +80,8 @@ struct State {
     seen: u64,
     /// Parsec opened at least once: a later miss is an adapter re-enumerating, worth a wait.
     parsec_seen: bool,
+    /// The helper op that shows the Parsec display alone, while that fallback is in use.
+    parsec: Option<&'static str>,
 }
 
 pub struct Privacy {
@@ -243,51 +245,6 @@ impl Privacy {
     }
 
     /// Gateway callback: a viewer connected (`true`) or the last one left (`false`). Idempotent.
-    /// While privacy mode holds a Styx display, check every 250 ms that it is still the only
-    /// active display and show it alone again if not (see [`Screen::enforce`]).
-    pub fn guard(me: std::sync::Arc<Self>) {
-        // A failing check can block for seconds while it holds the state; backing off leaves
-        // the lock to a local takeover, the portal's end and a service stop.
-        std::thread::spawn(move || {
-            let mut failures = 0u32;
-            loop {
-                // Slept in slices so a display just shown is checked within one: Windows can
-                // re-extend the desktop onto the spares moments after a switch.
-                let (t, wait) = (
-                    Instant::now(),
-                    Duration::from_millis(250 << failures.min(7)),
-                );
-                while t.elapsed() < wait {
-                    std::thread::sleep(crate::vscreen::SETTLE_POLL);
-                    if failures == 0 && crate::vscreen::settling() {
-                        break;
-                    }
-                }
-                let mut st = me.state();
-                if !st.active {
-                    failures = 0;
-                    continue;
-                }
-                let Some(screen) = st.screen.as_mut() else {
-                    continue;
-                };
-                match screen.enforce() {
-                    Ok(()) => failures = 0,
-                    Err(e) => {
-                        failures += 1;
-                        Self::fail(&mut st, "keep the virtual display alone", e);
-                        // The session may be on the physical screens: lock it, once.
-                        if failures == 3
-                            && let Err(l) = (me.ops.lock)()
-                        {
-                            tracing::error!("privacy mode: cannot lock: {l}");
-                        }
-                    }
-                }
-            }
-        });
-    }
-
     pub fn on_stream(&self, active: bool) {
         let mut st = self.state();
         tracing::info!(active, was = st.active, "stream activity");
@@ -364,7 +321,10 @@ impl Privacy {
             "virtual-existing"
         };
         match run_helper(op) {
-            Ok(()) => st.vdd = vdd.ok(),
+            Ok(()) => {
+                st.vdd = vdd.ok();
+                st.parsec = Some(op);
+            }
             Err(e) => {
                 Self::fail(st, "virtual display", e);
                 self.undo_displays(st);
@@ -385,6 +345,7 @@ impl Privacy {
         }
         st.vdd = None; // Drop removes the display
         st.screen = None;
+        st.parsec = None;
     }
 
     /// Lock first, while the screens are still dark and input is still blocked; only a
@@ -511,5 +472,6 @@ fn lock_confirmed() -> Result<(), String> {
     })
 }
 
+mod guard;
 #[cfg(test)]
 mod tests;
