@@ -86,12 +86,19 @@ impl Screen {
         let vda = StyxVda::open()?;
         let mut helper = Helper::start()?;
         helper.run("snapshot")?;
+        // A dark standby for a second screen, added now while the switch is under way: a display
+        // that arrives mid-stream makes Windows extend the desktop onto every screen, physical
+        // ones too, before the guard can put it right; a standby is only shown and resized.
+        let standby = vda.add(DEFAULT_SIZE.0, DEFAULT_SIZE.1, hz * 1000, "Styx");
+        if let Err(e) = &standby {
+            tracing::warn!("no standby display for a second screen: {e}");
+        }
         let shown = add_and_show(&vda, &mut helper, size, hz)?;
         Ok(Screen {
             vda: Some(vda),
             helper,
             shown,
-            spare: Vec::new(),
+            spare: standby.into_iter().collect(),
             second: None,
             revived: None,
         })
@@ -326,13 +333,18 @@ impl Screen {
                 Err(e) => tracing::info!("second screen in-place resize refused ({e})"),
             }
         }
-        let next = match self
+        // A spare at the size, else the newest spare resized in place once shown (no display
+        // arrives mid-stream, see `start`), else a new display.
+        let (next, resize) = match self
             .spare
             .iter()
             .position(|d| offers((d.width, d.height), size))
         {
-            Some(i) => self.spare.remove(i),
-            None => self.vda()?.add(size.0, size.1, hz * 1000, "Styx")?,
+            Some(i) => (self.spare.remove(i), false),
+            None => match self.spare.pop() {
+                Some(d) => (d, true),
+                None => (self.vda()?.add(size.0, size.1, hz * 1000, "Styx")?, false),
+            },
         };
         if let Err(e) = show(&mut self.helper, &self.shown, Some(&next)) {
             self.spare.push(next);
@@ -345,6 +357,9 @@ impl Screen {
         }
         if let Some((old, _)) = self.second.replace((next, Instant::now())) {
             self.spare.push(old);
+        }
+        if resize && let Err(e) = self.remode(size, true) {
+            tracing::warn!("second screen shown at {}x{}: {e}", next.width, next.height);
         }
         self.evict().map_err(|e| format!("{e:?}"))?;
         tracing::info!(?size, "second screen shown");
