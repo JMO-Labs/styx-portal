@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 impl Privacy {
     /// While privacy mode holds a Styx display, check every 250 ms that it is still the only
-    /// active display and show it alone again if not (see [`crate::vscreen::Screen::enforce`]); the Parsec
-    /// fallback is checked once a second.
+    /// active display and show it alone again if not (see
+    /// [`crate::vscreen::Screen::enforce`]); the Parsec fallback is checked once a second.
     pub fn guard(me: std::sync::Arc<Self>) {
         // A failing check can block for seconds while it holds the state; backing off leaves
         // the lock to a local takeover, the portal's end and a service stop.
