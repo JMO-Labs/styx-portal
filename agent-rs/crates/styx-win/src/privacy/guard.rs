@@ -30,7 +30,8 @@ impl Privacy {
                     failures = 0;
                     continue;
                 }
-                let r = match (st.screen.as_mut(), st.parsec) {
+                let parsec = st.parsec;
+                let r = match (st.screen.as_mut(), parsec) {
                     (Some(screen), _) => screen.enforce(),
                     // The Parsec fallback has no handle to poll: its helper re-applies the layout
                     // only when it drifted. ponytail: one helper process a second, a persistent
