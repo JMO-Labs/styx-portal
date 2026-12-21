@@ -14,12 +14,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    DICD_GENERATE_ID, DIF_REGISTERDEVICE, DIF_REMOVE, DIGCF_ALLCLASSES, DIGCF_PRESENT,
-    GUID_DEVCLASS_DISPLAY, HDEVINFO, INSTALLFLAG_FORCE, SP_DEVINFO_DATA, SPDRP_HARDWAREID,
-    SUOI_FORCEDELETE, SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList,
+    DICD_GENERATE_ID, DICS_FLAG_CONFIGSPECIFIC, DICS_PROPCHANGE, DIF_PROPERTYCHANGE,
+    DIF_REGISTERDEVICE, DIF_REMOVE, DIGCF_ALLCLASSES, DIGCF_PRESENT, GUID_DEVCLASS_DISPLAY,
+    HDEVINFO, INSTALLFLAG_FORCE, SP_CLASSINSTALL_HEADER, SP_DEVINFO_DATA, SP_PROPCHANGE_PARAMS,
+    SPDRP_HARDWAREID, SUOI_FORCEDELETE, SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList,
     SetupDiCreateDeviceInfoW, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
-    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, SetupDiSetDeviceRegistryPropertyW,
-    SetupUninstallOEMInfW, UpdateDriverForPlugAndPlayDevicesW,
+    SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, SetupDiSetClassInstallParamsW,
+    SetupDiSetDeviceRegistryPropertyW, SetupUninstallOEMInfW, UpdateDriverForPlugAndPlayDevicesW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -129,6 +130,39 @@ fn script(path: &Path, args: &[&str]) -> Result<(), String> {
         .find(|l| !l.trim().is_empty())
         .unwrap_or("no details");
     Err(format!("{SCRIPT} exited {}: {why}", out.status))
+}
+
+/// Restart our device, as `devcon restart` would: Windows stops restarting a driver host that
+/// crashed several times in a row and leaves the device failed until something restarts it.
+/// Touches only devices with our hardware id; whether there was one.
+pub fn restart() -> Result<bool, String> {
+    let mut err = None;
+    let found = devices(|set, d| {
+        let params = SP_PROPCHANGE_PARAMS {
+            ClassInstallHeader: SP_CLASSINSTALL_HEADER {
+                cbSize: size_of::<SP_CLASSINSTALL_HEADER>() as u32,
+                InstallFunction: DIF_PROPERTYCHANGE,
+            },
+            StateChange: DICS_PROPCHANGE,
+            Scope: DICS_FLAG_CONFIGSPECIFIC,
+            HwProfile: 0,
+        };
+        // SAFETY: `d` is a member of the live set `set`; `params` outlives both calls and its
+        // header heads a struct of the size given.
+        let r = unsafe {
+            SetupDiSetClassInstallParamsW(
+                set,
+                Some(d),
+                Some(&params.ClassInstallHeader),
+                size_of::<SP_PROPCHANGE_PARAMS>() as u32,
+            )
+            .and_then(|()| SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set, Some(d)))
+        };
+        if let Err(e) = r {
+            err.get_or_insert(e.to_string());
+        }
+    })?;
+    err.map_or(Ok(found), Err)
 }
 
 /// Call `f` on every present device with our hardware id; whether there was one.

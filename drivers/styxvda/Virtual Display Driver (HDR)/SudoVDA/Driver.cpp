@@ -628,13 +628,21 @@ SwapChainProcessor::SwapChainProcessor(IDDCX_SWAPCHAIN hSwapChain, shared_ptr<Di
 {
 	m_hTerminateEvent.Attach(CreateEvent(nullptr, FALSE, FALSE, nullptr));
 
+	// Held until the thread ends: the OS can destroy the swap-chain while the thread still uses it (a
+	// failed acquire during teardown), and a reference keeps its memory valid until then.
+	WdfObjectReference((WDFOBJECT)m_hSwapChain);
+
 	// Immediately create and run the swap-chain processing thread, passing 'this' as the thread parameter
 	m_hThread.Attach(CreateThread(nullptr, 0, RunThread, this, 0, nullptr));
+	if (!m_hThread.Get()) {
+		WdfObjectDereference((WDFOBJECT)m_hSwapChain);
+	}
 }
 
 SwapChainProcessor::~SwapChainProcessor()
 {
 	// Alert the swap-chain processing thread to terminate
+	m_Stopping = true;
 	SetEvent(m_hTerminateEvent.Get());
 
 	if (m_hThread.Get())
@@ -659,9 +667,13 @@ void SwapChainProcessor::Run()
 
 	RunCore();
 
-	// Always delete the swap-chain object when swap-chain processing loop terminates in order to kick the system to
-	// provide a new swap-chain if necessary.
-	WdfObjectDelete((WDFOBJECT)m_hSwapChain);
+	// A loop that failed deletes its swap-chain so the system provides a new one. A loop told to stop
+	// leaves it: the stop comes from an unassign, a new assign or a departure, and the OS destroys that
+	// swap-chain itself, so deleting it here would free it twice (a host crash under display churn).
+	if (!m_Stopping) {
+		WdfObjectDelete((WDFOBJECT)m_hSwapChain);
+	}
+	WdfObjectDereference((WDFOBJECT)m_hSwapChain);
 	m_hSwapChain = nullptr;
 
 	AvRevertMmThreadCharacteristics(AvTaskHandle);
@@ -1388,11 +1400,6 @@ VOID SudoVDAIoDeviceControl(
 	try {
 	switch (IoControlCode) {
 	case IOCTL_ADD_VIRTUAL_DISPLAY: {
-		if (freeConnectorSlots.empty()) {
-			Status = STATUS_TOO_MANY_NODES;
-			break;
-		}
-
 		if (InputBufferLength < sizeof(VIRTUAL_DISPLAY_ADD_PARAMS) || OutputBufferLength < sizeof(VIRTUAL_DISPLAY_ADD_OUT)) {
 			Status = STATUS_BUFFER_TOO_SMALL;
 			break;
@@ -1411,6 +1418,13 @@ VOID SudoVDAIoDeviceControl(
 		}
 
 		std::lock_guard<std::mutex> lg(monitorListOp);
+
+		// Checked under the lock: two adds racing for the last slot would otherwise both pass,
+		// and the loser's CreateMonitor would read the front of an empty queue.
+		if (freeConnectorSlots.empty()) {
+			Status = STATUS_TOO_MANY_NODES;
+			break;
+		}
 
 		if (FindMonitor(params->MonitorGuid)) {
 			Status = STATUS_OBJECT_NAME_COLLISION;

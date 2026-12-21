@@ -13,6 +13,7 @@
 #include <wrl.h>
 
 #include <memory>
+#include <atomic>
 #include <queue>
 
 #include "Trace.h"
@@ -75,6 +76,8 @@ namespace Microsoft
 			HANDLE m_hAvailableBufferEvent;
 			Microsoft::WRL::Wrappers::Thread m_hThread;
 			Microsoft::WRL::Wrappers::Event m_hTerminateEvent;
+			// Set before the terminate event: the OS, not this thread, then owns the swap-chain.
+			std::atomic<bool> m_Stopping{false};
 		};
 
 		class IndirectMonitorContext
