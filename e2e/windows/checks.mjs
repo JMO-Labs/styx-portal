@@ -176,8 +176,10 @@ const CASES = {
       const ms = Date.now() - t0;
       await q.waitForTimeout(3000);
       const [first, second] = [await frameSize(p), await frameSize(q)];
-      const pass = second.join('x') === '1280x800' && first.join('x') === want1.join('x');
-      return { pass, ms, first: first.join('x'), second: second.join('x') };
+      // Resizing the second window resizes its screen, on the same connection.
+      const resized = await followed(q, 1000, 700, 10000);
+      const pass = second.join('x') === '1280x800' && first.join('x') === want1.join('x') && resized.pass;
+      return { pass, ms, first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms };
     } finally { await b.close(); }
   },
 };

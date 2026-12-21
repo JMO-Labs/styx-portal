@@ -1,4 +1,4 @@
-From fb92fe58c4b01b45ce7df7ba890ac85c162c7257 Mon Sep 17 00:00:00 2001
+From 0afea8f85b759571fbaf7d4ae7df9849ee06136a Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Sun, 20 Dec 2026 21:18:17 -0500
 Subject: [PATCH] feat(windows): a second screen on its own display
@@ -7,12 +7,15 @@ Each capture picks the monitor at its own place and size in the layout
 (per capture thread), and the layout gives each display key its own
 attached output instead of the first one. An extended layout waits up
 to 3 s for the host to make the second screen's display, which WebRTC
-asks for as soon as the page joins.
+asks for as soon as the page joins; a second screen whose display does
+not offer the size asked keeps its own and the layout says so. A
+WebRTC capture whose rectangle moves starts again on its new monitor.
 ---
- crates/pixelflux/src/windows/mod.rs         | 28 +++++++++++------
- crates/selkies/src/display/resize_stub.rs   | 13 ++++++--
- crates/selkies/src/display/win32_display.rs | 35 +++++++++++++++------
- 3 files changed, 56 insertions(+), 20 deletions(-)
+ crates/pixelflux/src/windows/mod.rs         | 28 ++++++----
+ crates/selkies/src/display/resize_stub.rs   | 22 ++++++--
+ crates/selkies/src/display/win32_display.rs | 59 +++++++++++++++++----
+ crates/selkies/src/webrtc/pipeline.rs       | 13 ++++-
+ 4 files changed, 97 insertions(+), 25 deletions(-)
 
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
 index 27c8a83..9a68ad8 100644
@@ -70,23 +73,29 @@ index 27c8a83..9a68ad8 100644
          unsafe { CreateDXGIFactory1() }.map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
      let (backend, forced) = capture_backend();
 diff --git a/crates/selkies/src/display/resize_stub.rs b/crates/selkies/src/display/resize_stub.rs
-index e370944..963538b 100644
+index e370944..2e22587 100644
 --- a/crates/selkies/src/display/resize_stub.rs
 +++ b/crates/selkies/src/display/resize_stub.rs
-@@ -295,9 +295,18 @@ pub async fn apply_extended_layout(
+@@ -294,10 +294,23 @@ pub async fn apply_extended_layout(
+         return true;
      }
  
-     let realized = layouts.clone();
-+    // A second screen's display is made by the host the moment its page opens, which can land
-+    // just after the page joins: give it a moment to arrive rather than refuse the page.
+-    let realized = layouts.clone();
++    let asked = layouts.clone();
++    // A second screen's display is made by the host when its page opens or resizes, which can
++    // land just after the engine hears of it: give it a moment to arrive rather than refuse the
++    // page or keep the display it had.
      let applied = tokio::task::spawn_blocking(move || {
 -        let applied = super::win32_display::apply_layout(&realized, refresh);
 -        (applied, realized)
 +        let mut tries = 30;
 +        loop {
-+            let applied = super::win32_display::apply_layout(&realized, refresh);
++            let mut realized = asked.clone();
++            let applied = super::win32_display::apply_layout_fitting(&mut realized, refresh);
 +            tries -= 1;
-+            if applied || tries == 0 {
++            // A joining page is laid out at the server's default size before it names its own:
++            // its display's own size stands after a short wait, a missing display gets longer.
++            if (applied && (realized == asked || tries < 20)) || tries == 0 {
 +                return (applied, realized);
 +            }
 +            std::thread::sleep(std::time::Duration::from_millis(100));
@@ -94,11 +103,21 @@ index e370944..963538b 100644
      })
      .await;
      let Ok((applied, realized)) = applied else {
+@@ -307,6 +320,9 @@ pub async fn apply_extended_layout(
+     if !applied {
+         return false;
+     }
++    // The extent of what was realized: a second screen may keep its own size.
++    let total_w = layouts.values().map(|l| l.x + l.w).max().unwrap_or(total_w);
++    let total_h = layouts.values().map(|l| l.y + l.h).max().unwrap_or(total_h);
+     tokio::task::spawn_blocking(move || super::win32_display::desktop_size((total_w, total_h)))
+         .await
+         .is_ok_and(|size| size == (total_w, total_h))
 diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
-index 358a727..71c22c5 100644
+index 358a727..fc6bc90 100644
 --- a/crates/selkies/src/display/win32_display.rs
 +++ b/crates/selkies/src/display/win32_display.rs
-@@ -536,26 +536,43 @@ pub fn desktop_size(fallback: (i32, i32)) -> (i32, i32) {
+@@ -536,30 +536,67 @@ pub fn desktop_size(fallback: (i32, i32)) -> (i32, i32) {
  /// Apply `layouts` as Win32 display modes and positions on compatible dynamic outputs.
  /// Each layout's key is a display name; its rectangle is `(x, y, w, h)` in desktop coordinates.
  /// Physical outputs are excluded, including when a logical key falls back to the first output.
@@ -110,6 +129,13 @@ index 358a727..71c22c5 100644
 +/// the desktop. A key left without an output fails the layout.
  pub fn apply_layout(layouts: &Layouts, refresh: Option<f64>) -> bool {
 -    let current: Vec<Output> = outputs()
++    apply_layout_fitting(&mut layouts.clone(), refresh)
++}
++
++/// [`apply_layout`], writing back what a second screen realized: a Styx display takes only
++/// the sizes it offers, and a second screen's page asks for its own size only once it has
++/// joined, so until then the display keeps the size its host made it at and the layout says so.
++pub fn apply_layout_fitting(layouts: &mut Layouts, refresh: Option<f64>) -> bool {
 +    let mut free: Vec<Output> = outputs()
          .into_iter()
 -        .filter(|output| is_dynamic_output(&output.name))
@@ -119,13 +145,14 @@ index 358a727..71c22c5 100644
 +    if free.is_empty() || layouts.is_empty() {
          return false;
      }
-+    let primary_first = layouts
-+        .iter()
-+        .filter(|(key, _)| key.as_str() == "primary")
-+        .chain(layouts.iter().filter(|(key, _)| key.as_str() != "primary"));
++    let mut keys: Vec<String> = layouts.keys().cloned().collect();
++    keys.sort_by_key(|key| key.as_str() != "primary");
      let mut all_ok = true;
 -    for (key, layout) in layouts {
-+    for (key, layout) in primary_first {
++    for key in keys {
++        let Some(layout) = layouts.get_mut(&key) else {
++            continue;
++        };
          let (x, y, w, h) = (layout.x, layout.y, layout.w, layout.h);
 -        let matched = current
 +        let pick = free
@@ -134,7 +161,7 @@ index 358a727..71c22c5 100644
 -            .map(|o| o.name.clone())
 -            .or_else(|| current.first().map(|o| o.name.clone()));
 -        let Some(name) = matched else {
-+            .position(|o| o.name.eq_ignore_ascii_case(key))
++            .position(|o| o.name.eq_ignore_ascii_case(&key))
 +            .or_else(|| match key.as_str() {
 +                "primary" => free.iter().position(|o| o.primary),
 +                _ => free
@@ -144,13 +171,60 @@ index 358a727..71c22c5 100644
 +            })
 +            .or(if key == "primary" { Some(0) } else { None });
 +        let Some(index) = pick else {
++            eprintln!("[Windows] display layout: no output for {key} ({w}x{h})");
              all_ok = false;
              continue;
          };
-+        let name = free.remove(index).name;
++        let output = free.remove(index);
++        let name = output.name;
          let (fit_w, fit_h) = fit_mode(&name, w, h, refresh).unwrap_or((w, h));
-         if !set_mode_transient(&name, fit_w, fit_h, refresh, Some(x), Some(y)) {
-             all_ok = false;
+-        if !set_mode_transient(&name, fit_w, fit_h, refresh, Some(x), Some(y)) {
+-            all_ok = false;
++        if set_mode_transient(&name, fit_w, fit_h, refresh, Some(x), Some(y)) {
++            continue;
++        }
++        let own = (output.width, output.height);
++        if key != "primary"
++            && is_exact_output(&name)
++            && set_mode_transient(&name, own.0, own.1, refresh, Some(x), Some(y))
++        {
++            (layout.w, layout.h) = own;
++            continue;
+         }
++        eprintln!("[Windows] display layout: {name} refused {key} at {w}x{h}+{x}+{y}");
++        all_ok = false;
+     }
+     if all_ok {
+         announce_change();
+diff --git a/crates/selkies/src/webrtc/pipeline.rs b/crates/selkies/src/webrtc/pipeline.rs
+index e7305b6..184813e 100644
+--- a/crates/selkies/src/webrtc/pipeline.rs
++++ b/crates/selkies/src/webrtc/pipeline.rs
+@@ -701,13 +701,22 @@ impl MediaPipeline for Handle {
+ 
+     async fn update_capture_region(&self, x: i32, y: i32, w: i32, h: i32) {
+         let p = &self.0;
+-        let capturing = {
++        let (capturing, moved) = {
+             let mut l = p.live.lock();
++            let was = (l.config.capture_region, l.config.width, l.config.height);
+             l.config.capture_region = Some((x, y));
+             l.config.width = w;
+             l.config.height = h;
+-            l.capturing
++            (l.capturing, was != (Some((x, y)), w, h))
+         };
++        // A Windows capture is a whole monitor, picked by its place and size: a new rectangle
++        // is a new monitor, so the capture starts again; the same one leaves it running.
++        if cfg!(target_os = "windows") {
++            if capturing && moved {
++                self.restart_screen().await;
++            }
++            return;
++        }
+         if capturing && !settings().wayland().on {
+             let capture = p.capture.clone();
+             match tokio::task::spawn_blocking(move || capture.update_capture_region(x, y, w, h))
 -- 
 2.53.0
 
