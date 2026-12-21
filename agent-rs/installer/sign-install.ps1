@@ -40,4 +40,5 @@ try {
     Remove-Item "Cert:\LocalMachine\My\$($cert.Thumbprint)" -DeleteKey
 }
 $out = & pnputil.exe /add-driver (Join-Path $Pkg 'StyxVDA.inf') /install
-if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "pnputil /add-driver exited $LASTEXITCODE`: $($out -join ' ')" }
+# 3010 = reboot needed, 259 = package already installed and current
+if ($LASTEXITCODE -notin 0, 259, 3010) { throw "pnputil /add-driver exited $LASTEXITCODE`: $($out -join ' ')" }
