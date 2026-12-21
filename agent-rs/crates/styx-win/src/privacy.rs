@@ -160,6 +160,22 @@ impl Privacy {
         }
     }
 
+    /// A second-screen page asked for `size`, or repeated it while open: the stream's screen
+    /// extends onto a display of that size. Only while privacy mode streams its own display.
+    pub fn second_screen(&self, size: (u32, u32), hz: u32) -> bool {
+        let mut st = self.state();
+        let Some(screen) = st.screen.as_mut() else {
+            return false;
+        };
+        match screen.second_screen(size, hz) {
+            Ok(made) => made,
+            Err(e) => {
+                tracing::warn!("second screen cannot take {size:?}: {e}");
+                false
+            }
+        }
+    }
+
     /// The portal's `privacy_mode` setting (absent = on).
     pub fn set_enabled(&self, on: bool) {
         self.enabled.store(on, Ordering::Relaxed);

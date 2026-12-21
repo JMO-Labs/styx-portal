@@ -1,0 +1,156 @@
+From fb92fe58c4b01b45ce7df7ba890ac85c162c7257 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Sun, 20 Dec 2026 21:18:17 -0500
+Subject: [PATCH] feat(windows): a second screen on its own display
+
+Each capture picks the monitor at its own place and size in the layout
+(per capture thread), and the layout gives each display key its own
+attached output instead of the first one. An extended layout waits up
+to 3 s for the host to make the second screen's display, which WebRTC
+asks for as soon as the page joins.
+---
+ crates/pixelflux/src/windows/mod.rs         | 28 +++++++++++------
+ crates/selkies/src/display/resize_stub.rs   | 13 ++++++--
+ crates/selkies/src/display/win32_display.rs | 35 +++++++++++++++------
+ 3 files changed, 56 insertions(+), 20 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index 27c8a83..9a68ad8 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -1029,10 +1029,14 @@ fn is_styx_monitor(device: &[u16]) -> bool {
+     ok && id.to_ascii_uppercase().contains("SMKD1CE")
+ }
+ 
+-/// The size the latest capture was asked for. While Styx switches the stream to a display of a
+-/// new size, Windows can keep the display it switched from attached for a moment; of two Styx
+-/// displays the one the capture was asked to fit is the stream's.
+-static WANTED_SIZE: Mutex<Option<(i32, i32)>> = Mutex::new(None);
++/// The rectangle (`width`, `height`, `x`, `y`) this thread's capture was asked for. While Styx
++/// switches the stream to a display of a new size, Windows can keep the display it switched from
++/// attached for a moment; of two Styx displays the one the capture was asked to fit is the
++/// stream's. With a second screen two captures run at once, one per thread, each on the display
++/// at its own place in the layout.
++thread_local! {
++    static WANTED: std::cell::Cell<Option<(i32, i32, i32, i32)>> = const { std::cell::Cell::new(None) };
++}
+ 
+ /// The number of live WGC sessions on each display, including independent recorder captures.
+ static LIVE_MONITORS: OnceLock<Mutex<HashMap<u32, usize>>> = OnceLock::new();
+@@ -1108,11 +1112,13 @@ fn monitors() -> Vec<Monitor> {
+             LPARAM((&mut monitors as *mut Vec<Monitor>) as isize),
+         );
+     }
+-    let wanted = *WANTED_SIZE.lock().unwrap_or_else(|e| e.into_inner());
++    let wanted = WANTED.get();
+     monitors.sort_by_key(|monitor| {
+         let b = monitor.bounds;
+-        let fits = wanted == Some((b.right - b.left, b.bottom - b.top));
+-        (!monitor.styx, !fits, !monitor.primary)
++        let fits =
++            wanted.is_some_and(|(w, h, _, _)| (w, h) == (b.right - b.left, b.bottom - b.top));
++        let placed = wanted.is_some_and(|(_, _, x, y)| (x, y) == (b.left, b.top));
++        (!monitor.styx, !fits, !placed, !monitor.primary)
+     });
+     monitors
+ }
+@@ -1424,8 +1430,12 @@ where
+ {
+     let _com = ComApartment::init();
+     let _report = crate::report::enter(&controls.report);
+-    *WANTED_SIZE.lock().unwrap_or_else(|e| e.into_inner()) =
+-        Some((settings.width, settings.height));
++    WANTED.set(Some((
++        settings.width,
++        settings.height,
++        settings.capture_x,
++        settings.capture_y,
++    )));
+     let factory: IDXGIFactory1 =
+         unsafe { CreateDXGIFactory1() }.map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
+     let (backend, forced) = capture_backend();
+diff --git a/crates/selkies/src/display/resize_stub.rs b/crates/selkies/src/display/resize_stub.rs
+index e370944..963538b 100644
+--- a/crates/selkies/src/display/resize_stub.rs
++++ b/crates/selkies/src/display/resize_stub.rs
+@@ -295,9 +295,18 @@ pub async fn apply_extended_layout(
+     }
+ 
+     let realized = layouts.clone();
++    // A second screen's display is made by the host the moment its page opens, which can land
++    // just after the page joins: give it a moment to arrive rather than refuse the page.
+     let applied = tokio::task::spawn_blocking(move || {
+-        let applied = super::win32_display::apply_layout(&realized, refresh);
+-        (applied, realized)
++        let mut tries = 30;
++        loop {
++            let applied = super::win32_display::apply_layout(&realized, refresh);
++            tries -= 1;
++            if applied || tries == 0 {
++                return (applied, realized);
++            }
++            std::thread::sleep(std::time::Duration::from_millis(100));
++        }
+     })
+     .await;
+     let Ok((applied, realized)) = applied else {
+diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
+index 358a727..71c22c5 100644
+--- a/crates/selkies/src/display/win32_display.rs
++++ b/crates/selkies/src/display/win32_display.rs
+@@ -536,26 +536,43 @@ pub fn desktop_size(fallback: (i32, i32)) -> (i32, i32) {
+ /// Apply `layouts` as Win32 display modes and positions on compatible dynamic outputs.
+ /// Each layout's key is a display name; its rectangle is `(x, y, w, h)` in desktop coordinates.
+ /// Physical outputs are excluded, including when a logical key falls back to the first output.
++///
++/// Each attached output takes one key: a key naming a device takes that device, `primary` the
++/// primary output, and any other key (a second screen, `display2`) an output its host made at
++/// that key's size, else the next free one. A detached output is never taken: setting a
++/// position on one attaches it, and a dark display a host keeps for a later size would join
++/// the desktop. A key left without an output fails the layout.
+ pub fn apply_layout(layouts: &Layouts, refresh: Option<f64>) -> bool {
+-    let current: Vec<Output> = outputs()
++    let mut free: Vec<Output> = outputs()
+         .into_iter()
+-        .filter(|output| is_dynamic_output(&output.name))
++        .filter(|output| output.width > 0 && is_dynamic_output(&output.name))
+         .collect();
+-    if current.is_empty() || layouts.is_empty() {
++    if free.is_empty() || layouts.is_empty() {
+         return false;
+     }
++    let primary_first = layouts
++        .iter()
++        .filter(|(key, _)| key.as_str() == "primary")
++        .chain(layouts.iter().filter(|(key, _)| key.as_str() != "primary"));
+     let mut all_ok = true;
+-    for (key, layout) in layouts {
++    for (key, layout) in primary_first {
+         let (x, y, w, h) = (layout.x, layout.y, layout.w, layout.h);
+-        let matched = current
++        let pick = free
+             .iter()
+-            .find(|o| o.name.eq_ignore_ascii_case(key) || key == &o.name)
+-            .map(|o| o.name.clone())
+-            .or_else(|| current.first().map(|o| o.name.clone()));
+-        let Some(name) = matched else {
++            .position(|o| o.name.eq_ignore_ascii_case(key))
++            .or_else(|| match key.as_str() {
++                "primary" => free.iter().position(|o| o.primary),
++                _ => free
++                    .iter()
++                    .position(|o| !o.primary && (o.width, o.height) == (w, h))
++                    .or_else(|| free.iter().position(|o| !o.primary)),
++            })
++            .or(if key == "primary" { Some(0) } else { None });
++        let Some(index) = pick else {
+             all_ok = false;
+             continue;
+         };
++        let name = free.remove(index).name;
+         let (fit_w, fit_h) = fit_mode(&name, w, h, refresh).unwrap_or((w, h));
+         if !set_mode_transient(&name, fit_w, fit_h, refresh, Some(x), Some(y)) {
+             all_ok = false;
+-- 
+2.53.0
+

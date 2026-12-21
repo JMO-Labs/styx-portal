@@ -114,6 +114,12 @@ pub trait Platform: Send + Sync + 'static {
     fn viewport(&self, _size: (u32, u32)) -> bool {
         false
     }
+    /// A second-screen page (`#display2`) asked for a `size` stream, or repeated its size to
+    /// say it is still open. `true` when the platform made a display at that size beside the
+    /// stream's.
+    fn second_screen(&self, _size: (u32, u32)) -> bool {
+        false
+    }
     /// Start the updater outside our own process tree.
     fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()>;
     fn updater_running(&self) -> bool;
