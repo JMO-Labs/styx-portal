@@ -1,0 +1,64 @@
+From b4010ce66e8f4e8a6d2c5e1b773dce55b25b1cd9 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Mon, 21 Dec 2026 12:50:25 -0500
+Subject: [PATCH] fix(webrtc): lay a joining second screen out at its page's
+ size
+
+A second screen's page now names its size in the hello (page_size), as the
+primary's does, and the server seeds the new display's layout with it. Laid
+out at the server default first, the Windows layout waited up to three
+seconds for a display of a size nobody asked for before the offer: a second
+screen took 4.6-6.6 s to its first picture over WebRTC, against 0.3 s over
+WebSockets.
+---
+ crates/selkies/src/webrtc/service.rs    | 10 ++++++++++
+ web/selkies-web-core/selkies-wr-core.ts |  6 +++---
+ 2 files changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/crates/selkies/src/webrtc/service.rs b/crates/selkies/src/webrtc/service.rs
+index d365086..62bdb3c 100644
+--- a/crates/selkies/src/webrtc/service.rs
++++ b/crates/selkies/src/webrtc/service.rs
+@@ -739,11 +739,21 @@ impl WebRtcService {
+                 .displays
+                 .get("primary")
+                 .and_then(|d| d.scaling_dpi.clone());
++            let fresh = !st.displays.contains_key(display_id);
+             let entry = st
+                 .displays
+                 .entry(display_id.to_string())
+                 .or_insert_with(|| DisplayState::new(&seeds, tab.clone(), true, primary_dpi));
+             entry.position = display_position;
++            // Laid out at the size its first resize will ask for, as the primary is
++            // (`apply_hello_size`): a joining display laid out at the default first waits for a
++            // display of a size nobody asked for, then is laid out again.
++            if let Some((w, h)) = info.as_ref().and_then(|i| i.page_size).filter(|_| fresh) {
++                (entry.width, entry.height) = (
++                    i32::try_from(w).unwrap_or(entry.width),
++                    i32::try_from(h).unwrap_or(entry.height),
++                );
++            }
+         }
+         let owner = self.st.lock().owner_tabs.get(display_id).cloned();
+         if display_id == "primary"
+diff --git a/web/selkies-web-core/selkies-wr-core.ts b/web/selkies-web-core/selkies-wr-core.ts
+index b198732..7dd56ef 100644
+--- a/web/selkies-web-core/selkies-wr-core.ts
++++ b/web/selkies-web-core/selkies-wr-core.ts
+@@ -3315,10 +3315,10 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 				}
+ 				return codecs;
+ 			};
+-			// And the size its first resize will ask for, which a primary's capture starts at
+-			// (`loadLastSessionSettings`); none where that resize is not sent.
++			// And the size its first resize will ask for, which a primary's capture and a second
++			// screen's layout start at (`loadLastSessionSettings`); none where that resize is not sent.
+ 			signaling.pageSize = (): [number, number] | null => {
+-				if (isSharedMode || window.manualResolution || storageDisplayId === 'display2' || !input) return null;
++				if (isSharedMode || window.manualResolution || !input) return null;
+ 				const windowRes = input.getWindowResolution();
+ 				const [width, height] = streamResolution(windowRes[0], windowRes[1]);
+ 				return [width, height];
+-- 
+2.53.0
+
