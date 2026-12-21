@@ -8,7 +8,7 @@
 //! the display.
 use crate::display::{Helper, size_path, target_path};
 use crate::styxvda::{Display, StyxVda};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Largest side a page may ask for; the driver's widest stock mode fits.
 pub const MAX_SIDE: u32 = 8192;
@@ -72,11 +72,15 @@ pub struct Screen {
     /// The second screen a `#display2` page streams, extended beside `shown`, and when that
     /// page last reported its size.
     second: Option<(Display, Instant)>,
+    /// When the driver's device was last restarted for not opening.
+    revived: Option<Instant>,
 }
 
 /// A second screen whose page has not reported its size for this long is closed (its page
 /// reports every 10 s while open).
-const SECOND_GONE: std::time::Duration = std::time::Duration::from_secs(30);
+const SECOND_GONE: Duration = Duration::from_secs(30);
+/// The device is restarted at most this often: a driver that keeps crashing is not hammered.
+const REVIVE_EVERY: Duration = Duration::from_secs(60);
 
 impl Screen {
     /// Open the driver, save the layout (privacy mode's record), add a display at `size` and
@@ -92,6 +96,7 @@ impl Screen {
             shown,
             spare: Vec::new(),
             second: None,
+            revived: None,
         })
     }
 
@@ -262,7 +267,7 @@ impl Screen {
         let t = std::time::Instant::now();
         let (size, hz) = (self.size(), self.shown.refresh_mhz / 1000);
         self.vda = None;
-        let vda = StyxVda::open()?;
+        let vda = StyxVda::open().or_else(|e| self.revive(e))?;
         let shown = add_and_show(&vda, &mut self.helper, size, hz)?;
         (self.vda, self.shown) = (Some(vda), shown);
         self.spare.clear();
@@ -276,6 +281,25 @@ impl Screen {
 }
 
 impl Screen {
+    /// The driver will not open: Windows gives up on a host that crashed a few times in a row.
+    /// Restart the device, at most once a minute, and open it again.
+    fn revive(&mut self, why: String) -> Result<StyxVda, String> {
+        if self.revived.is_some_and(|t| t.elapsed() < REVIVE_EVERY) {
+            return Err(why);
+        }
+        self.revived = Some(Instant::now());
+        tracing::warn!("display driver will not open ({why}); restarting its device");
+        crate::driver::restart()?;
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            match StyxVda::open() {
+                Ok(v) => return Ok(v),
+                Err(e) if Instant::now() > until => return Err(e),
+                Err(_) => std::thread::sleep(Duration::from_millis(250)),
+            }
+        }
+    }
+
     /// The `#display2` page asked for `size` (its periodic report included): extend the
     /// desktop onto a display of that size beside the stream's, kept dark when the page goes.
     /// Nothing changes when the second screen already offers the size (the engine sets it in
