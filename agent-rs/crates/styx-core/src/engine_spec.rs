@@ -202,7 +202,7 @@ pub fn build_engine_spec(
     env.insert("SELKIES_RATE_CONTROL_MODE".into(), "cbr".into());
     let paint = s.get("use_paint_over_quality") != Some(&Value::Bool(false));
     env.insert("SELKIES_USE_PAINT_OVER_QUALITY".into(), paint.to_string());
-    // Off unless asked: on Windows a 4:4:4 stream leaves NVENC for the software encoder.
+    // Off unless asked: 4:4:4 costs bandwidth, and a GPU without it encodes in software.
     env.insert(
         "SELKIES_VIDEO_FULLCOLOR".into(),
         flag(s.get("video_fullcolor")),

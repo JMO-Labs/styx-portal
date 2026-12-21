@@ -32,9 +32,6 @@ pub enum SwapError {
 /// a second screen. All spares go when the stream ends.
 const SPARES: usize = 7;
 
-/// Resize the shown display in place (driver protocol 0.6) before switching displays.
-const IN_PLACE: bool = false;
-
 /// Used before any page has reported its size.
 pub const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
 /// Scale factors the driver offers each display at (`mode_scale_factors` in the driver).
@@ -118,14 +115,10 @@ impl Screen {
         }
         let t = std::time::Instant::now();
         // In place first: the driver offers the size on the shown display and Windows is held
-        // to it, so nothing is switched and the engine finds the mode already set.
-        // ponytail: off until it is safe on a PC with physical screens: on game01 (RTX 4090) the
-        // mode-list update made Windows re-extend onto them, which privacy cannot allow.
-        match if IN_PLACE {
-            self.remode(size)
-        } else {
-            Err("off".into())
-        } {
+        // to it, so nothing is switched and the engine finds the mode already set. The mode-list
+        // update makes Windows re-commit its saved layout, which `show` saved as this display
+        // alone (`topology`), so the physical screens stay dark.
+        match self.remode(size, false) {
             Ok(()) => {
                 tracing::info!(
                     ms = t.elapsed().as_millis() as u64,
@@ -177,10 +170,15 @@ impl Screen {
 impl Screen {
     /// Resize the shown display in place: the driver re-modes it (protocol 0.6) and the console
     /// helper sets and holds the size. On failure the display goes back to its old mode.
-    fn remode(&mut self, size: (u32, u32)) -> Result<(), String> {
-        let old = self.size();
-        self.vda()?.set_mode(&self.shown, size.0, size.1)?;
-        let d = &self.shown;
+    /// Resize the stream's display, or the second screen, in place (same display, same id).
+    fn remode(&mut self, size: (u32, u32), second: bool) -> Result<(), String> {
+        let d = match (second, &self.second) {
+            (false, _) => self.shown,
+            (true, Some((d, _))) => *d,
+            (true, None) => return Err("no second screen".into()),
+        };
+        let old = (d.width, d.height);
+        self.vda()?.set_mode(&d, size.0, size.1)?;
         let rec = (
             d.adapter.LowPart,
             d.adapter.HighPart,
@@ -192,11 +190,14 @@ impl Screen {
         styx_core::fsutil::write_atomic_private(&size_path(), &bytes).map_err(|e| e.to_string())?;
         if let Err(e) = self.helper.run("virtual-size") {
             if let Ok(v) = self.vda() {
-                let _ = v.set_mode(&self.shown, old.0, old.1);
+                let _ = v.set_mode(&d, old.0, old.1);
             }
             return Err(e);
         }
-        (self.shown.width, self.shown.height) = size;
+        match self.second.as_mut() {
+            Some((s, seen)) if second => ((s.width, s.height), *seen) = (size, Instant::now()),
+            _ => (self.shown.width, self.shown.height) = size,
+        }
         Ok(())
     }
 
@@ -303,7 +304,7 @@ impl Screen {
     /// The `#display2` page asked for `size` (its periodic report included): extend the
     /// desktop onto a display of that size beside the stream's, kept dark when the page goes.
     /// Nothing changes when the second screen already offers the size (the engine sets it in
-    /// place); `true` when a display was made or switched for it.
+    /// place, or the driver resizes it); `true` when a display was made or switched for it.
     pub fn second_screen(&mut self, size: (u32, u32), hz: u32) -> Result<bool, String> {
         if !sane(size) {
             return Err(format!("{size:?} is out of range"));
@@ -313,6 +314,17 @@ impl Screen {
         {
             *seen = Instant::now();
             return Ok(false);
+        }
+        // In place first, as for the stream's display: the second screen keeps its id, so
+        // Windows recalls the layout saved for this set of displays (physical screens dark).
+        if self.second.is_some() {
+            match self.remode(size, true) {
+                Ok(()) => {
+                    tracing::info!(?size, "second screen resized in place");
+                    return Ok(false);
+                }
+                Err(e) => tracing::info!("second screen in-place resize refused ({e})"),
+            }
         }
         let next = match self
             .spare

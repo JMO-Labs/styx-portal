@@ -243,7 +243,7 @@ impl Privacy {
     }
 
     /// Gateway callback: a viewer connected (`true`) or the last one left (`false`). Idempotent.
-    /// While privacy mode holds a Styx display, check every second that it is still the only
+    /// While privacy mode holds a Styx display, check every 250 ms that it is still the only
     /// active display and show it alone again if not (see [`Screen::enforce`]).
     pub fn guard(me: std::sync::Arc<Self>) {
         // A failing check can block for seconds while it holds the state; backing off leaves
@@ -253,7 +253,10 @@ impl Privacy {
             loop {
                 // Slept in slices so a display just shown is checked within one: Windows can
                 // re-extend the desktop onto the spares moments after a switch.
-                let (t, wait) = (Instant::now(), Duration::from_secs(1 << failures.min(5)));
+                let (t, wait) = (
+                    Instant::now(),
+                    Duration::from_millis(250 << failures.min(7)),
+                );
                 while t.elapsed() < wait {
                     std::thread::sleep(crate::vscreen::SETTLE_POLL);
                     if failures == 0 && crate::vscreen::settling() {

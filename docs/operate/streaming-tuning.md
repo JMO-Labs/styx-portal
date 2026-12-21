@@ -56,7 +56,7 @@ Over WebRTC (agent 0.9.39+) the browser's answer already prefers a codec it deco
 
 ### Full colour (4:4:4)
 
-Streams are 4:2:0 and hardware encoded. **Full colour (4:4:4)** gives crisp coloured text, but no VA-API driver encodes H.264 4:4:4, so the stream switches to software x264: more CPU, larger frames, and audio can stutter on a slow uplink. Leave it off unless text fidelity matters more than latency.
+Streams are 4:2:0 and hardware encoded. **Full colour (4:4:4)** gives crisp coloured text, but no VA-API driver encodes H.264 4:4:4, so the stream switches to software x264: more CPU, larger frames, and audio can stutter on a slow uplink. Leave it off unless text fidelity matters more than latency. On a Windows workstation with an NVIDIA GPU whose NVENC reports 4:4:4 encoding, H.264 and H.265 stay on NVENC at full colour; AV1 does not carry it there.
 
 ## Bitrate, framerate, quality
 

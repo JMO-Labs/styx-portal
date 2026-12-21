@@ -14,6 +14,7 @@
 
 #include <memory>
 #include <atomic>
+#include <functional>
 #include <queue>
 
 #include "Trace.h"
