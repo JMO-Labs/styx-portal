@@ -166,7 +166,9 @@ pub fn describe() -> Result<Vec<String>, String> {
 /// every other output goes dark. Verified by re-querying.
 pub fn virtual_only(needle: &str) -> Result<bool, String> {
     let needle = needle.to_ascii_lowercase();
-    only(&format!("{needle:?}"), 1, |p, _| {
+    // Never saved: a display that outlives the agent (Parsec's) would bring a saved layout back
+    // with the physical screens dark after the agent is gone.
+    only(&format!("{needle:?}"), 1, false, |p, _| {
         target_device_path(p).is_some_and(|d| d.to_ascii_lowercase().contains(&needle))
     })
 }
@@ -179,7 +181,9 @@ pub fn targets_only(adapter: (u32, i32), ids: &[u32]) -> Result<bool, String> {
         let a = p.targetInfo.adapterId;
         (a.LowPart, a.HighPart) == adapter && p.targetInfo.id == ids[i]
     };
-    only(&format!("targets {ids:?}"), ids.len(), at)
+    // Saved: Styx displays exist only while the agent holds the driver, so Windows recalls this
+    // layout only while a stream does.
+    only(&format!("targets {ids:?}"), ids.len(), true, at)
 }
 
 /// Make the displays `matches` picks (one per index below `n`) the only active ones:
@@ -187,6 +191,7 @@ pub fn targets_only(adapter: (u32, i32), ids: &[u32]) -> Result<bool, String> {
 fn only(
     what: &str,
     n: usize,
+    save: bool,
     matches: impl Fn(&DISPLAYCONFIG_PATH_INFO, usize) -> bool,
 ) -> Result<bool, String> {
     let exact = |now: &[DISPLAYCONFIG_PATH_INFO]| {
@@ -220,7 +225,9 @@ fn only(
     apply(&picked, &[], false)?;
     let (now, modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
     if exact(&now) {
-        apply(&now, &modes, true)?;
+        if save {
+            apply(&now, &modes, true)?;
+        }
         Ok(true)
     } else {
         Err(format!(
