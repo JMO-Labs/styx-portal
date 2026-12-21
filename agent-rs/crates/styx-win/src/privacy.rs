@@ -251,7 +251,15 @@ impl Privacy {
         std::thread::spawn(move || {
             let mut failures = 0u32;
             loop {
-                std::thread::sleep(Duration::from_secs(1 << failures.min(5)));
+                // Slept in slices so a display just shown is checked within one: Windows can
+                // re-extend the desktop onto the spares moments after a switch.
+                let (t, wait) = (Instant::now(), Duration::from_secs(1 << failures.min(5)));
+                while t.elapsed() < wait {
+                    std::thread::sleep(crate::vscreen::SETTLE_POLL);
+                    if failures == 0 && crate::vscreen::settling() {
+                        break;
+                    }
+                }
                 let mut st = me.state();
                 if !st.active {
                     failures = 0;

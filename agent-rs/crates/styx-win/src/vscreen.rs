@@ -367,8 +367,25 @@ fn add_and_show(
     }
 }
 
+/// When a display was last shown: Windows may re-apply its saved layout, extending the desktop
+/// back onto the spares, some time after a display arrives, so the guard watches closely then.
+static SHOWN_AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+/// How long after a show the guard checks at [`SETTLE_POLL`] rather than once a second.
+const SETTLE: Duration = Duration::from_secs(2);
+pub const SETTLE_POLL: Duration = Duration::from_millis(100);
+
+/// Whether a display was shown within [`SETTLE`]: a stray layout then is put right at once,
+/// before the engine reads the desktop at a size nobody asked for.
+pub fn settling() -> bool {
+    SHOWN_AT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|t| t.elapsed() < SETTLE)
+}
+
 /// Make `d`, and `second` beside it, the only active displays.
 fn show(helper: &mut Helper, d: &Display, second: Option<&Display>) -> Result<(), String> {
+    *SHOWN_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     let ids: Vec<u32> = std::iter::once(d.target_id)
         .chain(second.map(|s| s.target_id))
         .collect();

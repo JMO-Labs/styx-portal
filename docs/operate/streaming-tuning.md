@@ -63,10 +63,10 @@ Streams are 4:2:0 and hardware encoded. **Full colour (4:4:4)** gives crisp colo
 | Setting | UI label | Range / default | Effect |
 |---|---|---|---|
 | `framerate` | FPS | 30, 60 or 120; default 60 | Capture and encode rate. 120 only with a GPU and bandwidth headroom |
-| `bitrate_kbps` | Max bitrate (kbps) | 500–200000 accepted by the agent, UI floor 1000; agent default 30000 (30 Mbps) | **Ceiling**: admin value is both the default and the maximum. Viewers may lower it (floor 1000 kbps) |
+| `bitrate_kbps` | Max bitrate (kbps) | 500–200000 accepted by the agent, UI floor 1000; agent default 50000 (50 Mbps) | **Ceiling**: admin value is both the default and the maximum. Viewers may lower it (floor 1000 kbps) |
 | `h264_crf` / `video_crf` | Quality (CRF) | 5–50; UI placeholder 25 | Lower is higher quality and more bandwidth. 15–20 for gaming quality |
 | `h264_streaming_mode` | Gaming mode | off by default | Full-motion encoding: steadier latency under heavy motion, more bandwidth on a static desktop |
-| `use_paint_over_quality` | Sharpen static screen | on | Re-encodes still screens at high quality (paint-over CRF 12) for crisp text |
+| `use_paint_over_quality` | Sharpen static screen | on | Re-encodes still screens at high quality (paint-over CRF 8 on Windows, 12 on Linux) for crisp text |
 | `video_fullcolor` | Full colour (4:4:4) | off | See above |
 
 Notes:
@@ -75,7 +75,7 @@ Notes:
 - A stale 1.x bitrate value (8, meaning Mbps) is protected by the 1000 kbps floor.
 - **Hardware encode is automatic** and needs a render node (`/dev/dri/renderD*`) and the user in the `render` group. `doctor` shows `GPU render node`. Without it you get CPU x264 and more latency.
 
-The bitrate field shows 16000 only as a hint. Leave it empty and the agent uses 30000 kbps.
+The bitrate field shows 16000 only as a hint. Leave it empty and the agent uses 50000 kbps.
 
 ### How the bitrate adapts
 
