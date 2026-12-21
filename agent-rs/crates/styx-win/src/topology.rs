@@ -4,8 +4,12 @@
 //! saved layout and, if Windows refuses (adapter ids change across reboots), falls back to
 //! `SDC_TOPOLOGY_EXTEND`, which re-enables every connected display.
 //!
-//! Neither change is saved to the display database (`SDC_SAVE_TO_DATABASE`): after a crash and
-//! reboot Windows therefore comes back with the user's own layout.
+//! A layout with a Styx display is saved to the display database (`SDC_SAVE_TO_DATABASE`), so a
+//! re-commit Windows makes on its own (a display's mode list changing, a hot plug) brings back
+//! the Styx display alone rather than extending onto the physical screens. Windows keys that
+//! database by the set of connected displays, and Styx displays exist only while the agent holds
+//! the driver open, so the physical screens' own layout is never written: after a crash or a
+//! reboot Windows comes back with the user's layout.
 use serde::{Deserialize, Serialize};
 use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
@@ -89,9 +93,13 @@ fn query(flags: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<Cfg, String> {
 fn apply(
     paths: &[DISPLAYCONFIG_PATH_INFO],
     modes: &[DISPLAYCONFIG_MODE_INFO],
+    save: bool,
 ) -> Result<(), String> {
-    let flags: SET_DISPLAY_CONFIG_FLAGS =
+    let mut flags: SET_DISPLAY_CONFIG_FLAGS =
         SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES;
+    if save {
+        flags |= SDC_SAVE_TO_DATABASE;
+    }
     // SAFETY: slices are valid for the call; SetDisplayConfig copies them.
     let e = unsafe { SetDisplayConfig(Some(paths), (!modes.is_empty()).then_some(modes), flags) };
     if e != 0 {
@@ -209,9 +217,10 @@ fn only(
         path.targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
         picked.push(path);
     }
-    apply(&picked, &[])?;
-    let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    apply(&picked, &[], false)?;
+    let (now, modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
     if exact(&now) {
+        apply(&now, &modes, true)?;
         Ok(true)
     } else {
         Err(format!(
@@ -241,7 +250,7 @@ pub fn keep_primary(adapter: (u32, i32), first: u32, second: u32) -> Result<(), 
     modes[m1].Anonymous.sourceMode.position = Default::default();
     modes[m2].Anonymous.sourceMode.position.x = s1.width as i32;
     modes[m2].Anonymous.sourceMode.position.y = 0;
-    apply(&paths, &modes)
+    apply(&paths, &modes, true)
 }
 
 /// The desktop size of target `id` on `adapter` while it is active.
@@ -299,7 +308,7 @@ pub fn restore(t: &Topology) -> Result<(), String> {
     let paths: Option<Vec<DISPLAYCONFIG_PATH_INFO>> = t.paths.iter().map(|s| from_hex(s)).collect();
     let modes: Option<Vec<DISPLAYCONFIG_MODE_INFO>> = t.modes.iter().map(|s| from_hex(s)).collect();
     let replay = match (paths, modes) {
-        (Some(p), Some(m)) if !p.is_empty() => apply(&p, &m),
+        (Some(p), Some(m)) if !p.is_empty() => apply(&p, &m, false),
         _ => Err("saved topology is unreadable".into()),
     };
     let Err(first) = replay else { return Ok(()) };

@@ -37,7 +37,10 @@ LUID preferredAdapterLuid{};
 bool preferredAdapterChanged = false;
 
 std::mutex monitorListOp;
-std::queue<size_t> freeConnectorSlots;
+// Lowest free slot first: a display reuses the connector (and monitor id) of the last one
+// closed, so Windows finds the layout the agent saved for that set of displays instead of
+// extending the desktop onto the physical screens for a set it has never seen.
+std::priority_queue<size_t, std::vector<size_t>, std::greater<size_t>> freeConnectorSlots;
 std::list<IndirectMonitorContext*> monitorCtxList;
 
 bool isHDRSupported = false;
@@ -894,7 +897,7 @@ NTSTATUS IndirectDeviceContext::CreateMonitor(IndirectMonitorContext*& pMonitorC
 	IDDCX_MONITOR_INFO MonitorInfo = {};
 	MonitorInfo.Size = sizeof(MonitorInfo);
 	MonitorInfo.MonitorType = DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI;
-	MonitorInfo.ConnectorIndex = (UINT)freeConnectorSlots.front();
+	MonitorInfo.ConnectorIndex = (UINT)freeConnectorSlots.top();
 
 	MonitorInfo.MonitorDescription.Size = sizeof(MonitorInfo.MonitorDescription);
 	MonitorInfo.MonitorDescription.Type = IDDCX_MONITOR_DESCRIPTION_TYPE_EDID;
@@ -1023,7 +1026,7 @@ void IndirectMonitorContext::UnassignSwapChain()
 #pragma region DDI Callbacks
 
 void IndirectDeviceContext::_TestCreateMonitor() {
-	auto connectorIndex = freeConnectorSlots.front();
+	auto connectorIndex = freeConnectorSlots.top();
 	std::string idx = std::to_string(connectorIndex);
 	std::string serialStr = "VDD2408";
 	serialStr += idx;
