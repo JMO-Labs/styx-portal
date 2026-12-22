@@ -647,7 +647,9 @@ def create_app(user: str, password: str,
     async def _remember_mode(request):
         """Keep the sidebar's transport pick so a restarted/promoted selkies starts in it."""
         try:
-            mode = (await request.json()).get("mode")
+            pick = await request.json()
+            # The page's own fallback says so: one viewer's network is not a pick to keep.
+            mode = None if pick.get("auto") is True else pick.get("mode")
         except Exception:
             return
         if mode not in ("webrtc", "websockets") or not state_file:

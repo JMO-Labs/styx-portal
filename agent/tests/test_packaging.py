@@ -44,7 +44,8 @@ def test_enroll_upgrade_is_atomic_and_self_restoring():
 
 
 def test_shim_files_are_served_and_installed():
-    shims = sorted(p.name for p in AGENT.glob("shim_*.js"))
+    # shim_takeover.js is the Rust gateway's alone, compiled into it.
+    shims = sorted(p.name for p in AGENT.glob("shim_*.js") if p.name != "shim_takeover.js")
     assert len(shims) == 10
     block = BACKEND_LIST.read_text().split("AGENT_UPDATE_FILES = [", 1)[1].split("]", 1)[0]
     served = set(re.findall(r'\("[^"]+", "([^"]+)"\)', block))

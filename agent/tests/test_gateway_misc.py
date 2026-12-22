@@ -161,6 +161,7 @@ async def _switch_upstream(status):
     (200, {"mode": "websockets"}, "websockets"),
     (409, {"mode": "webrtc"}, None),
     (200, {"mode": "bogus"}, None),
+    (200, {"mode": "websockets", "auto": True}, None),   # the page's own fallback, not a pick
 ])
 async def test_switch_remembers_mode(tmp_path, status, body, expect):
     up = await _switch_upstream(status)

@@ -48,10 +48,9 @@ async function run(hwSet, sdp, store = {}) {
   assert.deepStrictEqual(r.prefs, [['video/H265', 'video/AV1', 'video/H264', 'video/VP8', 'video/rtx']]);
   assert.deepStrictEqual(r.answered, [1]);                       // reordered before the answer
   assert.deepStrictEqual(r.posts[0].diag.codecpref, ['video/h265', 'video/av1', 'video/h264']);
-  // nothing in hardware: answer untouched
+  // nothing in hardware: H.264, the cheapest to decode in software
   r = await run([], SDP);
-  assert.deepStrictEqual(r.prefs, []);
-  assert.deepStrictEqual(r.answered, [0]);
+  assert.deepStrictEqual(r.prefs[0][0], 'video/H264');
   // AV1 in hardware and offered first: untouched
   r = await run(['video/av1', 'video/h265'], SDP);
   assert.deepStrictEqual(r.prefs, []);
@@ -92,7 +91,7 @@ function boot(init) {
                getElementById: () => select,
                createElement: () => ({value: '', textContent: ''})},
     setInterval: (f) => { tick = f }, setTimeout: (f) => { later = f },
-    location: {reload: () => { reloads++ }},
+    location: {origin: 'https://h', pathname: '/w/x', hash: '', search: '', reload: () => { reloads++ }}, addEventListener() {},
   };
   win.window = win;
   vm.createContext(win);
@@ -158,6 +157,53 @@ def test_hardware_codec_first_in_answer():
 
 def test_panel_auto_option():
     _node(AUTO_HARNESS, _script(codecpref.inject_codecpref("<head></head>"), "styx-codec-auto"))
+
+
+PICK_HARNESS = r"""
+const assert = require('assert'), vm = require('vm');
+const html = process.argv[process.argv.length - 1];
+const body = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'));
+const P = 'https___h_w_x_', UA = 'ua';
+const ALL = ['av1enc', 'h265enc', 'h264enc'], MIME = {av1: /av01/, h265: /hvc1/, h264: /avc1/};
+const slow = (o) => JSON.stringify(Object.fromEntries(Object.entries(o).map(([k, fps]) =>
+  [k + '_1000x500_420_8b', {fps, at: Date.now(), path: 'unknown', ua: UA}])));
+async function auto(hw, {pace = {}, allowed = ALL, store = {}, mode = 'websockets', refuse = []} = {}) {
+  const m = new Map(Object.entries({...store, [P + 'decode_pace']: slow(pace)})), sent = []; let on;
+  const has = (list, t) => list.some((c) => MIME[c].test(t));
+  const win = {
+    localStorage: {get length() { return m.size }, key: (i) => [...m.keys()][i], getItem: (k) => (m.has(k) ? m.get(k) : null),
+                   setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k)},
+    document: {addEventListener() {}, getElementById: () => null}, setInterval() {}, setTimeout, console: {info() {}},
+    location: {origin: 'https://h', pathname: '/w/x', hash: '', search: ''}, innerWidth: 1000, innerHeight: 500, devicePixelRatio: 1,
+    navigator: {userAgent: UA, mediaCapabilities: {decodingInfo: (c) => Promise.resolve({supported: true, powerEfficient: has(hw, c.video.contentType)})}},
+    VideoDecoder: {isConfigSupported: (c) => Promise.resolve({supported: !has(refuse, c.codec)})},
+    addEventListener: (t, f) => { on = f }, postMessage: (d) => sent.push(d.settings.encoder), __SELKIES_STREAMING_MODE__: mode,
+  };
+  win.window = win; vm.createContext(win); vm.runInContext(body, win);
+  const seeded = m.get(P + 'encoder') || null;
+  on({origin: 'https://h', data: {type: 'serverSettings', payload: {encoder: {value: allowed[0], allowed}}}});
+  await new Promise((ok) => setTimeout(ok, 20));
+  return {sent, seeded, best: m.get('styx_codec_best') || null};
+}
+(async () => {
+  assert.deepStrictEqual((await auto(['av1', 'h265', 'h264'])).sent, []);              // the server's first is in hardware
+  assert.deepStrictEqual((await auto(['h265', 'h264'])).sent, ['h265enc']);            // first one in hardware
+  assert.deepStrictEqual((await auto([])).sent, ['h264enc']);                          // none: cheapest in software
+  assert.deepStrictEqual((await auto(['av1'], {refuse: ['av1']})).sent, ['h264enc']);  // WebCodecs has the veto
+  assert.deepStrictEqual((await auto(['av1', 'h264'], {pace: {av1: 10}})).sent, ['h264enc']);      // measured slow beats the claim
+  assert.deepStrictEqual((await auto(['av1'], {pace: {av1: 10, h265: 12, h264: 30}})).sent, ['h264enc']); // all slow: the fastest
+  assert.deepStrictEqual((await auto([], {pace: {av1: 28, h265: 9, h264: 30}})).sent, []);         // no flapping over a little
+  assert.deepStrictEqual((await auto([], {mode: 'webrtc'})).sent, []);
+  assert.deepStrictEqual((await auto([], {store: {styx_codec_manual: '1'}})).sent, []);            // the viewer's own pick stands
+  const next = await auto([], {store: {styx_codec_best: 'h264enc'}});                  // the next visit opens on it
+  assert.strictEqual(next.seeded, 'h264enc'); assert.deepStrictEqual(next.sent, []);
+  console.log('ok');
+})().catch((e) => { console.error(e); process.exit(1) });
+"""
+
+
+def test_auto_picks_the_best_decoder_over_websockets():
+    _node(PICK_HARNESS, _script(codecpref.inject_codecpref("<head></head>"), "styx-codec-auto"))
 
 
 def test_inject_needs_head():

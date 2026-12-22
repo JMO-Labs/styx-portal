@@ -4,7 +4,34 @@ var rtc=false,pcs=[],RP=window.RTCPeerConnection,sub=false,owner='';
 function own(){var o='';try{o=localStorage.getItem('styx_owner:'+location.pathname)||''}catch(e){}if(!o)try{o=sessionStorage.getItem('styx_owner')||''}catch(e){}return o}
 try{if(/^#display\d/.test(location.hash)){owner=own();sub=!!owner}}catch(e){}
 function claim(){if(sub)return;try{sessionStorage.setItem('styx_owner',sid)}catch(e){}try{localStorage.setItem('styx_owner:'+location.pathname,sid)}catch(e){}}
-if(RP){window.RTCPeerConnection=class extends RP{constructor(){super(...arguments);pcs.push(this)}}}
+// WebRTC blocked, failing (the core's transportAdvice) or stuck connecting: say so and move to WebSockets.
+var FELL='styx_rtc_fell',gone=false,ever=false,stuck=0,sigs=0,HANG=12000,view=false;try{view=/[?&]role=viewer/.test(location.search)}catch(e){}
+function note(title,text,btns){var o=document.getElementById('styx-rtc-note');if(o)o.remove();o=document.createElement('div');o.id='styx-rtc-note';o.setAttribute('role','status');
+o.style.cssText='position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2147483646;max-width:min(92vw,460px);padding:14px 18px;border-radius:12px;background:#1b2130;color:#e6e9ef;font:400 14px system-ui,sans-serif;box-shadow:0 8px 32px rgba(0,0,0,.5)';
+var h=document.createElement('div');h.textContent=title;h.style.fontWeight='600';var p=document.createElement('div');p.textContent=text;p.style.cssText='margin-top:4px;color:#aab2c5';o.appendChild(h);o.appendChild(p);
+var r=document.createElement('div');r.style.cssText='margin-top:10px;display:flex;gap:10px';(btns||[]).forEach(function(b){var x=document.createElement('button');x.type='button';x.textContent=b[0];
+x.style.cssText='min-height:36px;padding:6px 14px;border:0;border-radius:8px;color:#fff;background:'+(b[2]?'#3b5bdb':'#2b3650')+';font:inherit;cursor:pointer';x.onclick=b[1];r.appendChild(x)});
+if(btns)o.appendChild(r);(document.body||document.documentElement).appendChild(o)}
+function shut(){var o=document.getElementById('styx-rtc-note');if(o)o.remove()}
+function mode(m){window.__selkiesModeSwitching=true;
+return fetch('api/switch',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({mode:m,auto:true})})
+.then(function(r){if(!r.ok)throw new Error('switch '+r.status);location.reload()}).catch(function(e){window.__selkiesModeSwitching=false;throw e})}
+function fall(why){if(gone||sub||view)return;gone=true;console.warn('[styx] WebRTC '+why+'; switching to WebSockets');
+note('WebRTC could not connect',why==='blocked'?'This browser or network does not allow it. Switching to WebSockets.':'It is blocked or unreachable from this network. Switching to WebSockets.');
+try{sessionStorage.setItem(FELL,why)}catch(e){}
+mode('websockets').catch(function(){try{sessionStorage.removeItem(FELL)}catch(e){}
+note('WebRTC could not connect','Switching to WebSockets did not work either. Reload to try again, or ask your administrator.',[['Reload',function(){location.reload()},true],['Dismiss',shut]])})}
+function retry(){mode('webrtc').catch(function(){note('Could not switch back to WebRTC','The stream stays on WebSockets.',[['Dismiss',shut]])})}
+function watch(pc){var t=null;if(!pc.addEventListener)return;
+pc.addEventListener('signalingstatechange',function(){if(t||!pc.remoteDescription||pc.connectionState==='connected')return;
+t=setTimeout(function(){if(pc.connectionState==='connected'||pc.connectionState==='closed'||!sigs)return;stuck++;if(stuck>=(ever?2:1))fall('stuck')},HANG)});
+pc.addEventListener('connectionstatechange',function(){if(pc.connectionState==='connected'){ever=true;stuck=0;clearTimeout(t)}})}
+addEventListener('message',function(e){var m=e.data;if(!m||m.type!=='transportAdvice'||m.offer!=='websockets'||e.origin!==location.origin||sub||view)return;e.stopImmediatePropagation();fall('failed')});
+var tries=0,probe=setInterval(function(){var m=window.__SELKIES_STREAMING_MODE__;if(!m&&++tries<60)return;clearInterval(probe);
+var f=null;try{f=sessionStorage.getItem(FELL);sessionStorage.removeItem(FELL)}catch(e){}
+if(m==='webrtc'&&!RP)fall('blocked');
+if(f&&m==='websockets')note('Streaming over WebSockets','WebRTC could not connect from this network, so the stream was switched for you.',[['OK',shut,true],['Try WebRTC again',retry]])},500);
+if(RP){window.RTCPeerConnection=class extends RP{constructor(){try{super(...arguments)}catch(e){fall('blocked');throw e}pcs.push(this);watch(this)}}}
 function post(path,body){try{fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true}).catch(function(){})}catch(e){}}
 var dpi;function refit(){if(rtc&&!sub)post('styx/refit',{sid:sid,w:innerWidth,h:innerHeight,dpr:devicePixelRatio||1,dpi:dpi})}
 var rt;function refitSoon(){clearTimeout(rt);rt=setTimeout(refit,300)}
@@ -14,7 +41,7 @@ var W=window.WebSocket;
 function SW(u,p){var s=String(u),sig=s.indexOf('/api/webrtc/signaling')>=0;
 if(sig&&sub)owner=own()||owner;
 if(sig)s+=(s.indexOf('?')<0?'?':'&')+'styx_vid='+encodeURIComponent(sid)+(sub?'&styx_sub='+encodeURIComponent(owner):'');
-var w=p===undefined?new W(s):new W(s,p);if(sig)w.addEventListener('open',function(){rtc=true;claim();refitSoon()});return w}
+var w=p===undefined?new W(s):new W(s,p);if(sig){w.addEventListener('open',function(){sigs++;rtc=true;claim();refitSoon()});w.addEventListener('close',function(){sigs=Math.max(0,sigs-1)})}return w}
 SW.prototype=W.prototype;SW.CONNECTING=0;SW.OPEN=1;SW.CLOSING=2;SW.CLOSED=3;window.WebSocket=SW;
 async function relay(){var tot=0;
 for(var pc of pcs){var sel=pc.__styxSel||(pc.__styxSel={});

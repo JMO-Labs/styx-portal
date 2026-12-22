@@ -180,6 +180,14 @@ async fn v11_14_switch_writes_mode() {
     std::fs::remove_file(&mode).unwrap();
     post("bogus").await.unwrap();
     assert!(!mode.exists());
+    // The page's own fallback to WebSockets is not a pick to keep.
+    let auto = client()
+        .post(g.url("/api/switch"))
+        .basic_auth(USER, Some(PASS))
+        .json(&json!({ "mode": "websockets", "auto": true }))
+        .send();
+    assert!(auto.await.unwrap().status().is_success());
+    assert!(!mode.exists());
     e.state.switch_status.store(409, Ordering::SeqCst);
     assert_eq!(post("websockets").await.unwrap().status(), 409);
     assert!(!mode.exists());
