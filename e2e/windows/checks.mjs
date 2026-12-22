@@ -1,6 +1,6 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, rotate,
+// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, resize-stock, rotate,
 // second-screen (default: all). Exits non-zero
 // on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
 // privacy hold (2 min by default), so the connect switches the console to the virtual display.
@@ -153,6 +153,16 @@ const CASES = {
     // arrives at that size on the same connection.
     const { b, p } = await open(false);
     try { return await followed(p, 1300, 700, 10000); } finally { await b.close(); }
+  },
+  async 'resize-stock'() {
+    // A size every display lists (a browser fullscreen on a 720p or 1080p screen) is followed
+    // like any other.
+    const { b, p } = await open(false);
+    try {
+      const small = await followed(p, 1280, 720, 10000);
+      const large = await followed(p, 1920, 1080, 10000);
+      return { pass: small.pass && large.pass, small, large };
+    } finally { await b.close(); }
   },
   async rotate() {
     // A phone turned a quarter: a display made portrait (or the spare from before) takes over.
