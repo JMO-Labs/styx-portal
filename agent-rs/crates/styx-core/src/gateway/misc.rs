@@ -78,12 +78,20 @@ async fn json_body(req: axum::extract::Request) -> Result<Value, Response> {
 
 /// `POST /styx/viewport {w, h, display?}`: the stream size in physical pixels the page asked the
 /// engine for (its `r,WxH`), reported to the platform so a later stream can get it natively.
-/// `display: "display2"` is a second-screen page, which repeats it while open.
+/// `display: "display2"` is a second-screen page, which repeats it while open and sends
+/// `{display: "display2", closed: true}` as it closes.
 pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
     let d = match json_body(req).await {
         Ok(d) => d,
         Err(r) => return r,
     };
+    if d.get("display").and_then(Value::as_str) == Some("display2")
+        && d.get("closed").and_then(Value::as_bool) == Some(true)
+    {
+        let platform = sh.platform.clone();
+        let _ = tokio::task::spawn_blocking(move || platform.second_screen_closed()).await;
+        return empty(204);
+    }
     // The values used are the values checked: whole pixels, no `dpr`.
     let px = |k| {
         num(d.get(k))

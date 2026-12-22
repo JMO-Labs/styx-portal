@@ -244,6 +244,13 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
     let second = json!({"w":1280,"h":800,"display":"display2"});
     assert_eq!(post(second).await.unwrap().status(), 204);
     assert_eq!(g.platform.viewports(), vec![(2448, 1450), (101_280, 800)]);
+    // Its page closing takes its display away at once; a close says nothing of a size.
+    let closed = json!({"display":"display2","closed":true});
+    assert_eq!(post(closed).await.unwrap().status(), 204);
+    assert_eq!(
+        g.platform.viewports(),
+        vec![(2448, 1450), (101_280, 800), (0, 0)]
+    );
 }
 
 #[tokio::test]

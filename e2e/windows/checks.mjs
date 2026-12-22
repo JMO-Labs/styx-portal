@@ -164,7 +164,9 @@ const CASES = {
     // extended beside the stream's, while the first page keeps its own picture.
     const { b, p } = await open(false);
     try {
-      const want1 = await frameSize(p);
+      // A blank canvas reads 300x150: wait for the stream's own picture first.
+      let want1 = await frameSize(p);
+      for (let i = 0; i < 60 && want1.join('x') === '300x150'; i++) { await p.waitForTimeout(250); want1 = await frameSize(p); }
       const q = await p.context().newPage();
       await q.setViewportSize({ width: 1280, height: 800 });
       const t0 = Date.now();
@@ -179,7 +181,7 @@ const CASES = {
       // Resizing the second window resizes its screen, on the same connection.
       const resized = await followed(q, 1000, 700, 10000);
       const pass = second.join('x') === '1280x800' && first.join('x') === want1.join('x') && resized.pass;
-      return { pass, ms, first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms };
+      return { pass, ms, want1: want1.join('x'), first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms, reconnects: resized.reconnects };
     } finally { await b.close(); }
   },
 };

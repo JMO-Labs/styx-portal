@@ -197,6 +197,9 @@ impl Platform for WinPlatform {
         let hz = self.framerate.load(Ordering::Relaxed).max(60);
         self.privacy.second_screen(size, hz)
     }
+    fn second_screen_closed(&self) {
+        self.privacy.second_screen_closed();
+    }
     fn state_dir(&self) -> Option<PathBuf> {
         Some(state_dir())
     }
