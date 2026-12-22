@@ -171,3 +171,60 @@ def test_shim_tags_display_pages(hash_, owner, local):
     script = html[html.index("<script"):html.index("</head>")]
     r = subprocess.run(["node", "-e", SUB_HARNESS, hash_, owner, local, script], capture_output=True, text=True, timeout=20)
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr
+
+
+FALL_HARNESS = r"""
+const assert = require('assert'), vm = require('vm');
+const html = process.argv[process.argv.length - 1];
+const body = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'));
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+function boot({rtc = true, ok = true, search = '', hash = '', mode = 'webrtc', fell} = {}) {
+  const posts = [], notes = [], on = {}, ss = fell ? {styx_rtc_fell: fell} : {}, socks = [], ticks = [], pcs = []; let reloads = 0;
+  class WS { constructor() { this.on = {}; socks.push(this) } addEventListener(e, f) { this.on[e] = f } }
+  class PC { constructor() { if (rtc === 'throws') throw new Error('policy'); this.on = {}; this.connectionState = 'new'; pcs.push(this) }
+    addEventListener(e, f) { this.on[e] = f }
+    offer() { this.remoteDescription = {}; this.on.signalingstatechange() }
+    to(s) { this.connectionState = s; this.on.connectionstatechange() } }
+  const el = () => ({style: {}, kids: [], setAttribute() {}, remove() {}, appendChild(k) { this.kids.push(k) }});
+  const win = {
+    WebSocket: WS, RTCPeerConnection: rtc ? PC : undefined, crypto: {randomUUID: () => 's'}, location: {origin: 'o', pathname: '/p', search, hash, reload: () => { reloads++ }},
+    localStorage: {getItem: () => 'own', setItem() {}}, sessionStorage: {getItem: (k) => ss[k] ?? null, setItem: (k, v) => { ss[k] = v }, removeItem: (k) => delete ss[k]},
+    document: {visibilityState: 'visible', addEventListener() {}, getElementById: () => null, createElement: el, body: {appendChild: (o) => notes.push(o)}},
+    navigator: {getGamepads: () => []}, innerWidth: 1, innerHeight: 1, devicePixelRatio: 1, encodeURIComponent, console: {warn() {}}, Date, Math, JSON, Error,
+    addEventListener: (e, f) => { on[e] = f }, fetch: (u, o) => { if (u === 'api/switch') posts.push(JSON.parse(o.body)); return Promise.resolve({ok, status: ok ? 200 : 403}) },
+    setTimeout: (f, ms) => setTimeout(f, ms / 200), clearTimeout, setInterval: (f, ms) => { if (ms === 500) ticks.push(f); return 1 }, clearInterval() {}, String, Promise, __SELKIES_STREAMING_MODE__: mode,
+  };
+  win.window = win; vm.createContext(win); vm.runInContext(body, win);
+  new win.WebSocket('/api/webrtc/signaling/'); socks[0].on.open();
+  const advice = () => { let stopped = false; on.message({origin: 'o', data: {type: 'transportAdvice', offer: 'websockets'}, stopImmediatePropagation() { stopped = true }}); return stopped };
+  return {win, posts, notes, ss, socks, pcs, advice, tick: () => ticks.forEach((f) => f()), reloads: () => reloads};
+}
+const WS_AUTO = [{mode: 'websockets', auto: true}];
+(async () => {
+  let p = boot(); new p.win.RTCPeerConnection(); p.pcs[0].offer(); await wait(120);   // never connects
+  assert.deepStrictEqual(p.posts, WS_AUTO); assert.strictEqual(p.notes.length, 1); assert.strictEqual(p.reloads(), 1); assert.strictEqual(p.ss.styx_rtc_fell, 'stuck');
+  p = boot(); new p.win.RTCPeerConnection(); p.pcs[0].offer(); p.pcs[0].to('connected'); await wait(120);
+  assert.deepStrictEqual(p.posts, []);                                                 // connected: left alone
+  new p.win.RTCPeerConnection(); p.pcs[1].offer(); await wait(120); assert.deepStrictEqual(p.posts, []);   // it worked before: one stall is no verdict
+  new p.win.RTCPeerConnection(); p.pcs[2].offer(); await wait(120); assert.deepStrictEqual(p.posts, WS_AUTO);
+  p = boot(); new p.win.RTCPeerConnection(); p.pcs[0].offer(); p.socks[0].on.close(); await wait(120);
+  assert.deepStrictEqual(p.posts, []);                                                 // the server is gone or another device took over
+  p = boot(); assert.strictEqual(p.advice(), true); assert.strictEqual(p.advice(), true); await wait(20); assert.deepStrictEqual(p.posts, WS_AUTO); // the core's verdict, once
+  p = boot({rtc: false}); p.tick(); await wait(20); assert.deepStrictEqual(p.posts, WS_AUTO); assert.strictEqual(p.ss.styx_rtc_fell, 'blocked');              // no WebRTC in this browser
+  p = boot({rtc: 'throws'}); assert.throws(() => new p.win.RTCPeerConnection()); await wait(20); assert.deepStrictEqual(p.posts, WS_AUTO);
+  p = boot({ok: false}); p.advice(); await wait(20); assert.strictEqual(p.reloads(), 0); assert.strictEqual(p.notes.length, 2);  // refused: says so, no reload loop
+  assert.strictEqual(p.win.__selkiesModeSwitching, false); assert.strictEqual(p.ss.styx_rtc_fell, undefined);
+  p = boot({search: '?role=viewer'}); assert.strictEqual(p.advice(), false); assert.deepStrictEqual(p.posts, []);  // a watcher never switches the stream
+  p = boot({hash: '#display2'}); assert.strictEqual(p.advice(), false);
+  p = boot({mode: 'websockets', fell: 'stuck'}); p.tick(); assert.strictEqual(p.notes.length, 1);          // after the switch: why, and the way back
+  const retry = p.notes[0].kids[2].kids[1]; retry.onclick(); await wait(20); assert.deepStrictEqual(p.posts, [{mode: 'webrtc', auto: true}]);
+  console.log('ok'); process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1) });
+"""
+
+
+def test_webrtc_falls_back_to_websockets():
+    html = gateway_html.inject_webrtc("<head></head>", True)
+    script = html[html.index("<script"):html.index("</head>")]
+    r = subprocess.run(["node", "-e", FALL_HARNESS, script], capture_output=True, text=True, timeout=20)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stderr

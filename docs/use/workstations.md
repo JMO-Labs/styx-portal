@@ -28,7 +28,7 @@ The Selkies sidebar controls the stream:
 - **UI scaling / HiDPI:** switch between GNOME scale 1 and 2 without restarting the stream. Turning **HiDPI off** (CSS pixels) streams a smaller frame on large retina windows and cuts encode cost.
 - **Bitrate:** you may lower it; the admin's value is the ceiling and the floor is 1000 kbps.
 - **Framerate, quality, Gaming mode, Sharpen static screen, Full colour (4:4:4):** admin values are the starting defaults; you can change them for your session.
-- **Transport (WebRTC or WebSockets):** the admin's setting is the default. Switching in the sidebar overrides it for your browser, and the choice survives stream restarts such as a resize or entering Gaming mode. If the relay budget is used up the stream stays on WebSockets.
+- **Transport (WebRTC or WebSockets):** the admin's setting is the default. Switching in the sidebar overrides it for your browser, and the choice survives stream restarts such as a resize or entering Gaming mode. If the relay budget is used up the stream stays on WebSockets. If WebRTC is blocked, fails, or is still connecting after 12 seconds, the page says so and switches to WebSockets, with a button to try WebRTC again. That switch is not kept when the stream service restarts.
 - **Ownership:** the connected controller owns the seat size. A second viewer takes the seat only when the first leaves; shared viewers (`#shared` links) watch at the controller's size. Sharing links work only for people signed in to the portal.
 
 Admin changes apply as soon as nobody is connected (within about a second of the last viewer leaving), so they never kick an active session. Idle-timeout changes apply at once. The dialog says "Applies when no one is connected to this workstation."
@@ -63,7 +63,7 @@ Limits:
 
 ## Quality and codecs
 
-The stream tries **AV1, then HEVC, then H.264** and uses the first codec your browser can decode and the workstation's GPU can encode. Over WebRTC the browser also prefers a codec it decodes in hardware, so a device without AV1 hardware decode (older laptops, many phones, some work PCs) gets HEVC instead of a software-decoded AV1 stream. See [Streaming tuning](../operate/streaming-tuning.md) for the details and when to prefer HEVC.
+The stream tries **AV1, then HEVC, then H.264** and uses the first codec your browser can decode and the workstation's GPU can encode. Over WebRTC the browser also prefers a codec it decodes in hardware, so a device without AV1 hardware decode (older laptops, many phones, some work PCs) gets HEVC instead of a software-decoded AV1 stream. See [Streaming tuning](../operate/streaming-tuning.md) for the details and when to prefer HEVC. With the encoder on **Auto**, WebSockets does the same: it takes the first codec the browser decodes in hardware, or H.264 when there is none, and moves off a codec that decodes under 45 fps in practice. Your browser remembers the result for the next visit.
 
 Tips:
 
@@ -89,7 +89,7 @@ What the stream does when you go idle, open it on a second device, or resize the
 - **Cursor:** on the GNOME seat the cursor is drawn by the browser locally for responsiveness. While the pointer is locked (Gaming mode) the browser draws the cursor at the seat's real pointer position, and a game that hides its cursor hides it too.
 - **Gaming mode and pointer lock:** the first click enters fullscreen, where the browser locks the pointer and the keyboard. The seat keeps your screen's resolution while Gaming mode is on, and window resizes are ignored. Hold **Esc** to leave. If Esc exits too early, the browser may not allow keyboard lock; Styx shows a notice, and the admin can read the reason in the gateway log (`gamemode diag:`).
 - **Shortcuts:** the viewer adds none of its own. The only portal shortcut is **Alt+Shift+S**, which opens the Styx menu in the shell.
-- **Codec:** viewers cannot pick it in the panel. Admins set it under the workstation's **Stream settings**, and the browser decodes what it supports.
+- **Codec:** **Auto** is the default. Admins set the preferred codec under the workstation's **Stream settings**; a codec you pick in the panel's **Encoder** menu stays until you pick Auto again.
 
 Having trouble? See [Troubleshooting](troubleshooting.md).
 

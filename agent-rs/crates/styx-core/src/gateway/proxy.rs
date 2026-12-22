@@ -72,6 +72,8 @@ pub async fn forward(sh: &Shared, req: axum::extract::Request, pq: &str) -> Resp
 fn remember_mode(sh: &Shared, body: &Bytes) {
     let mode = serde_json::from_slice::<serde_json::Value>(body)
         .ok()
+        // The page's own fallback says so: one viewer's network is not a pick to keep.
+        .filter(|v| v.get("auto") != Some(&serde_json::Value::Bool(true)))
         .and_then(|v| v.get("mode").and_then(|m| m.as_str().map(String::from)));
     if let Some(m) = mode.filter(|m| m == "webrtc" || m == "websockets")
         && !sh.cfg.state_path.as_os_str().is_empty()
