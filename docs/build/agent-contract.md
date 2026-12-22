@@ -1,6 +1,6 @@
 # Styx agent behaviour contract (for `styx-core`, Rust)
 
-Scope: the OS-neutral behaviour of the Python workstation agent (`AGENT_VERSION = "1.0.1"`, `agent/styx_agent.py:20`).
+Scope: the OS-neutral behaviour of the Python workstation agent (`AGENT_VERSION = "1.1.0"`, `agent/styx_agent.py:20`).
 `styx-core` must match it observably so the same backend, browser page and selkies engine work unchanged.
 Source of truth is the code; every row cites `file:line` under `agent/` unless it starts with `backend/`.
 Linux-only parts (GNOME/labwc seats, Xwayland, systemd, dbus, PipeWire, VA-API, xwl_eager) are excluded; where they
