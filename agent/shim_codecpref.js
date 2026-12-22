@@ -19,6 +19,7 @@ if(!ts.length||!caps.length||!order.length)return ca.apply(pc,args);
 var main=order.filter(function(m){return !aux(m)&&caps.some(function(c){return c.mimeType.toLowerCase()===m})});
 return Promise.all(main.map(hw)).then(function(h){
 var fast=main.filter(function(m,i){return h[i]});
+if(!fast.length)fast=main.filter(function(m){return m==='video/h264'});
 if(!fast.length||fast[0]===main[0])return ca.apply(pc,args);
 var rank=fast.concat(main.filter(function(m){return fast.indexOf(m)<0}));
 function key(c){var i=rank.indexOf(c.mimeType.toLowerCase());return i<0?rank.length:i}
