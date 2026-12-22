@@ -267,11 +267,12 @@ pub fn helper_main(op: &str) -> Result<(), String> {
     }
 }
 
-/// Bring back windows left on a display that went dark ([`crate::gather`]); best effort, logged.
+/// Bring back windows left on a display that went dark ([`crate::gather`]); best effort, logged
+/// to the helper's log as its other lines are.
 fn gather() {
     match crate::gather::gather() {
         Ok(0) => {}
-        Ok(n) => tracing::info!(moved = n, "windows brought back from a dark display"),
-        Err(e) => tracing::warn!("cannot bring back windows: {e}"),
+        Ok(n) => eprintln!("{n} windows brought back from a dark display"),
+        Err(e) => eprintln!("cannot bring back windows: {e}"),
     }
 }

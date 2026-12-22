@@ -2,22 +2,65 @@
 //! closed, the stream's displays given back to the physical ones) leaves the windows on it at
 //! coordinates no active display covers, where nobody can reach them: Windows moves windows off
 //! a display that is unplugged, not off one that is only made inactive. Run in the console
-//! session (the display helper), on its interactive desktop.
+//! session (the display helper), on the user's own desktop, `Default`, which a thread of its own
+//! attaches to: the desktop that takes input is the lock screen's while the console is locked,
+//! as it is when a stream ends, and a process's own desktop is whatever started it named.
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_ENUMERATE, DESKTOP_READOBJECTS,
+    DESKTOP_WRITEOBJECTS, GetThreadDesktop, OpenDesktopW, SetThreadDesktop,
+};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowRect, IsHungAppWindow,
     IsIconic, IsWindowVisible, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
     WS_EX_TOOLWINDOW,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, w};
 
 /// Move every visible top-level window whose center no active display covers onto the primary
 /// display's work area, centered and shrunk to fit. Returns how many were asked to move; hung
 /// windows are left where they are.
 pub fn gather() -> Result<usize, String> {
+    // A fresh thread owns no window, as `SetThreadDesktop` requires; it is waited on for a
+    // bounded time, since the agent holds its privacy state while the helper answers.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(on_user_desktop());
+    });
+    rx.recv_timeout(GATHER_WAIT)
+        .map_err(|_| format!("window gathering took over {GATHER_WAIT:?}; left running"))?
+}
+
+/// How long [`gather`] waits for its thread.
+const GATHER_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// [`gather_here`] with the calling thread attached to the user's desktop and then given back
+/// its own.
+fn on_user_desktop() -> Result<usize, String> {
+    let access = DESKTOP_READOBJECTS.0 | DESKTOP_WRITEOBJECTS.0 | DESKTOP_ENUMERATE.0;
+    // SAFETY: plain queries; the desktop opened is closed below, once the thread has left it.
+    let own = unsafe { GetThreadDesktop(GetCurrentThreadId()) }
+        .map_err(|e| format!("cannot read the helper's desktop: {e}"))?;
+    let desk = unsafe { OpenDesktopW(w!("Default"), DESKTOP_CONTROL_FLAGS(0), false, access) }
+        .map_err(|e| format!("cannot open the user's desktop: {e}"))?;
+    // SAFETY: this thread has no windows or hooks; both desktops are live.
+    let r = unsafe { SetThreadDesktop(desk) }
+        .map_err(|e| format!("cannot attach to the user's desktop: {e}"))
+        .and_then(|()| gather_here());
+    // SAFETY: back on its own desktop, the thread no longer uses `desk`, which it closes.
+    unsafe {
+        let _ = SetThreadDesktop(own);
+        let _ = CloseDesktop(desk);
+    }
+    r
+}
+
+/// [`gather`] on the calling thread's desktop.
+fn gather_here() -> Result<usize, String> {
     let mut all: Vec<HWND> = Vec::new();
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         // SAFETY: `l` is the `Vec` below, alive and unaliased for the whole enumeration.
