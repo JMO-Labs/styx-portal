@@ -21,7 +21,7 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `virtual-only` waits for a freshly added monitor to appear in the display config.
 const APPEAR_TIMEOUT: Duration = Duration::from_secs(8);
 
-pub const OPS: [&str; 8] = [
+pub const OPS: [&str; 9] = [
     "serve",
     "snapshot",
     "virtual-only",
@@ -29,6 +29,7 @@ pub const OPS: [&str; 8] = [
     "virtual-size",
     "virtual-existing",
     "restore",
+    "gather",
     "dump",
 ];
 
@@ -252,10 +253,25 @@ pub fn helper_main(op: &str) -> Result<(), String> {
             let t: Topology =
                 serde_json::from_slice(&std::fs::read(&record).map_err(|e| e.to_string())?)
                     .map_err(|e| format!("saved layout unreadable: {e}"))?;
-            topology::restore(&t)
+            topology::restore(&t)?;
+            gather();
+            Ok(())
+        }
+        "gather" => {
+            gather();
+            Ok(())
         }
         // Diagnostics: the active layout, one line per display.
         "dump" => topology::describe().map(|l| l.iter().for_each(|x| println!("{x}"))),
         other => Err(format!("unknown display op {other:?}")),
+    }
+}
+
+/// Bring back windows left on a display that went dark ([`crate::gather`]); best effort, logged.
+fn gather() {
+    match crate::gather::gather() {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(moved = n, "windows brought back from a dark display"),
+        Err(e) => tracing::warn!("cannot bring back windows: {e}"),
     }
 }

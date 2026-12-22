@@ -120,6 +120,9 @@ pub trait Platform: Send + Sync + 'static {
     fn second_screen(&self, _size: (u32, u32)) -> bool {
         false
     }
+    /// The second-screen page closed: its display goes dark now rather than when its size
+    /// reports stop, and its windows come back beside the stream's.
+    fn second_screen_closed(&self) {}
     /// Start the updater outside our own process tree.
     fn launch_updater(&self, config: &Path, target: &str) -> io::Result<()>;
     fn updater_running(&self) -> bool;

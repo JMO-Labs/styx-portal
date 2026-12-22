@@ -17,6 +17,8 @@ pub mod driver;
 #[cfg(windows)]
 pub mod files;
 #[cfg(windows)]
+mod gather;
+#[cfg(windows)]
 pub mod hook;
 #[cfg(windows)]
 pub mod host;

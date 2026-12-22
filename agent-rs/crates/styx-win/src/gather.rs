@@ -1,0 +1,98 @@
+//! Bring back the windows a display took with it. A display that goes dark (a second screen
+//! closed, the stream's displays given back to the physical ones) leaves the windows on it at
+//! coordinates no active display covers, where nobody can reach them: Windows moves windows off
+//! a display that is unplugged, not off one that is only made inactive. Run in the console
+//! session (the display helper), on its interactive desktop.
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowRect, IsIconic,
+    IsWindowVisible, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_EX_TOOLWINDOW,
+};
+use windows::core::BOOL;
+
+/// Move every visible top-level window whose center no active display covers onto the primary
+/// display's work area, centered and shrunk to fit. Returns how many moved.
+pub fn gather() -> Result<usize, String> {
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        // SAFETY: `l` is the `Vec` below, alive and unaliased for the whole enumeration.
+        unsafe { &mut *(l.0 as *mut Vec<HWND>) }.push(h);
+        true.into()
+    }
+    // SAFETY: the callback only pushes into `all`, which outlives the call.
+    unsafe { EnumWindows(Some(each), LPARAM(&mut all as *mut Vec<HWND> as isize)) }
+        .map_err(|e| format!("cannot list windows: {e}"))?;
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries; `mi` is sized for the call.
+    let primary = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+    if !unsafe { GetMonitorInfoW(primary, &mut mi) }.as_bool() {
+        return Err("no primary display".into());
+    }
+    let mut moved = 0;
+    for h in all {
+        // SAFETY: window queries on handles EnumWindows gave; a window gone since just fails.
+        let skip = unsafe {
+            !IsWindowVisible(h).as_bool()
+                || IsIconic(h).as_bool()
+                || GetWindow(h, GW_OWNER).is_ok()
+                || GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0
+        };
+        let mut r = RECT::default();
+        // SAFETY: as above; `r` is a valid out pointer.
+        if skip || unsafe { GetWindowRect(h, &mut r) }.is_err() {
+            continue;
+        }
+        let center = POINT {
+            x: (r.left + r.right) / 2,
+            y: (r.top + r.bottom) / 2,
+        };
+        // SAFETY: plain query.
+        if !unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONULL) }.is_invalid() {
+            continue;
+        }
+        let (x, y, w, ht) = place(r, mi.rcWork);
+        // SAFETY: moves a window we enumerated; a failure (a window that refuses) is skipped.
+        if unsafe { SetWindowPos(h, None, x, y, w, ht, SWP_NOZORDER | SWP_NOACTIVATE) }.is_ok() {
+            moved += 1;
+        }
+    }
+    Ok(moved)
+}
+
+/// Where a window of rectangle `r` goes in work area `work`: its size, no larger than the area,
+/// centered in it. `(x, y, width, height)`.
+fn place(r: RECT, work: RECT) -> (i32, i32, i32, i32) {
+    let (ww, wh) = (work.right - work.left, work.bottom - work.top);
+    let (w, h) = ((r.right - r.left).min(ww), (r.bottom - r.top).min(wh));
+    (work.left + (ww - w) / 2, work.top + (wh - h) / 2, w, h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn a_window_is_centered_in_the_work_area_and_never_larger_than_it() {
+        let work = rect(0, 0, 1500, 820);
+        assert_eq!(
+            place(rect(1600, 100, 2400, 700), work),
+            (350, 110, 800, 600)
+        );
+        assert_eq!(place(rect(1500, 0, 4000, 1400), work), (0, 0, 1500, 820));
+    }
+}

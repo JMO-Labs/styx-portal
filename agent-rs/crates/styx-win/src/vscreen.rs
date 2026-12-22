@@ -367,13 +367,17 @@ impl Screen {
     }
 
     /// The second screen's page is gone: its display goes dark and waits as a spare.
-    fn close_second(&mut self) -> Result<(), String> {
+    pub fn close_second(&mut self) -> Result<(), String> {
         let Some((d, _)) = self.second.take() else {
             return Ok(());
         };
         self.spare.push(d);
         tracing::info!("second screen closed");
         show(&mut self.helper, &self.shown, None)?;
+        // Its windows would stay where no display is (`gather`).
+        if let Err(e) = self.helper.run("gather") {
+            tracing::warn!("windows of the second screen: {e}");
+        }
         self.evict().map_err(|e| format!("{e:?}"))
     }
 }

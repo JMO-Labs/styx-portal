@@ -22,4 +22,5 @@ document.addEventListener('pointerlockchange',function(){if(on)post({diag:{ev:'p
 document.addEventListener('fullscreenchange',function(){if(T0)post({diag:{ev:'fullscreen '+(document.fullscreenElement?'on':'off'),t:rel(),esc:esc}})});
 addEventListener('pointerdown',function(e){try{if(on&&e.button===0&&!document.fullscreenElement)document.documentElement.requestFullscreen({navigationUI:'hide'}).catch(function(){})}catch(x){}},true);
 if(D2)setInterval(function(){var m=/^r,(\d+)x(\d+)/.exec(lastR);if(m)fetch('styx/viewport',{method:'POST',headers:{'Content-Type':'application/json'},body:vbody(+m[1],+m[2])}).catch(function(){})},10000);
+if(D2)addEventListener('pagehide',function(){try{fetch('styx/viewport',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({display:'display2',closed:true}),keepalive:true}).catch(function(){})}catch(e){}});
 })();</script>

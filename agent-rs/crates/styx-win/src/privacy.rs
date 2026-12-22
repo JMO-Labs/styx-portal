@@ -178,6 +178,15 @@ impl Privacy {
         }
     }
 
+    /// The second-screen page closed: its display goes dark at once.
+    pub fn second_screen_closed(&self) {
+        if let Some(screen) = self.state().screen.as_mut()
+            && let Err(e) = screen.close_second()
+        {
+            tracing::warn!("second screen did not close: {e}");
+        }
+    }
+
     /// The portal's `privacy_mode` setting (absent = on).
     pub fn set_enabled(&self, on: bool) {
         self.enabled.store(on, Ordering::Relaxed);

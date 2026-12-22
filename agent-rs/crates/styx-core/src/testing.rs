@@ -185,6 +185,10 @@ impl Platform for FakePlatform {
             .push((size.0 + 100_000, size.1));
         false
     }
+    /// Logged as `(0, 0)` among the sizes.
+    fn second_screen_closed(&self) {
+        self.viewports.lock().unwrap().push((0, 0));
+    }
     fn launch_updater(&self, _config: &Path, target: &str) -> io::Result<()> {
         self.updater_targets.lock().unwrap().push(target.into());
         Ok(())
