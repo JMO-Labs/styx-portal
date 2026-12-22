@@ -1,0 +1,67 @@
+From abef7f1edf076b8b0a7c672b82b4bd23a6117a9b Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Tue, 22 Dec 2026 16:05:59 -0500
+Subject: [PATCH] fix(ws): confirm a short queue under a trickle before cutting
+ the bitrate
+
+A still screen delivers a few frames a tick, which measures nothing about the path. One late ack
+there cut the target to what the trickle delivered, 1 Mbit/s at worst, and the next motion spent
+seconds climbing back. A queue shorter than the backlog limit now needs a second tick reading it.
+---
+ crates/selkies/src/ws/steer.rs | 26 +++++++++++++++++++++++++-
+ 1 file changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
+index a32f5b4..aa84a97 100644
+--- a/crates/selkies/src/ws/steer.rs
++++ b/crates/selkies/src/ws/steer.rs
+@@ -105,6 +105,11 @@ pub struct SteerTick {
+ /// `STEP_NEAR` a second for `CAP_GENTLE_S`, the longest a burst allowance hides so small an
+ /// overshoot, and `PROBE_STEP` a second from there, since a path that queued nothing
+ /// through that has grown. A queue backoff ends the landing.
++///
++/// What a stream offering under `APP_LIMITED` of its target delivers in one tick is a few frames
++/// and no measure of the path, so there a queue shorter than `BACKLOG_S` backs off only once the
++/// tick after reads it too: one late ack on a still screen would otherwise cut the target to the
++/// trickle, for the next motion to climb back from.
+ #[derive(Clone, Debug, Default)]
+ pub struct CongestionSteer {
+     pub strikes: u32,
+@@ -281,7 +286,10 @@ impl CongestionSteer {
+                 sent < current * 1_000.0 * Self::APP_LIMITED
+                     && (goodput_bps <= 0.0 || sent <= goodput_bps / Self::APP_LIMITED_DELIVERED)
+             });
+-            if now >= self.hold_until && !limited {
++            let unconfirmed = queue < Self::BACKLOG_S
++                && !last_queue_s.is_some_and(|last| last > 0.0)
++                && sent_bps.is_some_and(|sent| sent < current * 1_000.0 * Self::APP_LIMITED);
++            if now >= self.hold_until && !limited && !unconfirmed {
+                 let capacity = goodput_bps.max(capacity_bps.unwrap_or(0.0));
+                 let episode_over = self
+                     .restored_at
+@@ -1368,6 +1376,22 @@ pub(crate) mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_short_queue_under_a_trickle_cuts_once_a_second_tick_confirms_it() {
++        let mut steer = CongestionSteer::default();
++        let trickle = |steer: &mut CongestionSteer, now, queue| {
++            let offered = Some(60_000.0);
++            tick(steer, 8000.0, 25_000.0, 0.0, now, Some(queue), offered)
++        };
++        assert_eq!(trickle(&mut steer, 0.0, 0.0), 8000.0);
++        assert_eq!(trickle(&mut steer, 0.5, 0.04), 8000.0, "one late ack");
++        assert_eq!(trickle(&mut steer, 1.0, 0.0), 8000.0);
++        assert_eq!(trickle(&mut steer, 1.5, 0.04), 8000.0, "a second, apart");
++        assert_eq!(trickle(&mut steer, 2.0, 0.04), FLOOR, "a queue that stands");
++        let mut steer = CongestionSteer::default();
++        assert_eq!(trickle(&mut steer, 0.0, 0.3), FLOOR, "a long queue at once");
++    }
++
+     #[test]
+     fn a_trickle_cuts_nothing_and_raises_no_further_than_the_capacity() {
+         let mut steer = CongestionSteer::default();
+-- 
+2.53.0
+

@@ -21,6 +21,7 @@ pub const CODECPREF: &str = shim!("codecpref");
 pub const CODEC_AUTO: &str = shim!("codec_auto");
 pub const TOUCH_SCROLL: &str = shim!("touch_scroll");
 pub const REFIT: &str = shim!("refit");
+pub const THUMB: &str = shim!("thumb");
 /// Plain JS (no `<script>` tag, so `node --check` works); wrapped on injection.
 pub const TAKEOVER: &str = shim!("takeover");
 
@@ -78,6 +79,7 @@ pub fn inject(html: &str, cfg: &GatewayConfig, icon_etag: Option<&str>) -> Strin
         CODEC_AUTO,
         TOUCH_SCROLL,
         REFIT,
+        THUMB,
     ] {
         put(&mut h, s, false);
     }
@@ -122,6 +124,7 @@ mod tests {
         assert!(pos("styx-gamemode") < pos("styx-codecpref"));
         assert!(pos("styx-codecpref") < pos("styx-codec-auto"));
         assert!(pos("styx-codec-auto") < pos("styx-refit"));
+        assert!(pos("styx-refit") < pos("styx-thumb"));
         assert!(out.ends_with("</head>"));
     }
     #[test]

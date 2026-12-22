@@ -271,6 +271,10 @@ async def auth_check(ws_id: str, request: Request,
         session.add(ws)
         await session.commit()
     headers = clean_cookie_header(request)
+    if uri.partition("?")[0].endswith("/styx/thumb"):
+        # The gateway keeps whose picture it took (Windows) and the agent sends that back with it.
+        # Traefik drops a browser's own header of this name (authResponseHeaders).
+        headers = {**headers, ws_thumb.OWNER_HEADER: user.id}
     if ws.selkies_password_enc:
         # Traefik copies this onto the upstream request (authResponseHeaders)
         creds = base64.b64encode(
@@ -379,9 +383,11 @@ async def get_thumbnail(ws_id: str,
     # The live screen of someone else's session is theirs: the gateway refuses a
     # second controller, so the thumbnail must not show it either (404, not 403,
     # so occupancy itself does not leak).
-    busy = ws.active_connections > 0 and ws.occupied_by not in (None, user.id)
+    # The last picture of a stream stays that user's once it ends: Windows is locked by then.
+    theirs = (ws.active_connections > 0 and ws.occupied_by not in (None, user.id)
+              or ws_thumb.owner(ws.id) not in (None, user.id))
     p = ws_thumb.path(ws.id)
-    if ws.status == "revoked" or (busy and user.role != "admin") or not p.is_file():
+    if ws.status == "revoked" or (theirs and user.role != "admin") or not p.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No thumbnail")
     return FileResponse(p, media_type="image/jpeg",
                         headers={"Cache-Control": "private, no-cache"})

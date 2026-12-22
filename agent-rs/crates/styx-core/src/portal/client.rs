@@ -85,6 +85,19 @@ impl PortalClient {
         serde_json::from_str(&text).map_err(|e| PortalError::Decode(e.to_string()))
     }
 
+    /// POST `body` with `headers`; the response's body is not read.
+    pub async fn post_bytes(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> Result<(), PortalError> {
+        let url = self.url(path);
+        let rb = self.http.post(&url).body(body);
+        let rb = headers.iter().fold(rb, |rb, (k, v)| rb.header(*k, *v));
+        self.send(rb, &url).await.map(|_| ())
+    }
+
     pub async fn heartbeat(
         &self,
         req: &HeartbeatRequest,

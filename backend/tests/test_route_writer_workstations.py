@@ -112,7 +112,7 @@ def test_workstation_route_has_no_credentials():
     assert base64.b64encode(b"styx:pw").decode() not in dumped
     assert "Basic" not in dumped and "customRequestHeaders" not in dumped
     fa = cfg["http"]["middlewares"]["ws-auth-ws1"]["forwardAuth"]
-    assert fa["authResponseHeaders"] == ["Cookie", "Authorization"]
+    assert fa["authResponseHeaders"] == ["Cookie", "Authorization", "X-Styx-Uid"]
     # instances/services keep Cookie only
     assert cfg["http"]["middlewares"]["strip-w-desk"] == {
         "stripPrefix": {"prefixes": ["/w/desk"]}}

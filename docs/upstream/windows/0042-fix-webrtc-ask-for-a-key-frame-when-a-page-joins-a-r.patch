@@ -1,0 +1,138 @@
+From f33d4b5963e57a5b43d046663bda09fe1bbfd81a Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Tue, 22 Dec 2026 16:49:19 -0500
+Subject: [PATCH] fix(webrtc): ask for a key frame when a page joins a running
+ capture
+
+A reloaded page finds the capture its predecessor left warm, but had none of its frames. On a still
+screen nothing followed, so the page stayed black until the browser asked by itself, 3 s on. Such a
+peer now asks as it connects, as a healed path does: 3.2 s to about 0.15 s on a Windows VM.
+---
+ crates/selkies/src/webrtc/engine.rs  | 15 ++++++++++++---
+ crates/selkies/src/webrtc/service.rs |  4 ++++
+ crates/selkies/src/webrtc/tests.rs   | 19 +++++++++++++++++++
+ 3 files changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/crates/selkies/src/webrtc/engine.rs b/crates/selkies/src/webrtc/engine.rs
+index c5693cd..96bff3b 100644
+--- a/crates/selkies/src/webrtc/engine.rs
++++ b/crates/selkies/src/webrtc/engine.rs
+@@ -88,6 +88,8 @@ use crate::ws::steer::ConnectionVerdict;
+ const CHANNEL_QUEUE: usize = 512;
+ /// Seconds a peer that does not own its display waits between repairs of one kind.
+ const RECOVERY_FLOOR_S: f64 = 1.0;
++/// A `PeerEntry::cut_at` no display's count equals.
++const NEVER_SENT: u64 = u64::MAX;
+ /// How deep the audio bridge runs: a short FIFO, since audio wants continuity.
+ const AUDIO_BRIDGE_DEPTH: usize = 8;
+ 
+@@ -203,6 +205,8 @@ pub struct PeerRequest {
+     /// one (`routes::entry_address`). A public address listed for the host candidates is
+     /// advertised to this peer in place of the first of its family (`IceConfig::prefer_public_ip`).
+     pub entry: Option<IpAddr>,
++    /// Whether the display's capture was already running when the peer asked for it.
++    pub joins_running: bool,
+ }
+ 
+ impl PeerRequest {
+@@ -217,6 +221,7 @@ impl PeerRequest {
+             fullcolor_codecs: None,
+             tenbit_codecs: None,
+             entry: None,
++            joins_running: false,
+         }
+     }
+ }
+@@ -256,7 +261,8 @@ pub struct PeerEntry {
+     /// When its tab hid: absent until a page reports its visibility.
+     pub page_hidden_at: Option<Option<f64>>,
+     pub page_shown_at: f64,
+-    /// What its display had sent (`DisplayGraph::sent`) when its path was cut, while it is.
++    /// What its display had sent (`DisplayGraph::sent`) when its path was cut, while it is, or
++    /// `NEVER_SENT` until a peer that joined a running capture connects.
+     pub cut_at: Option<u64>,
+     pub consumers: Vec<JoinHandle<()>>,
+     pub queues: HashMap<ChannelKind, mpsc::Sender<Message>>,
+@@ -801,6 +807,7 @@ impl RtcEngine {
+             fullcolor_codecs,
+             tenbit_codecs,
+             entry,
++            joins_running,
+         } = request;
+         let (peer_id, display_id) = (peer_id.as_str(), display_id.as_str());
+         let graph = self.graph_for(client_type, display_id)?;
+@@ -965,7 +972,7 @@ impl RtcEngine {
+                 held_owner_messages: HashMap::new(),
+                 page_hidden_at: None,
+                 page_shown_at: 0.0,
+-                cut_at: None,
++                cut_at: joins_running.then_some(NEVER_SENT),
+                 consumers,
+                 queues,
+                 mic: mic_wanted.then(MicState::default),
+@@ -1171,7 +1178,9 @@ impl RtcEngine {
+     /// (`pixelflux::still`), whose reset drops every tile the page holds before the tiles of the
+     /// screen as it stands are sent again. A cut path is sent nothing meanwhile, so it holds
+     /// nothing for the heal to drain, and a cut through which the display sent nothing costs no
+-    /// key frame.
++    /// key frame. A peer that joined a running capture, as a reloaded page does, has missed all of
++    /// it and asks the same way: on a still screen it would otherwise see nothing until its browser
++    /// gives up waiting, 3 s on.
+     pub(crate) async fn on_connection_state(self: &Arc<Self>, peer_id: &str, state: PeerState) {
+         let display = self.peers.lock().get(peer_id).map(|e| e.display_id.clone());
+         let sent = display.as_deref().map_or(0, |d| {
+diff --git a/crates/selkies/src/webrtc/service.rs b/crates/selkies/src/webrtc/service.rs
+index 58d805b..17679b9 100644
+--- a/crates/selkies/src/webrtc/service.rs
++++ b/crates/selkies/src/webrtc/service.rs
+@@ -776,6 +776,9 @@ impl WebRtcService {
+             self.apply_hello_size(info.as_ref().and_then(|i| i.page_size))
+                 .await;
+         }
++        let joins_running = self
++            .pipeline(display_id)
++            .is_some_and(|p| p.is_screen_capturing());
+         let connect = self.engine.start_rtc_connection(PeerRequest {
+             peer_id: peer_id.to_string(),
+             client_type,
+@@ -785,6 +788,7 @@ impl WebRtcService {
+             fullcolor_codecs,
+             tenbit_codecs,
+             entry,
++            joins_running,
+         });
+         // The controller's capture warms while the offer is gathered and the peer connects, so
+         // the first frame is ready when the connection is: started on `Connected` alone, capture
+diff --git a/crates/selkies/src/webrtc/tests.rs b/crates/selkies/src/webrtc/tests.rs
+index 727452e..486a55c 100644
+--- a/crates/selkies/src/webrtc/tests.rs
++++ b/crates/selkies/src/webrtc/tests.rs
+@@ -1371,6 +1371,25 @@ async fn a_peer_whose_path_heals_asks_its_display_for_a_key_frame() {
+     engine.stop_all_rtc_connections().await;
+ }
+ 
++/// A page that joins a running capture, as a reload does, has none of what was sent before it: it
++/// asks for a key frame as it connects, and once only.
++#[tokio::test]
++async fn a_peer_joining_a_running_capture_asks_for_a_key_frame() {
++    use crate::webrtc::peer::PeerState;
++    let (engine, host) = engine_rig();
++    engine
++        .start_rtc_connection(PeerRequest {
++            joins_running: true,
++            ..PeerRequest::new("p", ClientType::Controller, "primary")
++        })
++        .await;
++    assert!(host.key_frames.lock().is_empty());
++    engine.on_connection_state("p", PeerState::Connected).await;
++    engine.on_connection_state("p", PeerState::Connected).await;
++    assert_eq!(*host.key_frames.lock(), ["primary"]);
++    engine.stop_all_rtc_connections().await;
++}
++
+ /// A peer whose path healed on the same connection is told its state again, which may have changed
+ /// while every message to it was skipped; a connection made or one that was never cut is not.
+ #[tokio::test]
+-- 
+2.53.0
+

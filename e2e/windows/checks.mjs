@@ -1,6 +1,6 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: first-picture, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, resize-stock, rotate,
+// Cases: first-picture, autoplay, refresh, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, resize-stock, rotate,
 // second-screen (default: all). Exits non-zero
 // on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
 // privacy hold (2 min by default), so the connect switches the console to the virtual display.
@@ -70,6 +70,41 @@ const CASES = {
         const shot = await p.screenshot({ type: 'png' });
         if (shot.length > 40000) return { pass: Date.now() - t0 < 5000, ms: Date.now() - t0 };
         await p.waitForTimeout(150);
+      }
+      return { pass: false, ms: null };
+    } finally { await b.close(); }
+  },
+  /** A page nobody clicked yet plays (Chrome refuses sound there): no button, and a click brings the sound. */
+  async autoplay() {
+    const b = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox',
+      `--unsafely-treat-insecure-origin-as-secure=${new globalThis.URL(URL).origin}`] });
+    try {
+      const c = await b.newContext({ httpCredentials: { username: USER, password: PASS }, viewport: { width: 1500, height: 860 } });
+      const p = await c.newPage();
+      // Noted inside the page: any evaluate counts as a click and would lift the refusal.
+      await p.addInitScript(() => { self.__seen = []; setInterval(() => { const v = document.querySelector('video#stream');
+        if (v && v.srcObject) self.__seen.push({ paused: v.paused, muted: v.muted, t: v.currentTime, button: document.body.innerText.includes('Play Stream') }); }, 250); });
+      await p.goto(URL); await p.waitForTimeout(6000);
+      await p.mouse.click(500, 300); await p.waitForTimeout(1000);
+      const seen = await p.evaluate(() => self.__seen);
+      if (!seen.length) return { pass: true, note: 'WebSockets: a canvas, which no policy holds' };
+      const before = seen.at(-8), after = seen.at(-1);
+      return { pass: before.muted && !before.paused && before.t > 0 && !before.button && !after.paused && !after.muted, before, after };
+    } finally { await b.close(); }
+  },
+  /** A refresh joins the running capture on a still screen: the picture is back at once. */
+  async refresh() {
+    const { b, p } = await open(false);
+    try {
+      const t0 = Date.now(); p.reload({ waitUntil: 'commit' }).catch(() => {}); await p.waitForTimeout(100);
+      while (Date.now() - t0 < 10000) {
+        const lit = await p.evaluate(() => [...document.querySelectorAll('video,canvas')].some((e) => {
+          if ((e.videoWidth || e.width) < 320 || !e.getBoundingClientRect().width) return false;
+          const c = new OffscreenCanvas(64, 40), g = c.getContext('2d'); g.drawImage(e, 0, 0, 64, 40);
+          const d = g.getImageData(0, 0, 64, 40).data; return d.some((v, i) => i % 4 < 3 && v > 20);
+        })).catch(() => false);
+        if (lit) return { pass: Date.now() - t0 < 2000, ms: Date.now() - t0 };
+        await p.waitForTimeout(50);
       }
       return { pass: false, ms: null };
     } finally { await b.close(); }

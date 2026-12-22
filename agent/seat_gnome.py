@@ -80,6 +80,7 @@ def build_launch_script(sink: str, bus_file: str, portal_dir: str, x11: bool = T
     ])
 
 
+STARVED_PCT = 5.0   # share of the last minute every task stood still waiting for memory
 STRIKES = 3   # consecutive failed main-loop probes before the Xwayland fallback
 HELPER_STRIKES = 3   # seat starts in a row whose helper never came up with Xwayland on
 
@@ -137,6 +138,15 @@ class Escalation:
             self.times = []
             return True
         return False
+
+
+def memory_starved(path: str = "/proc/pressure/memory") -> bool:
+    """The host itself is stalling, so a silent shell says nothing about Xwayland."""
+    try:
+        full = re.search(r"^full .*avg60=([\d.]+)", Path(path).read_text(), re.M)
+    except OSError:   # kernel without PSI
+        return False
+    return bool(full) and float(full[1]) > STARVED_PCT
 
 
 class GnomeSeat:
@@ -254,7 +264,8 @@ class GnomeSeat:
             time.sleep(0.1)
         # Only a shell that got its bus + socket up and then stopped answering is
         # the Xwayland deadlock; a slow first start (GPU init) is not.
-        if self._x11 and self.alive() and self.bus and Path(self.runtime_dir, SOCKET).exists():
+        if (self._x11 and self.alive() and self.bus
+                and Path(self.runtime_dir, SOCKET).exists() and not memory_starved()):
             self._mark_fallback()
         return False
 
@@ -279,6 +290,8 @@ class GnomeSeat:
         if self._shell_answers():
             self._strikes = 0
             return True
+        if memory_starved():
+            return False
         self._strikes += 1
         # 3 straight misses (one per check, 5 s each): a busy shell under load is not a deadlock.
         if self._x11 and self._strikes >= STRIKES and not self._fell_back:

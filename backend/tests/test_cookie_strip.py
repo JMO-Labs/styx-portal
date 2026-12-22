@@ -123,6 +123,23 @@ async def test_workstation_auth_check_returns_clean_cookie(anon, session):
     assert r.headers["cookie"] == "x=1"
 
 
+@pytest.mark.asyncio
+async def test_workstation_auth_check_names_the_user_on_a_preview(anon, session):
+    tok = await _proxy_token(session, anon)
+    uid = (await session.exec(select(User))).first().id
+    session.add(Workstation(id="w1", name="desk", hostname="desk", subdomain="desk",
+                            lan_ip="10.0.0.5", port=8443, all_users=True, created_by=uid))
+    await session.commit()
+
+    async def named(uri):
+        r = await anon.get("/internal/workstations/w1/auth-check",
+                           headers=_hdr(f"styx_proxy={tok}", uri=uri))
+        assert r.status_code == 200
+        return r.headers.get("x-styx-uid")
+    assert await named("/w/desk/styx/thumb?styx_vid=v") == uid
+    assert await named("/w/desk/?next=/styx/thumb") is None
+
+
 # --- routes ---
 
 def _all_cfg():

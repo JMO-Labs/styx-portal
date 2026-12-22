@@ -5,6 +5,7 @@ import yaml
 from pathlib import Path
 
 from app.config import Settings
+from app.services import ws_thumb
 from app.services.template_validation import valid_extra_port
 from app.services.settings_store import settings as _sys_settings
 
@@ -226,7 +227,7 @@ def build_routes_config(instances: list[dict], domain: str,
         middlewares[ws_auth] = _forward_auth(
             f"{_settings.BACKEND_INTERNAL_URL}/internal/workstations/{ws['id']}/auth-check",
             # auth-check injects the stream Basic credential; never in route config
-            extra_headers=("Authorization",))
+            extra_headers=("Authorization", ws_thumb.OWNER_HEADER))
         router_middlewares = ["instance-unavailable-errors", ws_auth, strip_mw]
         config["http"]["routers"][rid] = {
             "rule": f"Host(`{domain}`) && ({_seg(f'/w/{sub}')})",
