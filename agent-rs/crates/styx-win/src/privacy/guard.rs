@@ -11,7 +11,7 @@ impl Privacy {
         // A failing check can block for seconds while it holds the state; backing off leaves
         // the lock to a local takeover, the portal's end and a service stop.
         std::thread::spawn(move || {
-            let (mut failures, mut tick) = (0u32, 0u32);
+            let (mut failures, mut tick, mut locked) = (0u32, 0u32, false);
             loop {
                 tick = tick.wrapping_add(1);
                 // Slept in slices so a display just shown is checked within one: Windows can
@@ -28,7 +28,7 @@ impl Privacy {
                 }
                 let mut st = me.state();
                 if !st.active {
-                    failures = 0;
+                    (failures, locked) = (0, false);
                     continue;
                 }
                 let parsec = st.parsec;
@@ -41,24 +41,22 @@ impl Privacy {
                     _ => continue,
                 };
                 match r {
-                    Ok(()) => failures = 0,
+                    Ok(()) => (failures, locked) = (0, false),
                     // Known to show the physical screens: no retries first.
                     Err(SwapError::Exposed(e)) => {
-                        failures = 3;
+                        failures = failures.max(3);
                         Self::fail(&mut st, "keep the physical screens dark", e);
-                        if let Err(l) = (me.ops.lock)() {
-                            tracing::error!("privacy mode: cannot lock: {l}");
-                        }
                     }
                     Err(SwapError::Kept(e)) => {
                         failures += 1;
                         Self::fail(&mut st, "keep the virtual display alone", e);
-                        // The session may be on the physical screens: lock it, once.
-                        if failures == 3
-                            && let Err(l) = (me.ops.lock)()
-                        {
-                            tracing::error!("privacy mode: cannot lock: {l}");
-                        }
+                    }
+                }
+                // The session may be on the physical screens: lock it, until a lock holds.
+                if failures >= 3 && !locked {
+                    match (me.ops.lock)() {
+                        Ok(()) => locked = true,
+                        Err(l) => tracing::error!("privacy mode: cannot lock: {l}"),
                     }
                 }
             }
