@@ -32,6 +32,13 @@ var f=null;try{f=sessionStorage.getItem(FELL);sessionStorage.removeItem(FELL)}ca
 if(m==='webrtc'&&!RP)fall('blocked');
 if(f&&m==='websockets')note('Streaming over WebSockets','WebRTC could not connect from this network, so the stream was switched for you.',[['OK',shut,true],['Try WebRTC again',retry]])},500);
 if(RP){window.RTCPeerConnection=class extends RP{constructor(){try{super(...arguments)}catch(e){fall('blocked');throw e}pcs.push(this);watch(this)}}}
+// A browser refuses sound, and the picture with it, on a page not clicked yet (a bookmark, a direct link):
+// show the picture without sound at once, and let the first click or key bring the sound.
+var MP=window.HTMLMediaElement,play=MP&&MP.prototype.play;if(play)MP.prototype.play=function(){var e=this,p=play.apply(e,arguments);
+if(e.id!=='stream'||e.muted||!p||!p.catch)return p;
+return p.catch(function(x){if(x.name!=='NotAllowedError')throw x;var on=['pointerup','mousedown','keydown','touchend'];
+function loud(){var a=navigator.userActivation;if(a&&!a.isActive)return;on.forEach(function(n){removeEventListener(n,loud,true)});e.muted=false;if(e.paused)play.call(e).catch(function(){})}
+e.muted=true;on.forEach(function(n){addEventListener(n,loud,true)});return play.call(e)})};
 function post(path,body){try{fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true}).catch(function(){})}catch(e){}}
 var dpi;function refit(){if(rtc&&!sub)post('styx/refit',{sid:sid,w:innerWidth,h:innerHeight,dpr:devicePixelRatio||1,dpi:dpi})}
 var rt;function refitSoon(){clearTimeout(rt);rt=setTimeout(refit,300)}

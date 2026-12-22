@@ -1,6 +1,6 @@
 // Windows agent stream checks: the pointer the server draws, touch input, and game mode.
 // usage: STYX_URL=http://host:8443/ STYX_AUTH=/path/to/file(user:pass) node e2e/windows/checks.mjs [case...]
-// Cases: first-picture, refresh, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, resize-stock, rotate,
+// Cases: first-picture, autoplay, refresh, touch-cursor, touch-game, desktop-game, live-cursor, takeover, resize, resize-stock, rotate,
 // second-screen (default: all). Exits non-zero
 // on a failure. first-picture checks a cold start: run it when no viewer has been connected for the
 // privacy hold (2 min by default), so the connect switches the console to the virtual display.
@@ -72,6 +72,19 @@ const CASES = {
         await p.waitForTimeout(150);
       }
       return { pass: false, ms: null };
+    } finally { await b.close(); }
+  },
+  /** A page nobody clicked yet plays (Chrome refuses sound there): no button, and a click brings the sound. */
+  async autoplay() {
+    const { b, p } = await open(false);
+    try {
+      const state = () => p.evaluate(() => { const v = document.querySelector('video#stream');
+        return v && v.srcObject ? { paused: v.paused, muted: v.muted } : { paused: false, muted: false }; });
+      const button = await p.getByText('Play Stream').isVisible().catch(() => false);
+      const first = await state();
+      await p.mouse.click(500, 300); await p.waitForTimeout(500);
+      const after = await state();
+      return { pass: !button && !first.paused && !after.paused && !after.muted, button, first, after };
     } finally { await b.close(); }
   },
   /** A refresh joins the running capture on a still screen: the picture is back at once. */

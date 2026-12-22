@@ -228,3 +228,39 @@ def test_webrtc_falls_back_to_websockets():
     script = html[html.index("<script"):html.index("</head>")]
     r = subprocess.run(["node", "-e", FALL_HARNESS, script], capture_output=True, text=True, timeout=20)
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr
+
+
+AUTOPLAY = r"""
+const assert = require('assert'), vm = require('vm');
+const html = process.argv[process.argv.length - 1];
+const body = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'));
+const on = {};
+const refusal = Object.assign(new Error('no gesture'), {name: 'NotAllowedError'});
+class HTMLMediaElement { constructor(id) { this.id = id; this.muted = false; this.paused = true }
+  play() { if (!this.muted && !win.navigator.userActivation.isActive) return Promise.reject(refusal);
+    this.paused = false; return Promise.resolve() } }
+const win = { HTMLMediaElement, WebSocket: class {}, navigator: {userActivation: {isActive: false}},
+  document: {addEventListener() {}}, crypto: {randomUUID: () => 'x'}, console, Date, Math, JSON, String, Promise,
+  addEventListener: (e, f) => { (on[e] = on[e] || new Set()).add(f) },
+  removeEventListener: (e, f) => on[e] && on[e].delete(f),
+  fetch: () => Promise.resolve(), setTimeout, clearTimeout, setInterval: () => 0 };
+win.window = win; vm.createContext(win); vm.runInContext(body, win);
+const fire = (e) => [...(on[e] || [])].forEach((f) => { try { f({}) } catch (x) { if (x.name) throw x } });
+(async () => {
+  const other = new HTMLMediaElement('cam');
+  await assert.rejects(other.play(), /no gesture/);          // only the stream's element
+  const v = new HTMLMediaElement('stream');
+  await v.play();                                            // refused with sound: plays without
+  assert.deepStrictEqual([v.paused, v.muted], [false, true]);
+  fire('mousedown'); assert.strictEqual(v.muted, true);      // not a gesture the browser counts yet
+  win.navigator.userActivation.isActive = true;
+  fire('pointerup'); assert.deepStrictEqual([v.paused, v.muted], [false, false]);
+  v.muted = true; fire('pointerup'); assert.strictEqual(v.muted, true);   // the user's own mute stands
+})().catch((e) => { console.error(e); process.exit(1) });
+"""
+
+
+def test_a_refused_autoplay_shows_the_picture_and_brings_the_sound_with_a_click():
+    r = subprocess.run(["node", "-e", AUTOPLAY, "--", gateway_html.WEBRTC_JS],
+                       capture_output=True, text=True, timeout=20)
+    assert r.returncode == 0, r.stderr
