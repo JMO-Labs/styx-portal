@@ -163,7 +163,7 @@ async fn starvation_state() {
 async fn a_still_screen_is_asked_for_a_frame_not_left_starving() {
     let (_e, g) = gw_with(|c| {
         c.timing.stall_rearm = MS(50);
-        c.timing.starve_probe = MS(200);
+        c.timing.starve_probe = MS(1500);
     })
     .await;
     let mut a = ws_connect(&g, "styx_vid=Q").await;
