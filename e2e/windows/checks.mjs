@@ -76,15 +76,20 @@ const CASES = {
   },
   /** A page nobody clicked yet plays (Chrome refuses sound there): no button, and a click brings the sound. */
   async autoplay() {
-    const { b, p } = await open(false);
+    const b = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox',
+      `--unsafely-treat-insecure-origin-as-secure=${new globalThis.URL(URL).origin}`] });
     try {
-      const state = () => p.evaluate(() => { const v = document.querySelector('video#stream');
-        return v && v.srcObject ? { paused: v.paused, muted: v.muted } : { paused: false, muted: false }; });
-      const button = await p.getByText('Play Stream').isVisible().catch(() => false);
-      const first = await state();
-      await p.mouse.click(500, 300); await p.waitForTimeout(500);
-      const after = await state();
-      return { pass: !button && !first.paused && !after.paused && !after.muted, button, first, after };
+      const c = await b.newContext({ httpCredentials: { username: USER, password: PASS }, viewport: { width: 1500, height: 860 } });
+      const p = await c.newPage();
+      // Noted inside the page: any evaluate counts as a click and would lift the refusal.
+      await p.addInitScript(() => { self.__seen = []; setInterval(() => { const v = document.querySelector('video#stream');
+        if (v && v.srcObject) self.__seen.push({ paused: v.paused, muted: v.muted, t: v.currentTime, button: document.body.innerText.includes('Play Stream') }); }, 250); });
+      await p.goto(URL); await p.waitForTimeout(6000);
+      await p.mouse.click(500, 300); await p.waitForTimeout(1000);
+      const seen = await p.evaluate(() => self.__seen);
+      if (!seen.length) return { pass: true, note: 'WebSockets: a canvas, which no policy holds' };
+      const before = seen.at(-8), after = seen.at(-1);
+      return { pass: before.muted && !before.paused && before.t > 0 && !before.button && !after.paused && !after.muted, before, after };
     } finally { await b.close(); }
   },
   /** A refresh joins the running capture on a still screen: the picture is back at once. */
