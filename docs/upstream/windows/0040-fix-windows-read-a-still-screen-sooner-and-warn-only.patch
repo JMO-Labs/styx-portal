@@ -1,0 +1,127 @@
+From fed5a62fbc74390b2dfae57d1f4071177c391389 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Tue, 22 Dec 2026 13:53:00 -0500
+Subject: [PATCH] fix(windows): read a still screen sooner and warn only of
+ real stalls
+
+A capture started on a still screen waited 250 ms before its first GDI read; it now waits
+50 ms. The WebSockets first-frame watch was keyed on a capture handle that outlives restarts,
+so one start's watch fired in a later start's gap; it now listens for a frame itself.
+---
+ crates/pixelflux/src/windows/dda.rs |  6 ++---
+ crates/selkies/src/ws/server.rs     | 34 ++++++++++++++---------------
+ crates/selkies/src/ws/state.rs      |  1 -
+ 3 files changed, 18 insertions(+), 23 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/dda.rs b/crates/pixelflux/src/windows/dda.rs
+index 7d1de1a..74c99a5 100644
+--- a/crates/pixelflux/src/windows/dda.rs
++++ b/crates/pixelflux/src/windows/dda.rs
+@@ -223,7 +223,7 @@ impl Dda {
+     /// on a still screen, the lock screen above all, or on a display whose mode or topology
+     /// just changed, waits for a first picture that does not come and the page sits on a black
+     /// stream. GDI copies what the screen shows now, the secure desktop included for a thread
+-    /// on it, so the output is read that way a quarter second after the duplication is made and
++    /// on it, so the output is read that way 50 ms after the duplication is made and
+     /// every half second until the duplication delivers. An FP16 duplication is left to wait:
+     /// GDI reads 8-bit pixels the HDR picture's texture does not take.
+     fn gdi_picture(&mut self, ctx: &ID3D11DeviceContext) -> bool {
+@@ -233,9 +233,7 @@ impl Dda {
+             CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ROP_CODE,
+             ReleaseDC, SRCCOPY, SelectObject,
+         };
+-        if self.pictured
+-            || self.to_sdr.is_some()
+-            || self.made.elapsed() < Duration::from_millis(250)
++        if self.pictured || self.to_sdr.is_some() || self.made.elapsed() < Duration::from_millis(50)
+         {
+             return false;
+         }
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index 938fdb8..59295fc 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -2997,11 +2997,11 @@ impl WsService {
+         capture.set_cursor_sink(Some(self.cursor_sink()));
+         // Subscribed ahead of the start, so the first frame finds its fan-out.
+         let rx = capture.subscribe();
++        let watch_rx = capture.subscribe();
+         {
+             let mut reg = self.reg.lock();
+             reg.relays
+                 .insert(display_id.to_string(), Default::default());
+-            reg.framed.remove(display_id);
+             reg.captures.insert(display_id.to_string(), capture.clone());
+             reg.capture_kbps
+                 .insert(display_id.to_string(), i64::from(cs.video_bitrate_kbps));
+@@ -3042,7 +3042,7 @@ impl WsService {
+             }
+         }
+         self.reg.lock().running.insert(display_id.to_string());
+-        self.spawn_first_frame_watch(display_id, &capture);
++        self.spawn_first_frame_watch(display_id, watch_rx);
+         // The X11 start already raised on failure; a Wayland start only enqueues a command.
+         let (live, last_error) = self.wayland_start_verdict(&capture, display_id).await;
+         if !live {
+@@ -3068,24 +3068,23 @@ impl WsService {
+         reg.running.remove(display_id);
+     }
+ 
+-    /// Say so when the capture started for `display_id` is still the live one and has delivered
+-    /// nothing after `FIRST_FRAME_WAIT_S`.
+-    fn spawn_first_frame_watch(&self, display_id: &str, capture: &Arc<dyn CaptureHandle>) {
++    /// Say so when the capture started for `display_id` still runs and has delivered nothing to
++    /// `rx`, subscribed ahead of its start, for `FIRST_FRAME_WAIT_S`. The capture's channel
++    /// outlives a restart, so a frame of a later start answers for this one too.
++    fn spawn_first_frame_watch(
++        &self,
++        display_id: &str,
++        mut rx: broadcast::Receiver<Arc<FrameBatch>>,
++    ) {
+         let service = self.arc();
+         let did = display_id.to_string();
+-        let started = capture.clone();
+         tokio::spawn(async move {
+-            tokio::time::sleep(Duration::from_secs_f64(FIRST_FRAME_WAIT_S)).await;
+-            let unframed = {
+-                let reg = service.reg.lock();
+-                reg.running.contains(&did)
+-                    && !reg.framed.contains(&did)
+-                    && reg
+-                        .captures
+-                        .get(&did)
+-                        .is_some_and(|c| Arc::ptr_eq(c, &started))
+-            };
+-            if unframed {
++            let frame =
++                async { while rx.recv().await.is_ok_and(|batch| batch.frames.is_empty()) {} };
++            let wait = Duration::from_secs_f64(FIRST_FRAME_WAIT_S);
++            if tokio::time::timeout(wait, frame).await.is_err()
++                && service.reg.lock().running.contains(&did)
++            {
+                 let encoder = service
+                     .st
+                     .lock()
+@@ -3433,7 +3432,6 @@ impl WsService {
+                 self.still_out(&display_id, &batch.still);
+                 continue;
+             }
+-            self.reg.lock().framed.insert(display_id.clone());
+             for frame in &batch.frames {
+                 if frame.data.is_empty() {
+                     continue;
+diff --git a/crates/selkies/src/ws/state.rs b/crates/selkies/src/ws/state.rs
+index c3263c3..12d19e4 100644
+--- a/crates/selkies/src/ws/state.rs
++++ b/crates/selkies/src/ws/state.rs
+@@ -429,7 +429,6 @@ pub struct Registry {
+     pub common: HashMap<(DisplayId, bool), CommonFrames<ClientId>>,
+     pub repair_times: HashMap<(ClientId, &'static str), f64>,
+     pub watches: HashMap<DisplayId, Arc<StreamWatch>>,
+-    pub framed: HashSet<DisplayId>,
+     pub last_lost_frame: HashMap<DisplayId, f64>,
+     /// The oldest `LOST_FRAME` the display's floor held back from each page for each display.
+     pub lost_kept: HashMap<(ClientId, DisplayId), u16>,
+-- 
+2.53.0
+
