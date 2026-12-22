@@ -28,6 +28,8 @@ pub const BUSY_CODE: u16 = 4003;
 pub const FINAL_CODE: u16 = 4001;
 /// How often a live stream re-asks [`crate::platform::Platform::hold`].
 const HOLD_CHECK: Duration = Duration::from_secs(1);
+/// How often a silent client's stream is checked for a viewer waiting on a frame.
+const PROBE_CHECK: Duration = Duration::from_secs(1);
 
 pub async fn connect_up(sh: &Shared, path: &str, qs: &str) -> Option<Upstream> {
     let q = if qs.is_empty() {
@@ -231,7 +233,17 @@ async fn pump(
     let last_rx = AtomicU64::new(0); // ms since `epoch`
     let c2u = async {
         let mut stall = StallClock::new(now_unix());
-        while let Some(Ok(m)) = cstream.next().await {
+        loop {
+            // Woken without a message too: a page that waits for a picture may send nothing.
+            let next = tokio::time::timeout(PROBE_CHECK.min(t.starve_probe), cstream.next()).await;
+            if sh.probe_due() && usink.send(TMsg::text("REQUEST_KEYFRAME")).await.is_err() {
+                break;
+            }
+            let m = match next {
+                Err(_) => continue,
+                Ok(Some(Ok(m))) => m,
+                Ok(_) => break,
+            };
             last_rx.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
             if matches!(m, Message::Close(_)) {
                 break;

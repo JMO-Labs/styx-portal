@@ -30,6 +30,8 @@ pub struct GwRuntime {
     pub rtc_conns: u64,
     pub got_frame: bool,
     pub last_frame: f64,
+    /// When the engine was last asked for a frame a viewer waits for.
+    pub probed: f64,
     pub flushed: f64,
     /// Take-overs between closing the old sockets and counting the new one.
     pub handover: u64,
@@ -100,6 +102,23 @@ impl Shared {
             rt.got_frame = true;
             self.write_state_locked(&mut rt);
         }
+    }
+
+    /// Whether to ask the engine for a frame: a viewer has waited `starve_probe` for one, since
+    /// the wait began or the last ask. A still screen sends none, so input that changes nothing
+    /// on it looks like a hung stream; a working engine answers the ask, and the watchdog is left
+    /// the ones that do not.
+    pub fn probe_due(&self) -> bool {
+        let now = now_unix();
+        let mut rt = self.rt.lock().unwrap();
+        let waited = now - rt.state.starving_since.max(rt.probed);
+        let due = rt.ws_conns > 0
+            && !rt.got_frame
+            && waited >= self.cfg.timing.starve_probe.as_secs_f64();
+        if due {
+            rt.probed = now;
+        }
+        due
     }
 
     /// Tell the platform when the total connection count crosses zero.
