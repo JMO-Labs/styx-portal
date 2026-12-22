@@ -186,6 +186,9 @@ pub fn build_engine_spec(
         "--webcam-enabled=false|locked".into(),
         "--gamepad-enabled=false|locked".into(),
         "--video-10bit=false|locked".into(),
+        // The encoders take any size, and the display is made at the page's: a size rounded to 16
+        // is one no display has, which each layout pass then waits seconds for.
+        "--force-aligned-resolution=false|locked".into(),
         bitrate_arg(s),
         "--enable-sharing=false".into(),
         "--raw-pointer-motion=false".into(),
@@ -404,6 +407,7 @@ mod tests {
             "--enable-sharing=false",
             "--raw-pointer-motion=false",
             "--video-10bit=false|locked",
+            "--force-aligned-resolution=false|locked",
             "--printing-enabled=false|locked",
             "--microphone-enabled=false|locked",
             "--webcam-enabled=false|locked",

@@ -1,11 +1,12 @@
 //! The stream's screen on the Styx virtual display driver: one display at the controlling
 //! page's exact size, shown alone while privacy mode holds the physical screens dark.
 //!
-//! A display offers its own size scaled and turned a quarter (and the driver's stock sizes); the
-//! engine switches among those in place. Any other size gets a new display, made before the old
-//! one is removed so the desktop never falls back to a physical screen: add, show it alone,
-//! then remove the old. Dropping the screen closes the driver handle, and the driver removes
-//! the display.
+//! Every new size is set here, in place, whether or not the display already lists it as a mode:
+//! Windows is held to the size this module set, so the engine cannot switch modes itself. Where
+//! the in-place resize is refused the size gets a new display, made before the old one is
+//! removed so the desktop never falls back to a physical screen: add, show it alone, then
+//! remove the old. Dropping the screen closes the driver handle, and the driver removes the
+//! display.
 use crate::display::{Helper, size_path, target_path};
 use crate::styxvda::{Display, StyxVda};
 use std::time::{Duration, Instant};
@@ -34,29 +35,6 @@ const SPARES: usize = 7;
 
 /// Used before any page has reported its size.
 pub const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
-/// Scale factors the driver offers each display at (`mode_scale_factors` in the driver).
-const SCALES: [u32; 5] = [100, 50, 75, 125, 150];
-/// Sizes the driver offers every display (`s_DefaultModes`).
-const STOCK: [(u32, u32); 10] = [
-    (800, 600),
-    (1280, 720),
-    (1366, 768),
-    (1920, 1080),
-    (2560, 1440),
-    (2880, 1600),
-    (3664, 1920),
-    (3840, 2160),
-    (4128, 2208),
-    (7320, 3142),
-];
-
-/// Whether a display made at `made` offers `size` as a mode, so the engine can switch to it in
-/// place. A turned size is not offered: Windows reaches it only by rotating the output, which a
-/// plain mode set does not do, so a turned page gets (or reuses) a display made portrait.
-pub fn offers(made: (u32, u32), size: (u32, u32)) -> bool {
-    let (w, h) = made;
-    STOCK.contains(&size) || SCALES.iter().any(|f| size == (w * f / 100, h * f / 100))
-}
 
 pub struct Screen {
     /// None while a restarted driver is not back: the dead handle is closed so Windows can
@@ -108,16 +86,16 @@ impl Screen {
         (self.shown.width, self.shown.height)
     }
 
-    /// Give the stream `size`: nothing when the shown display offers it (the engine sets it in
-    /// place); else show a display that does (`true`): a spare kept from an earlier size, or a
-    /// new one. The display it replaces stays connected but dark: removing a display makes
+    /// Give the stream `size`: nothing when the shown display has it, else resize it in place;
+    /// where that is refused show a display of the size (`true`): a spare kept from an earlier
+    /// size, or a new one. The display it replaces stays connected but dark: removing a display makes
     /// Windows re-extend onto the physical screens for a moment, which the engine follows and
     /// the stream drops. Spares go when the screen is dropped (privacy end), or past [`SPARES`].
     pub fn resize(&mut self, size: (u32, u32), hz: u32) -> Result<bool, SwapError> {
         if !sane(size) {
             return Err(SwapError::Kept(format!("{size:?} is out of range")));
         }
-        if offers(self.size(), size) {
+        if self.size() == size {
             return Ok(false);
         }
         let t = std::time::Instant::now();
@@ -135,11 +113,7 @@ impl Screen {
             }
             Err(e) => tracing::info!("in-place resize refused ({e}); switching displays"),
         }
-        let next = match self
-            .spare
-            .iter()
-            .position(|d| offers((d.width, d.height), size))
-        {
+        let next = match self.spare.iter().position(|d| (d.width, d.height) == size) {
             Some(i) => self.spare.remove(i),
             None => self
                 .vda()
@@ -315,14 +289,14 @@ impl Screen {
 
     /// The `#display2` page asked for `size` (its periodic report included): extend the
     /// desktop onto a display of that size beside the stream's, kept dark when the page goes.
-    /// Nothing changes when the second screen already offers the size (the engine sets it in
-    /// place, or the driver resizes it); `true` when a display was made or switched for it.
+    /// Nothing is switched when the second screen has the size or is resized to it in place;
+    /// `true` when a display was made or switched for it.
     pub fn second_screen(&mut self, size: (u32, u32), hz: u32) -> Result<bool, String> {
         if !sane(size) {
             return Err(format!("{size:?} is out of range"));
         }
         if let Some((d, seen)) = self.second.as_mut()
-            && offers((d.width, d.height), size)
+            && (d.width, d.height) == size
         {
             *seen = Instant::now();
             return Ok(false);
@@ -340,11 +314,7 @@ impl Screen {
         }
         // A spare at the size, else the newest spare resized in place once shown (no display
         // arrives mid-stream, see `start`), else a new display.
-        let (next, resize) = match self
-            .spare
-            .iter()
-            .position(|d| offers((d.width, d.height), size))
-        {
+        let (next, resize) = match self.spare.iter().position(|d| (d.width, d.height) == size) {
             Some(i) => (self.spare.remove(i), false),
             None => match self.spare.pop() {
                 Some(d) => (d, true),
@@ -437,24 +407,4 @@ fn show(helper: &mut Helper, d: &Display, second: Option<&Display>) -> Result<()
     let bytes = serde_json::to_vec(&target).map_err(|e| e.to_string())?;
     styx_core::fsutil::write_atomic_private(&target_path(), &bytes).map_err(|e| e.to_string())?;
     helper.run("virtual-target")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_display_offers_its_scaled_and_turned_sizes_and_the_stock_ones() {
-        let made = (2532, 1170);
-        assert!(offers(made, (2532, 1170)));
-        assert!(
-            !offers(made, (1170, 2532)),
-            "turned: a display made portrait"
-        );
-        assert!(offers(made, (1266, 585)), "50%");
-        assert!(offers(made, (1899, 877)), "75%, integer division");
-        assert!(offers(made, (1920, 1080)), "stock");
-        assert!(!offers(made, (2466, 1278)));
-        assert!(!offers(made, (1170, 2531)));
-    }
 }

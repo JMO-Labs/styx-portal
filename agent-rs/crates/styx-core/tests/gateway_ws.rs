@@ -160,6 +160,26 @@ async fn starvation_state() {
 }
 
 #[tokio::test]
+async fn a_still_screen_is_asked_for_a_frame_not_left_starving() {
+    let (_e, g) = gw_with(|c| {
+        c.timing.stall_rearm = MS(50);
+        c.timing.starve_probe = MS(200);
+    })
+    .await;
+    let mut a = ws_connect(&g, "styx_vid=Q").await;
+    send_echo(&mut a, "bin:0").await; // video frame
+    wait_for("frame seen", || g.state()["stream_starving"] == false).await;
+    tokio::time::sleep(MS(100)).await;
+    // Input after a quiet spell that changes nothing on the screen: no frame follows it.
+    send_echo(&mut a, "kd,65").await;
+    wait_for("waiting", || g.state()["stream_starving"] == true).await;
+    wait_for("asked and answered", || {
+        g.state()["stream_starving"] == false
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn styx_params_not_forwarded() {
     let (e, g) = gw_with(|_| {}).await;
     let mut a = ws_connect(&g, "a=1&styx_vid=x").await;

@@ -19,6 +19,8 @@ pub struct Timing {
     pub ws_heartbeat: Duration,
     pub grace: Duration,
     pub stall_rearm: Duration,
+    /// How long a viewer waits for a frame before the engine is asked for one.
+    pub starve_probe: Duration,
     pub state_flush: Duration,
 }
 
@@ -30,6 +32,7 @@ impl Default for Timing {
             ws_heartbeat: Duration::from_secs(6),
             grace: Duration::from_secs(60),
             stall_rearm: Duration::from_secs(2),
+            starve_probe: Duration::from_secs(5),
             state_flush: Duration::from_secs(5),
         }
     }
@@ -184,6 +187,7 @@ mod tests {
                 t.ws_heartbeat,
                 t.grace,
                 t.stall_rearm,
+                t.starve_probe,
                 t.state_flush
             ),
             (
@@ -192,6 +196,7 @@ mod tests {
                 Duration::from_secs(6),
                 Duration::from_secs(60),
                 Duration::from_secs(2),
+                Duration::from_secs(5),
                 Duration::from_secs(5)
             )
         );

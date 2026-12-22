@@ -31,7 +31,7 @@ async fn ws_echo(mut s: WebSocket) {
         match m {
             Message::Text(t) => {
                 let t = t.to_string();
-                if t == "START_VIDEO" {
+                if t == "START_VIDEO" || t == "REQUEST_KEYFRAME" {
                     let _ = s.send(Message::Binary(vec![0, 1, 2, 3].into())).await;
                 } else if let Some(b) = t.strip_prefix("bin:") {
                     let byte = b.parse::<u8>().unwrap_or(0);
