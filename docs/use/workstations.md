@@ -8,7 +8,7 @@ A **workstation** is a physical (or virtual) Linux machine that an admin enrolle
 
 ![Workstation cards](../assets/screens/ui-workstations.png)
 
-1. On **Home**, find the workstation in **Desktops**. Tiles show a live preview and a status: **Online**, **Offline**, **Pending**, **Revoked**, or who is using it (**Connected (you)**, **In use by ...**).
+1. On **Home**, find the workstation in **Desktops**. Tiles show a live preview and a status: **Online**, **Offline**, **Pending**, **Revoked**, or who is using it (**Connected (you)**, **In use by ...**). A Windows workstation updates its preview only while somebody streams it (soon after the start, about once a minute, and as the page closes), and keeps the last picture afterwards.
 2. Click **Connect** on an online tile (**Resume** if you already have the seat). The stream opens at `/w/<name>/`, in a new tab or this tab as set by the **Opening** preference in the account menu. The **⋯** menu has **Details**.
 3. If you get a 401 you are not signed in; a 403 means you are not assigned to that workstation. Ask an admin.
 

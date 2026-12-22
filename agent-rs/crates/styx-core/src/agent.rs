@@ -279,6 +279,7 @@ impl Agent {
             return PassOutcome::Revoked;
         }
         favicon::sync(&self.client, &dir, &hb.icon_etag).await;
+        crate::thumb::upload(&self.client, &dir).await;
         if let Some(u) = &hb.update
             && !self.platform.updater_running()
         {

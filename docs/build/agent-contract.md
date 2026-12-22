@@ -67,7 +67,7 @@ Agent endpoints used (backend `routers/agent.py`, mounted at `/api/agent`):
 | `GET /api/agent/icon` | `favicon.sync` `favicon.py:42` | image bytes + ETag (§4.7) |
 | `GET /api/agent/update-manifest` | `agent_updater.main` `:146` | §9 |
 | `GET /api/enroll/<remote>` and `/api/enroll/script` | updater download / full upgrade | §9 |
-| `POST /api/agent/thumbnail` | seat_thumb (Linux seat only, `HOOK`) | JPEG only (`FFD8FF`), ≤ `ws_thumb.MAX_BYTES`, 204 |
+| `POST /api/agent/thumbnail` | seat_thumb (Linux seat, `HOOK`); `styx_core::thumb` after a heartbeat (Rust agent: the picture `/styx/thumb` kept) | JPEG only (`FFD8FF`), ≤ `ws_thumb.MAX_BYTES`, 204 |
 | `POST /api/agent/deregister` | `uninstall` `styx_agent.py:541` `{}` | deletes workstation; `{"ok":true}` |
 
 ### 2.2 TLS trust (`_ssl_context` `:19`)
@@ -247,6 +247,7 @@ constant-time compare over bytes (`hmac.compare_digest`). Any failure → `401`,
 | `/styx/activity` | POST | `WebRTCGateway.activity` | §5.7 beacon |
 | `/styx/refit` | POST | `WebRTCGateway.refit` | seat-only effect; always `204`/`400`/`403` |
 | `/styx/gamemode` | POST | `GameMode.handle` `gamemode.py:16` | body ≤ 4096 B read; `403 forbidden origin`; `{diag:{…}}` → log `gamemode diag: <json[:400]>` + `204`; `{active,w,h,dpr?}` with `0<w*dpr,h*dpr≤20000` (round) else `400 bad size`; `204`. Pin stored only for size logic (seat); log `gamemode on: seat pinned at WxH` / `off: seat released to WxH` |
+| `/styx/thumb` | POST | Rust gateway only (`misc::thumb`) | same origin rule as `/styx/gamemode`; body a JPEG (`FFD8FF`) ≤ 512 KiB, else `400`/`413`; `204`. Kept as `thumb.jpg` in the state directory until the agent sends it to the portal |
 | `/styx/viewport` | POST | Rust gateway only (`misc::viewport`); the Python agent answers 404 | same body/origin rules as `/styx/gamemode`; `{w,h}` physical px, `0<w,h≤20000` else `400 bad size`; `204`. Reports the page's `r,WxH` stream request to `Platform::viewport` (Windows keeps it as a Parsec custom mode) |
 | `/` | GET | `index` `:554` | §4.6 |
 | `/styx-favicon` | GET | `styx_favicon` `:585` | §4.7 |
@@ -441,6 +442,7 @@ Fallback when `</head>` is absent: shims 1–3 are **prepended** to the document
 | 7 | `<style id="styx-cursor">` | `gateway_html.py:257-271` | `seat_dir` set (GNOME seat; `HOOK`) | hides browser cursor on `video,canvas,#videoContainer,#overlayInput` and the z-index-999999 client cursor canvas |
 | 8 | touch scroll `<script>` | `:274-305` (`TOUCH_SCROLL_JS`) | always | patches `window.webrtcInput._twoFingerMove/_endFingerScroll` to send `sf,dx,dy` finger-scroll |
 | 9 | `styx-refit` (tagger) | `refit.py:30-44` (`RELOAD_JS`), `inject_reload :131` | `seat_dir` set | per-tab `styx_vid` (sessionStorage on reload/back-forward; new UUID otherwise), owner/sub-window tagging (`styx_owner`), wraps `Worker.prototype.postMessage` and `window.WebSocket` to append `styx_vid`/`styx_sub` to any URL containing `/api/websockets`; removes `socket_worker=false` from the page URL |
+| 10 | `styx-thumb` | `agent/shim_thumb.js` (Rust gateway only) | always | posts a JPEG of the page's picture (≤ 640 wide) to `styx/thumb`: once drawn (checked each 5 s), each minute while visible, and as the page hides or closes (under 64 KiB then, the keepalive limit). Not on `role=viewer` or `#displayN` pages, nor for a picture of one flat color |
 
 Related: hold page `refit.HOLD_HTML` (`refit.py:46-50`, seat only). All shim page→gateway URLs are **relative** (`styx/activity`, `styx/refit`, `styx/gamemode`, `styx-favicon`) so a `/w/<sub>/` portal prefix works.
 Rust recommendation: ship each JS string verbatim as `shims/<name>.js` (strip the Python `r"""…"""` wrapper and the `<script …>`/`</script>` tag text is part of the string — keep it) and keep the three `%`-templated shims (1–3) as templates with the same substitution rules.

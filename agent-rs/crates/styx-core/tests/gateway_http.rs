@@ -194,6 +194,32 @@ async fn v11_14_switch_writes_mode() {
 }
 
 #[tokio::test]
+async fn a_preview_is_kept_for_the_agent() {
+    let (_e, g) = gw().await;
+    let kept = g.dir.path().join("thumb.jpg");
+    let post = |body: Vec<u8>, origin: Option<&str>| {
+        let r = client()
+            .post(g.url("/styx/thumb"))
+            .basic_auth(USER, Some(PASS))
+            .body(body);
+        match origin {
+            Some(o) => r.header("origin", o),
+            None => r,
+        }
+        .send()
+    };
+    let jpeg = b"\xff\xd8\xffdata".to_vec();
+    assert_eq!(post(b"<svg/>".to_vec(), None).await.unwrap().status(), 400);
+    let other = post(jpeg.clone(), Some("https://evil.example")).await;
+    assert_eq!(other.unwrap().status(), 403);
+    let big = [jpeg.clone(), vec![0; 512 * 1024]].concat();
+    assert_eq!(post(big, None).await.unwrap().status(), 413);
+    assert!(!kept.exists());
+    assert_eq!(post(jpeg.clone(), None).await.unwrap().status(), 204);
+    assert_eq!(std::fs::read(&kept).unwrap(), jpeg);
+}
+
+#[tokio::test]
 async fn gamemode_reports_the_physical_size_to_the_platform() {
     let (_e, g) = gw().await;
     let post = |body: Value| {
