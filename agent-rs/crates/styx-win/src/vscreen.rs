@@ -238,22 +238,27 @@ impl Screen {
     /// A display the driver no longer holds means the driver restarted (a crash ends every
     /// display it had and voids the handle): open it again and show a fresh display at the
     /// shown size.
-    pub fn enforce(&mut self) -> Result<(), String> {
+    /// `Exposed` only where a closing second screen left the stream's display not shown alone;
+    /// every other failure is `Kept`, retried by the guard before it fails to locked.
+    pub fn enforce(&mut self) -> Result<(), SwapError> {
         if !self.driver_holds_shown() {
-            return self.rebuild();
+            return self.rebuild().map_err(SwapError::Kept);
         }
         if self
             .second
             .as_ref()
             .is_some_and(|(_, seen)| seen.elapsed() > SECOND_GONE)
         {
-            return self.close_second().map_err(|e| format!("{e:?}"));
+            return self.close_second();
         }
-        self.helper.run("virtual-target").or_else(|first| {
-            tracing::warn!("display guard: {first}; restarting the helper");
-            self.helper = Helper::start()?;
-            self.helper.run("virtual-target")
-        })
+        self.helper
+            .run("virtual-target")
+            .or_else(|first| {
+                tracing::warn!("display guard: {first}; restarting the helper");
+                self.helper = Helper::start()?;
+                self.helper.run("virtual-target")
+            })
+            .map_err(SwapError::Kept)
     }
 
     fn driver_holds_shown(&self) -> bool {

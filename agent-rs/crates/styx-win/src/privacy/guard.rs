@@ -1,5 +1,6 @@
 //! The display guard: keeps the stream's display the only active one while privacy mode holds.
 use super::{Privacy, run_helper};
+use crate::vscreen::SwapError;
 use std::time::{Duration, Instant};
 
 impl Privacy {
@@ -36,12 +37,20 @@ impl Privacy {
                     // The Parsec fallback has no handle to poll: its helper re-applies the layout
                     // only when it drifted. ponytail: one helper process a second, a persistent
                     // helper like the Styx path's if this fallback ever matters.
-                    (None, Some(op)) if tick % 4 == 0 => run_helper(op),
+                    (None, Some(op)) if tick % 4 == 0 => run_helper(op).map_err(SwapError::Kept),
                     _ => continue,
                 };
                 match r {
                     Ok(()) => failures = 0,
-                    Err(e) => {
+                    // Known to show the physical screens: no retries first.
+                    Err(SwapError::Exposed(e)) => {
+                        failures = 3;
+                        Self::fail(&mut st, "keep the physical screens dark", e);
+                        if let Err(l) = (me.ops.lock)() {
+                            tracing::error!("privacy mode: cannot lock: {l}");
+                        }
+                    }
+                    Err(SwapError::Kept(e)) => {
                         failures += 1;
                         Self::fail(&mut st, "keep the virtual display alone", e);
                         // The session may be on the physical screens: lock it, once.
