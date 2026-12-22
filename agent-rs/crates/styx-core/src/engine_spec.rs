@@ -11,7 +11,9 @@ pub const OVERRIDE_FILE: &str = "stream-override.json";
 /// probed hardware list; an unavailable codec is ignored.
 pub fn encoder_order(pref: Option<&str>, hw: &[String]) -> Vec<String> {
     let mut order: Vec<String> = hw.to_vec();
-    order.push("h264enc".into());
+    if !order.iter().any(|e| e == "h264enc") {
+        order.push("h264enc".into());
+    }
     let want = match pref.map(str::to_lowercase).as_deref() {
         Some("av1") => "av1enc",
         Some("hevc") => "h265enc",
@@ -272,6 +274,11 @@ mod tests {
             ["av1enc", "h265enc", "h264enc"]
         );
         assert_eq!(encoder_order(None, &hw()), ["av1enc", "h265enc", "h264enc"]);
+    }
+    #[test]
+    fn h264_is_listed_once() {
+        let hw = ["av1enc", "h264enc"].map(String::from);
+        assert_eq!(encoder_order(None, &hw), ["av1enc", "h264enc"]);
     }
     #[test]
     fn v11_4_hevc() {
