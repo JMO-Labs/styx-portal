@@ -70,6 +70,12 @@ pub async fn thumb(sh: &Shared, req: axum::extract::Request) -> Response {
     if !origin_ok(req.headers()) {
         return text(403, "forbidden origin");
     }
+    let owner = req
+        .headers()
+        .get(crate::thumb::OWNER_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     let (_, vid) = super::viewers::split_vid(req.uri().query().unwrap_or(""), "");
     let now = crate::fsutil::now_unix();
     if !sh.rt.lock().unwrap().viewers.controls(&vid, now, 5.0) {
@@ -82,7 +88,7 @@ pub async fn thumb(sh: &Shared, req: axum::extract::Request) -> Response {
         return text(413, "thumbnail too large");
     };
     let dir = sh.cfg.state_path.with_file_name("");
-    if crate::thumb::store(&dir, &body.to_bytes()) {
+    if crate::thumb::store(&dir, &owner, &body.to_bytes()) {
         empty(204)
     } else {
         text(400, "not a JPEG")

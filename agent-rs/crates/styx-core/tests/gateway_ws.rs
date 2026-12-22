@@ -312,6 +312,7 @@ async fn a_preview_is_taken_from_the_controllers_page_alone() {
         let r = client()
             .post(g.url(&format!("/styx/thumb?styx_vid={vid}")))
             .basic_auth(USER, Some(PASS))
+            .header("x-styx-uid", "user-1")
             .body(body.to_vec());
         let r = match origin {
             Some(o) => r.header("origin", o),
@@ -331,7 +332,7 @@ async fn a_preview_is_taken_from_the_controllers_page_alone() {
     assert_eq!(post("A", &big, None).await, 413);
     assert!(!kept.exists());
     assert_eq!(post("A", jpeg, None).await, 204);
-    assert_eq!(std::fs::read(&kept).unwrap(), jpeg);
+    assert_eq!(std::fs::read(&kept).unwrap(), b"user-1\n\xff\xd8\xffdata");
     drop(a);
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(post("A", jpeg, None).await, 204, "as its page closes");

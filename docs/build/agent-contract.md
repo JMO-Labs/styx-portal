@@ -247,7 +247,7 @@ constant-time compare over bytes (`hmac.compare_digest`). Any failure → `401`,
 | `/styx/activity` | POST | `WebRTCGateway.activity` | §5.7 beacon |
 | `/styx/refit` | POST | `WebRTCGateway.refit` | seat-only effect; always `204`/`400`/`403` |
 | `/styx/gamemode` | POST | `GameMode.handle` `gamemode.py:16` | body ≤ 4096 B read; `403 forbidden origin`; `{diag:{…}}` → log `gamemode diag: <json[:400]>` + `204`; `{active,w,h,dpr?}` with `0<w*dpr,h*dpr≤20000` (round) else `400 bad size`; `204`. Pin stored only for size logic (seat); log `gamemode on: seat pinned at WxH` / `off: seat released to WxH` |
-| `/styx/thumb` | POST | Rust gateway only (`misc::thumb`) | same origin rule as `/styx/gamemode`; `?styx_vid=` of the page in control, or in control until 5 s ago with nobody since, else `403`; body a JPEG (`FFD8FF`) ≤ 512 KiB, else `400`/`413`; `204`. Kept as `thumb.jpg` in the state directory until the agent sends it to the portal |
+| `/styx/thumb` | POST | Rust gateway only (`misc::thumb`) | same origin rule as `/styx/gamemode`; `?styx_vid=` of the page in control, or in control until 5 s ago with nobody since, else `403`; body a JPEG (`FFD8FF`) ≤ 512 KiB, else `400`/`413`; `204`. Kept with the portal's `X-Styx-Uid` (whose stream it is) as `thumb.jpg` in the state directory until the agent sends both to the portal |
 | `/styx/viewport` | POST | Rust gateway only (`misc::viewport`); the Python agent answers 404 | same body/origin rules as `/styx/gamemode`; `{w,h}` physical px, `0<w,h≤20000` else `400 bad size`; `204`. Reports the page's `r,WxH` stream request to `Platform::viewport` (Windows keeps it as a Parsec custom mode) |
 | `/` | GET | `index` `:554` | §4.6 |
 | `/styx-favicon` | GET | `styx_favicon` `:585` | §4.7 |

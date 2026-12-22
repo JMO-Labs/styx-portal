@@ -270,12 +270,11 @@ async def auth_check(ws_id: str, request: Request,
         ws.occupied_at = datetime.now(timezone.utc)
         session.add(ws)
         await session.commit()
-    elif uri.partition("?")[0].endswith("/styx/thumb"):
-        # The streaming page's own picture (Windows): only the seat's user may set it.
-        if ws.active_connections > 0 and ws.occupied_by not in (None, user.id):
-            return no_access(request, "Workstation in use")
-        ws_thumb.claim(ws.id, user.id)
     headers = clean_cookie_header(request)
+    if uri.partition("?")[0].endswith("/styx/thumb"):
+        # The gateway keeps whose picture it took (Windows) and the agent sends that back with it.
+        # Traefik drops a browser's own header of this name (authResponseHeaders).
+        headers = {**headers, ws_thumb.OWNER_HEADER: user.id}
     if ws.selkies_password_enc:
         # Traefik copies this onto the upstream request (authResponseHeaders)
         creds = base64.b64encode(

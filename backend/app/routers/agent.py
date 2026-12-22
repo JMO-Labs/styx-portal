@@ -179,7 +179,10 @@ async def thumbnail(request: Request, ws: Workstation = Depends(get_agent_workst
     data = bytes(data)
     if data[:3] != b"\xff\xd8\xff":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Not a JPEG")
-    ws_thumb.write(ws.id, data)
+    owner = request.headers.get(ws_thumb.OWNER_HEADER)
+    if owner is None and ws.platform == "windows":
+        owner = ""      # streamed past the portal: nobody's, so admins only
+    ws_thumb.write(ws.id, data, owner)
     return Response(status_code=204)
 
 

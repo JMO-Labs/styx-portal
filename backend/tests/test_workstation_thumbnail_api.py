@@ -101,19 +101,24 @@ async def test_hidden_while_someone_else_is_connected(member_client, session, _c
 
 
 @pytest.mark.asyncio
-async def test_a_kept_picture_stays_its_users(member_client, session, _cache):
+async def test_a_kept_picture_stays_its_users(client, member_client, session, _cache):
     """After a Windows stream ends its last picture is only that user's (and admins')."""
-    ws = await _ws(session, all_users=True)
+    ws = await _ws(session, all_users=True, platform="windows")
     member = (await session.exec(select(User).where(User.username == "member"))).first()
-    url, f = f"/api/workstations/{ws.id}/thumbnail", _cache / f"ws-{ws.id}.jpg"
-    ws_thumb.claim(ws.id, ws.created_by)
-    f.write_bytes(JPG)
-    assert (await member_client.get(url)).status_code == 404
-    ws_thumb.claim(ws.id, member.id)      # the member streams next: the old one is gone at once
-    assert not f.exists()
-    f.write_bytes(JPG)
-    ws_thumb.claim(ws.id, member.id)
-    assert (await member_client.get(url)).status_code == 200
+    url = f"/api/workstations/{ws.id}/thumbnail"
+
+    async def seen(**owner):
+        up = await client.post("/api/agent/thumbnail", content=JPG, headers={**H, **owner})
+        assert up.status_code == 204
+        return (await member_client.get(url)).status_code
+    assert await seen(**{"X-Styx-Uid": ws.created_by}) == 404
+    assert await seen(**{"X-Styx-Uid": member.id}) == 200
+    assert await seen() == 404            # streamed past the portal: nobody's
+    ws.platform = "linux"
+    session.add(ws)
+    await session.commit()
+    assert await seen() == 200            # the agent's own capture of the seat
+    assert not list(_cache.glob("*.owner"))
 
 
 @pytest.mark.asyncio
