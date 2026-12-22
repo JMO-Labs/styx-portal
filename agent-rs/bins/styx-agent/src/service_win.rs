@@ -165,6 +165,18 @@ fn run_agent(
         agent_version: VERSION,
         timing: LoopTiming::default(),
     };
+    // Said the moment a stop is asked for: a service still "running" two seconds after its stop
+    // is reported as failed, by PowerShell among others, however soon it then ends.
+    let (h, asked) = (*handle, stop.clone());
+    rt.spawn(async move {
+        asked.cancelled().await;
+        let _ = h.set_service_status(status(
+            ServiceState::StopPending,
+            ServiceControlAccept::empty(),
+            0,
+            15,
+        ));
+    });
     let result = rt.block_on(styx_core::agent_run::run(platform, opts, stop.clone()));
     let _ = handle.set_service_status(status(
         ServiceState::StopPending,
