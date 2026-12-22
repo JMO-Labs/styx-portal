@@ -178,12 +178,22 @@ impl Privacy {
         }
     }
 
-    /// The second-screen page closed: its display goes dark at once.
+    /// The second-screen page closed: its display goes dark at once. Fails to locked, as
+    /// [`Self::viewport`] does, where the physical screens may show the session.
     pub fn second_screen_closed(&self) {
-        if let Some(screen) = self.state().screen.as_mut()
-            && let Err(e) = screen.close_second()
-        {
-            tracing::warn!("second screen did not close: {e}");
+        let mut st = self.state();
+        let Some(screen) = st.screen.as_mut() else {
+            return;
+        };
+        match screen.close_second() {
+            Ok(()) => {}
+            Err(SwapError::Kept(e)) => tracing::warn!("second screen did not close: {e}"),
+            Err(SwapError::Exposed(e)) => {
+                Self::fail(&mut st, "keep the physical screens dark", &e);
+                if let Err(l) = (self.ops.lock)() {
+                    tracing::error!("privacy mode: cannot lock after a failed swap: {l}");
+                }
+            }
         }
     }
 

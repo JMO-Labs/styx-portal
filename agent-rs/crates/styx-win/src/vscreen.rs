@@ -247,7 +247,7 @@ impl Screen {
             .as_ref()
             .is_some_and(|(_, seen)| seen.elapsed() > SECOND_GONE)
         {
-            return self.close_second();
+            return self.close_second().map_err(|e| format!("{e:?}"));
         }
         self.helper.run("virtual-target").or_else(|first| {
             tracing::warn!("display guard: {first}; restarting the helper");
@@ -367,18 +367,26 @@ impl Screen {
     }
 
     /// The second screen's page is gone: its display goes dark and waits as a spare.
-    pub fn close_second(&mut self) -> Result<(), String> {
+    /// `Exposed` when the stream's display could not be shown alone again, so the layout
+    /// Windows falls back to may light the physical screens.
+    pub fn close_second(&mut self) -> Result<(), SwapError> {
         let Some((d, _)) = self.second.take() else {
             return Ok(());
         };
         self.spare.push(d);
         tracing::info!("second screen closed");
-        show(&mut self.helper, &self.shown, None)?;
+        show(&mut self.helper, &self.shown, None)
+            .or_else(|first| {
+                tracing::warn!("show alone failed ({first}); restarting the helper");
+                self.helper = Helper::start()?;
+                show(&mut self.helper, &self.shown, None)
+            })
+            .map_err(SwapError::Exposed)?;
         // Its windows would stay where no display is (`gather`).
         if let Err(e) = self.helper.run("gather") {
             tracing::warn!("windows of the second screen: {e}");
         }
-        self.evict().map_err(|e| format!("{e:?}"))
+        self.evict()
     }
 }
 

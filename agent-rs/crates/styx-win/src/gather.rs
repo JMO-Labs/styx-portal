@@ -8,13 +8,15 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowRect, IsIconic,
-    IsWindowVisible, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WS_EX_TOOLWINDOW,
+    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowRect, IsHungAppWindow,
+    IsIconic, IsWindowVisible, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
 
 /// Move every visible top-level window whose center no active display covers onto the primary
-/// display's work area, centered and shrunk to fit. Returns how many moved.
+/// display's work area, centered and shrunk to fit. Returns how many were asked to move; hung
+/// windows are left where they are.
 pub fn gather() -> Result<usize, String> {
     let mut all: Vec<HWND> = Vec::new();
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
@@ -40,6 +42,7 @@ pub fn gather() -> Result<usize, String> {
         let skip = unsafe {
             !IsWindowVisible(h).as_bool()
                 || IsIconic(h).as_bool()
+                || IsHungAppWindow(h).as_bool()
                 || GetWindow(h, GW_OWNER).is_ok()
                 || GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0
         };
@@ -57,8 +60,11 @@ pub fn gather() -> Result<usize, String> {
             continue;
         }
         let (x, y, w, ht) = place(r, mi.rcWork);
+        // Posted to the window's own thread, never waited on: the helper answers the agent
+        // while it holds the privacy state, so no application may hold it.
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
         // SAFETY: moves a window we enumerated; a failure (a window that refuses) is skipped.
-        if unsafe { SetWindowPos(h, None, x, y, w, ht, SWP_NOZORDER | SWP_NOACTIVATE) }.is_ok() {
+        if unsafe { SetWindowPos(h, None, x, y, w, ht, flags) }.is_ok() {
             moved += 1;
         }
     }
