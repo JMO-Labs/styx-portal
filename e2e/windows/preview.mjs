@@ -22,9 +22,9 @@ for (const m of ['websockets', 'webrtc']) {
     await c.addInitScript(() => {
       const real = window.fetch, note = (x) => localStorage.setItem('posts', JSON.stringify([...JSON.parse(localStorage.getItem('posts') || '[]'), x]));
       window.fetch = (u, o) => {
-        if (u === 'styx/thumb') note({ bytes: o.body.length, jpeg: o.body[0] === 0xff && o.body[1] === 0xd8, keepalive: o.keepalive });
+        if (/^styx\/thumb\?/.test(u)) note({ bytes: o.body.length, jpeg: o.body[0] === 0xff && o.body[1] === 0xd8, keepalive: o.keepalive });
         const r = real(u, o);
-        if (u === 'styx/thumb') r.then((x) => localStorage.setItem('status', x.status), () => {});
+        if (/^styx\/thumb\?/.test(u)) r.then((x) => localStorage.setItem('status', x.status), () => {});
         return r;
       };
     });

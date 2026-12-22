@@ -15,7 +15,7 @@ if(flat)return null;
 // A page being left may send 64 KiB at most (a keepalive body): a detailed picture is sent coarser.
 var q=.7,s;do{s=atob(c.toDataURL('image/jpeg',q).split(',')[1]);q-=.2}while(leaving&&s.length>=FITS&&q>0);var b=new Uint8Array(s.length);for(var j=0;j<s.length;j++)b[j]=s.charCodeAt(j);return b}
 function send(leaving){try{if(Date.now()-last<LEAST||(!leaving&&document.visibilityState!=='visible'))return false;var b=shot(leaving);if(!b)return false;last=Date.now();
-fetch('styx/thumb',{method:'POST',headers:{'Content-Type':'image/jpeg'},credentials:'same-origin',keepalive:b.length<FITS,body:b}).catch(function(){});return true}catch(e){return false}}
+var v='';try{v=sessionStorage.getItem('styx_owner')||''}catch(e){}fetch('styx/thumb?styx_vid='+encodeURIComponent(v),{method:'POST',headers:{'Content-Type':'image/jpeg'},credentials:'same-origin',keepalive:b.length<FITS,body:b}).catch(function(){});return true}catch(e){return false}}
 var first=setInterval(function(){if(send(false))clearInterval(first)},5000);
 setInterval(function(){send(false)},60000);
 addEventListener('pagehide',function(){send(true)});

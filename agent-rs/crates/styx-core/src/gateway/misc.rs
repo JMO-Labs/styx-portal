@@ -64,10 +64,16 @@ pub async fn gamemode(sh: &Shared, req: axum::extract::Request) -> Response {
 }
 
 /// `POST /styx/thumb`: the page's small JPEG of its stream, kept beside the state file for the
-/// agent to send to the portal ([`crate::thumb`]).
+/// agent to send to the portal ([`crate::thumb`]). Taken from the controller's page alone, by its
+/// `styx_vid`.
 pub async fn thumb(sh: &Shared, req: axum::extract::Request) -> Response {
     if !origin_ok(req.headers()) {
         return text(403, "forbidden origin");
+    }
+    let (_, vid) = super::viewers::split_vid(req.uri().query().unwrap_or(""), "");
+    let now = crate::fsutil::now_unix();
+    if !sh.rt.lock().unwrap().viewers.controls(&vid, now, 5.0) {
+        return text(403, "not the controller");
     }
     let Ok(body) = http_body_util::Limited::new(req.into_body(), crate::thumb::MAX_BYTES)
         .collect()

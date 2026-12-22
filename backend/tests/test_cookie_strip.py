@@ -123,6 +123,33 @@ async def test_workstation_auth_check_returns_clean_cookie(anon, session):
     assert r.headers["cookie"] == "x=1"
 
 
+@pytest.mark.asyncio
+async def test_workstation_auth_check_claims_a_preview_for_the_seats_user(
+        anon, session, tmp_path, monkeypatch):
+    from app.services import ws_thumb
+    monkeypatch.setattr(ws_thumb._settings, "SCREENSHOT_CACHE_DIR", str(tmp_path))
+    tok = await _proxy_token(session, anon)
+    uid = (await session.exec(select(User))).first().id
+    ws = Workstation(id="w1", name="desk", hostname="desk", subdomain="desk", lan_ip="10.0.0.5",
+                     port=8443, all_users=True, created_by=uid, active_connections=1,
+                     occupied_by="somebody-else")
+    session.add(ws)
+    await session.commit()
+
+    async def check(uri):
+        return (await anon.get("/internal/workstations/w1/auth-check",
+                               headers=_hdr(f"styx_proxy={tok}", uri=uri))).status_code
+    assert await check("/w/desk/styx/thumb?styx_vid=v") == 403
+    assert ws_thumb.owner("w1") is None
+    ws.occupied_by = uid
+    session.add(ws)
+    await session.commit()
+    assert await check("/w/desk/?next=/styx/thumb") == 200
+    assert ws_thumb.owner("w1") is None
+    assert await check("/w/desk/styx/thumb?styx_vid=v") == 200
+    assert ws_thumb.owner("w1") == uid
+
+
 # --- routes ---
 
 def _all_cfg():

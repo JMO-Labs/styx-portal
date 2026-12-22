@@ -302,3 +302,43 @@ async fn takeover_never_closes_a_viewer_and_rapid_repeat_is_refused() {
     );
     send_echo(&mut b, "kd,2").await;
 }
+
+#[tokio::test]
+async fn a_preview_is_taken_from_the_controllers_page_alone() {
+    let e = fake_engine().await;
+    let g = start_gw(e.addr.port(), None, |_| {}).await;
+    let kept = g.dir.path().join("thumb.jpg");
+    let post = async |vid: &str, body: &[u8], origin: Option<&str>| {
+        let r = client()
+            .post(g.url(&format!("/styx/thumb?styx_vid={vid}")))
+            .basic_auth(USER, Some(PASS))
+            .body(body.to_vec());
+        let r = match origin {
+            Some(o) => r.header("origin", o),
+            None => r,
+        };
+        r.send().await.unwrap().status().as_u16()
+    };
+    let jpeg = b"\xff\xd8\xffdata";
+    assert_eq!(post("A", jpeg, None).await, 403, "nobody streams");
+    let a = ws_connect(&g, "styx_vid=A").await;
+    let _v = ws_connect(&g, "styx_vid=V&role=viewer").await;
+    assert_eq!(post("V", jpeg, None).await, 403, "a watcher");
+    assert_eq!(post("", jpeg, None).await, 403, "no page named");
+    assert_eq!(post("A", jpeg, Some("https://evil.example")).await, 403);
+    assert_eq!(post("A", b"<svg/>", None).await, 400);
+    let big = [jpeg.as_slice(), &[0; 512 * 1024]].concat();
+    assert_eq!(post("A", &big, None).await, 413);
+    assert!(!kept.exists());
+    assert_eq!(post("A", jpeg, None).await, 204);
+    assert_eq!(std::fs::read(&kept).unwrap(), jpeg);
+    drop(a);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(post("A", jpeg, None).await, 204, "as its page closes");
+    let _b = ws_connect(&g, "styx_vid=B").await;
+    assert_eq!(
+        post("A", jpeg, None).await,
+        403,
+        "somebody else controls it"
+    );
+}

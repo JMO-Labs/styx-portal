@@ -163,6 +163,21 @@ impl Viewers {
             .is_some_and(|r| !r.socks.is_empty() && !r.shared)
     }
 
+    /// Whether `vid` controls the stream, or did until less than `grace` seconds ago with nobody
+    /// controlling it since: a page closing.
+    pub fn controls(&self, vid: &str, now: f64, grace: f64) -> bool {
+        let alone = || {
+            !self
+                .by_vid
+                .values()
+                .any(|r| !r.socks.is_empty() && !r.shared)
+        };
+        self.has_live_owner(vid)
+            || self.by_vid.get(vid).is_some_and(|r| {
+                !r.shared && r.left_at.is_some_and(|l| now - l <= grace) && alone()
+            })
+    }
+
     /// First-open time of this vid's session; kept while it has sockets or left less
     /// than `grace` seconds ago, otherwise a new session starts now. Call after `attach`.
     pub fn session_start(&mut self, vid: &str, now: f64, grace: f64) -> f64 {
