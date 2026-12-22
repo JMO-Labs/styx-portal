@@ -544,3 +544,24 @@ def test_missing_environ_is_skipped_when_runtime_given(tmp_path):
     proc = _make_proc(tmp_path, {100: (_SEAT_SHELL, 1), 101: (_XWL, 100)})
     assert seat_gnome.seat_xwayland("wayland-70", proc, "/run/user/1") is None
     assert seat_gnome.seat_xwayland("wayland-70", proc) is not None
+
+
+def test_a_host_out_of_memory_is_not_the_xwayland_deadlock(tmp_path, monkeypatch):
+    # A build filled minis' RAM: GNOME stopped answering for 15 s and X11 apps were off for good.
+    psi = tmp_path / "memory"
+    psi.write_text("some avg10=9.00 avg60=31.20 avg300=6.40 total=1\n"
+                   "full avg10=9.00 avg60=30.10 avg300=6.09 total=1\n")
+    assert seat_gnome.memory_starved(str(psi))
+    psi.write_text("some avg10=0.00 avg60=9.00 avg300=6.40 total=1\n"
+                   "full avg10=0.00 avg60=0.10 avg300=6.09 total=1\n")
+    assert not seat_gnome.memory_starved(str(psi))
+    assert not seat_gnome.memory_starved(str(tmp_path / "absent"))
+
+    seat = _seat_with_version(tmp_path, monkeypatch)
+    seat.start(1920, 1080)
+    monkeypatch.setattr(seat, "alive", lambda: True)
+    monkeypatch.setattr(seat, "_shell_answers", lambda: False)
+    monkeypatch.setattr(seat_gnome, "memory_starved", lambda: True)
+    for _ in range(seat_gnome.STRIKES * 3):
+        assert not seat.healthy()
+    assert not seat.fell_back and not (tmp_path / "seat-no-x11").exists()
