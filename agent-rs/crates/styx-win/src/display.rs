@@ -170,21 +170,37 @@ fn keep_awake() {
 
 /// Join the desktop that currently receives input. On the lock screen / UAC prompt that is
 /// Winlogon, and display-config calls from the user's (inactive) desktop fail with access
-/// denied. Best effort: on failure the ops run on the default desktop as before.
+/// denied. Best effort: on failure the ops run on the thread's present desktop.
+///
+/// The helper of a stream does this several times a second, so the desktop it leaves is closed.
 fn join_input_desktop() {
     use windows::Win32::System::StationsAndDesktops::{
-        DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, OpenInputDesktop, SetThreadDesktop,
+        CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, GetThreadDesktop,
+        OpenInputDesktop, SetThreadDesktop,
     };
-    // SAFETY: GENERIC_ALL (0x10000000) as a plain access mask; the handle lives for the process.
-    if let Ok(desk) = unsafe {
-        OpenInputDesktop(
-            DESKTOP_CONTROL_FLAGS(0),
-            false,
-            DESKTOP_ACCESS_FLAGS(0x1000_0000),
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    // SAFETY: names this thread only; GENERIC_ALL (0x10000000) is a plain access mask.
+    let (before, desk) = unsafe {
+        (
+            GetThreadDesktop(GetCurrentThreadId()),
+            OpenInputDesktop(
+                DESKTOP_CONTROL_FLAGS(0),
+                false,
+                DESKTOP_ACCESS_FLAGS(0x1000_0000),
+            ),
         )
-    } {
-        // SAFETY: `desk` is a live desktop handle and this thread owns no windows or hooks.
-        let _ = unsafe { SetThreadDesktop(desk) };
+    };
+    let Ok(desk) = desk else { return };
+    // SAFETY: `desk` is a live desktop handle and this thread owns no windows or hooks. Windows
+    // refuses to close the desktop the process started on, or one a thread is on.
+    unsafe {
+        let unused = match SetThreadDesktop(desk) {
+            Ok(()) => before.ok(),
+            Err(_) => Some(desk),
+        };
+        if let Some(d) = unused {
+            let _ = CloseDesktop(d);
+        }
     }
 }
 
@@ -308,5 +324,29 @@ fn gather() {
         Ok(0) => {}
         Ok(n) => eprintln!("{n} windows brought back from a dark display"),
         Err(e) => eprintln!("cannot bring back windows: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "needs the console desktop"]
+    fn joining_the_desktop_again_and_again_keeps_no_handles() {
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+        let count = || {
+            let mut n = 0;
+            // SAFETY: valid out pointer; the pseudo handle needs no close.
+            unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut n) }.unwrap();
+            n
+        };
+        super::join_input_desktop();
+        let before = count();
+        (0..500).for_each(|_| super::join_input_desktop());
+        // Other tests of this process open some of their own meanwhile.
+        assert!(
+            count() < before + 250,
+            "{before} handles became {}",
+            count()
+        );
     }
 }
