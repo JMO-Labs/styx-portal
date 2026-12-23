@@ -1,8 +1,8 @@
-From 67383eac365e980fdf6ad962d0bb0fee91e44290 Mon Sep 17 00:00:00 2001
+From 93e2b566380524ddf846d8a3a2836e01a3458a2b Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Wed, 23 Dec 2026 15:55:49 -0500
-Subject: [PATCH] feat(windows): two-pass NVENC with declared color and no
- reordering
+Subject: [PATCH 55/55] feat(windows): two-pass NVENC with declared color and
+ no reordering
 
 ---
  crates/pixelflux/src/encoders/nvenc.rs |  2 +-
