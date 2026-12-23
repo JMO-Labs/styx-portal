@@ -1,4 +1,4 @@
-From 0fbb80cca178e37bd8c3f7ee8facf575e5790b2d Mon Sep 17 00:00:00 2001
+From ccfb3af192d592ff3a1a8f7948b61ab98e983b76 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Tue, 22 Dec 2026 19:29:29 -0500
 Subject: [PATCH 45/45] perf(windows): run capture and input ahead of a game
@@ -58,7 +58,7 @@ index 7198d2c..b4edada 100644
  
  /// Forward a live rate change to the shared Wayland backend (no-op if none is running).
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index 249f69a..ff4500a 100644
+index 5891e82..db43e3a 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
 @@ -101,6 +101,7 @@ mod dda;
@@ -105,7 +105,7 @@ index 249f69a..ff4500a 100644
      let begun = std::time::Instant::now();
      let factory: IDXGIFactory1 =
          unsafe { CreateDXGIFactory1() }.map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
-@@ -1668,7 +1680,16 @@ where
+@@ -1669,7 +1681,16 @@ where
                          dda_pending = false;
                      }
                  }
@@ -123,7 +123,7 @@ index 249f69a..ff4500a 100644
                  let outcome = match dda {
                      Some(active) => active.next(context, wait, live.capture_cursor)?,
                      None => dda::DdaFrame::Lost,
-@@ -1780,11 +1801,8 @@ where
+@@ -1781,11 +1802,8 @@ where
          // A cap is a frame-admission budget, not an encoder average: WGC keeps the newest
          // surface, so an early one is released rather than backing up old content behind it.
          // Duplication keeps its newest picture in the copy texture and sends it once due.
@@ -137,7 +137,7 @@ index 249f69a..ff4500a 100644
              drop(wgc_frame.take());
              thread::sleep(IDLE_POLL);
              continue;
-@@ -1839,12 +1857,7 @@ where
+@@ -1840,12 +1858,7 @@ where
          frames_coded += 1;
          crate::screen_change::global().note_change(settings.display_id, None);
          on_frame(stripes);

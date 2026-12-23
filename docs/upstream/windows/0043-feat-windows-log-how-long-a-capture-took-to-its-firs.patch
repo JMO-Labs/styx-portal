@@ -1,15 +1,15 @@
-From 46352fad514ba1e04005a96c1fd5a03bbd3a28a9 Mon Sep 17 00:00:00 2001
+From 2f35605b8b8ee6846ed7da91b8da3771ede749e0 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Tue, 22 Dec 2026 19:11:35 -0500
-Subject: [PATCH] feat(windows): log how long a capture took to its first
+Subject: [PATCH 43/45] feat(windows): log how long a capture took to its first
  picture
 
 ---
- crates/pixelflux/src/windows/mod.rs | 12 ++++++++++++
- 1 file changed, 12 insertions(+)
+ crates/pixelflux/src/windows/mod.rs | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
 
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index d683c6e..249f69a 100644
+index d683c6e..5891e82 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
 @@ -1516,6 +1516,7 @@ where
@@ -36,11 +36,19 @@ index d683c6e..249f69a 100644
      let mut software_encoder = matches!(encoder, CaptureEncoder::Software(_));
      crate::report::zero_copy_available(nvenc_capable);
      record_encoder_path(&settings, software_encoder, &adapter_desc);
-@@ -1823,6 +1826,15 @@ where
+@@ -1601,6 +1604,7 @@ where
+     // natural keyframe.
+     let mut frame_id: i32 = 0;
+     let mut first = true;
++    let mut first_picture_due = true;
+     let mut logged_pool_error = false;
+     let mut frames_coded: u64 = 0;
+     let mut report_window = std::time::Instant::now();
+@@ -1823,6 +1827,15 @@ where
          if stripes.is_empty() {
              continue;
          }
-+        if first {
++        if std::mem::take(&mut first_picture_due) {
 +            println!(
 +                "[Windows] First picture {} ms after the start: source {} ms, encoder {} ms, picture {} ms",
 +                begun.elapsed().as_millis(),
