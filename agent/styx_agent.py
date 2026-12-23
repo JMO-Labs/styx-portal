@@ -41,7 +41,7 @@ import seat_gnome  # noqa: E402
 import seat_labwc  # noqa: E402
 from portal_api import api, check_pin  # noqa: E402
 from health import (  # noqa: E402
-    active_connections, host_tuning_checks, idle_seconds, transport, turn_bytes,
+    active_connections, host_tuning_checks, idle_seconds, resource_use, transport, turn_bytes,
     rollback, seat_advisories, stream_starving_seconds)
 from health import gw_state_path  # noqa: E402, F401
 from seat_gnome import Escalation, pick_seat_shell  # noqa: E402
@@ -75,6 +75,7 @@ def health_payload(cfg: dict, selkies_alive: bool, gateway_alive: bool,
         "degraded": degraded,
         "seat_x11": seat_x11,
         "update": agent_update.report(),
+        **resource_use(),
     }
 
 

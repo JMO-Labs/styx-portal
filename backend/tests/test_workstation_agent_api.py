@@ -177,3 +177,23 @@ async def test_heartbeat_returns_disconnect_reason_and_clears(client, session, r
     assert ws.disconnect_reason is None
     r2 = await client.post("/api/agent/heartbeat", json={"status": "online"}, headers=_auth())
     assert r2.json()["disconnect_reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_keeps_the_latest_resource_use(client, session):
+    ws = await _make_ws(session)
+    ws.os_info = {"pretty_name": "Windows 11"}
+    session.add(ws)
+    await session.commit()
+
+    async def beat(health):
+        r = await client.post("/api/agent/heartbeat", json={"health": health}, headers=_auth())
+        assert r.status_code == 200
+        await session.refresh(ws)
+        return ws.os_info
+
+    assert await beat({"cpu_pct": 12.34, "mem_used_pct": 63}) == {
+        "pretty_name": "Windows 11", "cpu_pct": 12.3, "mem_used_pct": 63}
+    # out of range, the wrong type, or no longer reported: nothing stale is left behind
+    for bad in ({"cpu_pct": 101, "mem_used_pct": -1}, {"cpu_pct": "9", "mem_used_pct": True}, {}):
+        assert await beat(bad) == {"pretty_name": "Windows 11"}

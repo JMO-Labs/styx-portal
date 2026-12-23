@@ -166,3 +166,25 @@ def rollback(install_dir: Path) -> int:
         print("WARNING: service restart failed — run: systemctl --user restart styx-agent")
     print("Rolled back; current install is the previous version.")
     return 0
+
+
+_cpu_last: tuple[int, int] | None = None   # (idle, total) jiffies at the last heartbeat
+
+
+def resource_use(proc: Path = Path("/proc")) -> dict:
+    """CPU use since the last call and memory use, in percent; None where not known."""
+    global _cpu_last
+    cpu = mem = None
+    try:
+        t = [int(x) for x in (proc / "stat").read_text().split("\n", 1)[0].split()[1:9]]
+        now, last = (t[3] + t[4], sum(t)), _cpu_last
+        _cpu_last = now
+        if last and now[1] > last[1]:
+            busy = 1 - (now[0] - last[0]) / (now[1] - last[1])
+            cpu = round(100 * min(max(busy, 0), 1), 1)
+        info = dict(line.split(":", 1) for line in (proc / "meminfo").read_text().splitlines())
+        total, free = (int(info[k].split()[0]) for k in ("MemTotal", "MemAvailable"))
+        mem = round(100 * (total - free) / total, 1)
+    except (OSError, ValueError, IndexError, KeyError, ZeroDivisionError):
+        pass
+    return {"cpu_pct": cpu, "mem_used_pct": mem}
