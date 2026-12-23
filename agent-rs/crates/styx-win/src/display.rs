@@ -255,7 +255,8 @@ pub fn helper_main(op: &str) -> Result<(), String> {
                         return Ok(());
                     }
                     Err(e) if Instant::now() >= end => return Err(e),
-                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+                    // Not there yet: a display just added arrives within a moment.
+                    Err(_) => std::thread::sleep(Duration::from_millis(10)),
                 }
             }
         }

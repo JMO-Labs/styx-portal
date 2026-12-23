@@ -61,9 +61,13 @@ impl Screen {
     /// Open the driver, save the layout (privacy mode's record), add a display at `size` and
     /// `hz`, and show it alone.
     pub fn start(size: (u32, u32), hz: u32) -> Result<Screen, String> {
+        let t = Instant::now();
+        let ms = || t.elapsed().as_millis() as u64;
         let vda = StyxVda::open()?;
+        let opened = ms();
         let mut helper = Helper::start()?;
         helper.run("snapshot")?;
+        let saved = ms();
         // A dark standby for a second screen, added now while the switch is under way: a display
         // that arrives mid-stream makes Windows extend the desktop onto every screen, physical
         // ones too, before the guard can put it right; a standby is only shown and resized.
@@ -71,7 +75,15 @@ impl Screen {
         if let Err(e) = &standby {
             tracing::warn!("no standby display for a second screen: {e}");
         }
+        let standby_added = ms();
         let shown = add_and_show(&vda, &mut helper, size, hz)?;
+        tracing::info!(
+            opened,
+            saved,
+            standby_added,
+            shown = ms(),
+            "virtual display steps, ms since the start"
+        );
         Ok(Screen {
             vda: Some(vda),
             helper,

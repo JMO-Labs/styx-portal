@@ -57,8 +57,15 @@ async fn ws_route(
     RawQuery(q): RawQuery,
     ws: WebSocketUpgrade,
 ) -> Response {
+    let greet = q.as_deref().is_some_and(|q| q.contains("greet"));
     st.ws_queries.lock().unwrap().push(q.unwrap_or_default());
-    ws.on_upgrade(ws_echo)
+    ws.on_upgrade(move |mut s| async move {
+        if greet {
+            let _ = s.send(Message::Text("MODE".into())).await;
+            let _ = s.send(Message::Binary(vec![0, 1, 2, 3].into())).await;
+        }
+        ws_echo(s).await;
+    })
 }
 
 async fn signaling_route(State(st): State<Arc<EngineState>>, ws: WebSocketUpgrade) -> Response {

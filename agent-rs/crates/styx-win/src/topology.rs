@@ -230,12 +230,10 @@ fn only(
         path.targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
         picked.push(path);
     }
-    apply(&picked, &[], false)?;
-    let (now, modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    // Saved in the same call: a second one to save it would commit the displays again.
+    apply(&picked, &[], save)?;
+    let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
     if exact(&now) {
-        if save {
-            apply(&now, &modes, true)?;
-        }
         Ok(true)
     } else {
         Err(format!(

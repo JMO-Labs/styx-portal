@@ -200,6 +200,43 @@ async fn stream_active_transitions() {
     .await;
 }
 
+/// The engine's greeting passes while the platform still readies its screens; a picture, and the
+/// page's own messages, which start the capture, do not, whichever socket they are on.
+#[tokio::test]
+async fn only_the_greeting_passes_before_the_screens_are_ready() {
+    use futures_util::StreamExt;
+    let (_e, g) = gw_with(|_| {}).await;
+    g.platform.start_takes(800);
+    let mut a = ws_connect(&g, "styx_vid=x&greet=1").await;
+    send(&mut a, "SETTINGS").await;
+    assert_eq!(recv_text(&mut a).await, "MODE");
+    assert!(g.platform.stream_events().is_empty(), "greeted at once");
+    let mut b = ws_connect(&g, "styx_vid=x").await;
+    send(&mut b, "SETTINGS").await;
+    for s in [&mut a, &mut b] {
+        let early = tokio::time::timeout(MS(150), s.next()).await;
+        assert!(early.is_err(), "passed before the screens: {early:?}");
+    }
+    let next = a.next().await.unwrap().unwrap();
+    assert!(next.is_binary(), "the picture held back: {next:?}");
+    assert_eq!(g.platform.stream_events(), vec![true]);
+    assert_eq!(recv_text(&mut a).await, "SETTINGS");
+    assert_eq!(recv_text(&mut b).await, "SETTINGS");
+}
+
+#[tokio::test]
+async fn a_page_that_leaves_early_ends_the_stream_after_its_start() {
+    let (_e, g) = gw_with(|_| {}).await;
+    g.platform.start_takes(400);
+    let mut a = ws_connect(&g, "styx_vid=x").await;
+    a.close(None).await.unwrap();
+    drop(a);
+    wait_for("start, then end", || {
+        g.platform.stream_events() == vec![true, false]
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn cross_origin_403() {
     let (_e, g) = gw_with(|_| {}).await;

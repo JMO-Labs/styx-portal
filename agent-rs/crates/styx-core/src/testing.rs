@@ -3,7 +3,7 @@ use crate::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
 use serde_json::{Map, Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
@@ -41,6 +41,7 @@ pub struct FakePlatform {
     deny_files: AtomicBool,
     last: Mutex<Option<FakeProcessHandle>>,
     stream_events: Mutex<Vec<bool>>,
+    start_ms: AtomicU64,
     updater_targets: Mutex<Vec<String>>,
     extra: Mutex<Map<String, Value>>,
     game_modes: Mutex<Vec<(bool, (u32, u32))>>,
@@ -59,6 +60,7 @@ impl FakePlatform {
             deny_files: AtomicBool::new(false),
             last: Mutex::new(None),
             stream_events: Mutex::new(vec![]),
+            start_ms: AtomicU64::new(0),
             updater_targets: Mutex::new(vec![]),
             extra: Mutex::new(Map::new()),
             game_modes: Mutex::new(vec![]),
@@ -68,6 +70,10 @@ impl FakePlatform {
     }
     pub fn last_engine(&self) -> Option<FakeProcessHandle> {
         self.last.lock().unwrap().clone()
+    }
+    /// Make the platform take `ms` to have its screens ready for a stream.
+    pub fn start_takes(&self, ms: u64) {
+        self.start_ms.store(ms, Ordering::SeqCst);
     }
     pub fn stream_events(&self) -> Vec<bool> {
         self.stream_events.lock().unwrap().clone()
@@ -163,6 +169,11 @@ impl Platform for FakePlatform {
         self.extra.lock().unwrap().clone()
     }
     fn stream_active(&self, active: bool) {
+        if active {
+            std::thread::sleep(std::time::Duration::from_millis(
+                self.start_ms.load(Ordering::SeqCst),
+            ));
+        }
         self.stream_events.lock().unwrap().push(active);
     }
     fn hold(&self) -> Option<&'static str> {
