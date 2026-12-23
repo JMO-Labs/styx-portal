@@ -1,7 +1,7 @@
-From ccfb3af192d592ff3a1a8f7948b61ab98e983b76 Mon Sep 17 00:00:00 2001
+From 1178b473ff5d6baa3172c3afd594ed0e60da08f6 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Tue, 22 Dec 2026 19:29:29 -0500
-Subject: [PATCH 45/45] perf(windows): run capture and input ahead of a game
+Subject: [PATCH] perf(windows): run capture and input ahead of a game
 
 Asks for the GPU scheduler's high class, unthrottled 1 ms timers and raised capture, delivery
 and input threads. A picture held for its slot no longer waits for the next one to arrive, the
@@ -268,7 +268,7 @@ index 0000000..9e6ed3c
 +    }
 +}
 diff --git a/crates/selkies/src/input/windows_link.rs b/crates/selkies/src/input/windows_link.rs
-index 265f327..e53e7d7 100644
+index 265f327..eec2e10 100644
 --- a/crates/selkies/src/input/windows_link.rs
 +++ b/crates/selkies/src/input/windows_link.rs
 @@ -94,6 +94,16 @@ pub fn prepare_input_thread() {
@@ -281,7 +281,7 @@ index 265f327..e53e7d7 100644
 +        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 +    };
 +    if let Err(e) = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) } {
-+        tracing::debug!(target: "input", "input thread priority refused: {e}");
++        log::debug!(target: "input", "input thread priority refused: {e}");
 +    }
 +}
 +
