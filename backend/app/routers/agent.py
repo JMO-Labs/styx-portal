@@ -61,6 +61,7 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
     if isinstance(ver, str) and ver:
         ws.agent_version = ver
     _apply_update_report(ws, body.health.get("update"))
+    ws.os_info = _with_usage(ws.os_info, body.health)
     latest = get_latest_agent_version(ws.platform)
     if (ws.update_target and ws.agent_version == ws.update_target
             and ws.update_state != "ok"):
@@ -136,6 +137,16 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
         update=({"version": ws.update_target}
                 if ws.update_state == "requested"
                 and ws.agent_version != ws.update_target else None))
+
+
+def _with_usage(os_info: dict, health: dict) -> dict:
+    """`os_info` with the heartbeat's CPU and memory use; one not reported is dropped, not stale."""
+    out = {k: v for k, v in (os_info or {}).items() if k not in ("cpu_pct", "mem_used_pct")}
+    for k in ("cpu_pct", "mem_used_pct"):
+        v = health.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100:
+            out[k] = round(v, 1)
+    return out
 
 
 def _apply_update_report(ws: Workstation, rep) -> None:

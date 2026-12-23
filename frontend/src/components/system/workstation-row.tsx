@@ -5,7 +5,7 @@ import { AgentUpdateChip } from "@/components/system/agent-update-chip";
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null);
 
-/** Only real numbers: the API does not expose utilisation yet, so this shows an em dash. */
+/** Only real numbers: an offline workstation, or an agent that reports no use, shows an em dash. */
 function Meter({ label, pct }: { label: string; pct: number | null }) {
   return (
     <div className="wsmeter">
@@ -49,7 +49,7 @@ export function WorkstationRow({ ws, onManage, onUpdate, onManual, onHold }: Pro
           </small>
         )}
       </div>
-      <Meter label="GPU" pct={live ? num(ws.gpu_info.utilization ?? ws.gpu_info.util_pct) : null} />
+      <Meter label="Processor" pct={live ? num(ws.os_info.cpu_pct) : null} />
       <Meter label="Memory" pct={live ? num(ws.os_info.mem_used_pct) : null} />
       <div className="flex gap-2">
         {ws.agent_outdated && !["requested", "updating"].includes(ws.update_state ?? "") && (

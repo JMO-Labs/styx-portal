@@ -105,3 +105,13 @@ def test_host_tuning_ttm_pool_capped_ok(monkeypatch, tmp_path):
 
 def test_host_tuning_ttm_pool_skipped_without_ttm_gpu(monkeypatch, tmp_path):
     assert _ttm(monkeypatch, tmp_path, 7813990, ["nvidia"]) == []
+
+
+def test_resource_use_reads_proc(tmp_path, monkeypatch):
+    monkeypatch.setattr(health, "_cpu_last", None)
+    (tmp_path / "meminfo").write_text("MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable: 250 kB\n")
+    (tmp_path / "stat").write_text("cpu 100 0 0 800 100 0 0 0 0 0\ncpu0 1 1 1 1\n")
+    assert health.resource_use(tmp_path) == {"cpu_pct": None, "mem_used_pct": 75.0}
+    (tmp_path / "stat").write_text("cpu 130 0 0 860 110 0 0 0 0 0\n")
+    assert health.resource_use(tmp_path) == {"cpu_pct": 30.0, "mem_used_pct": 75.0}
+    assert health.resource_use(tmp_path / "none") == {"cpu_pct": None, "mem_used_pct": None}

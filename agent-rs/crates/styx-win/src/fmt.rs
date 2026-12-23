@@ -71,6 +71,13 @@ pub fn encoders_for(gpus: &[Gpu]) -> Vec<String> {
     }
 }
 
+/// CPU use in percent between two `(idle, total)` readings of the system's times.
+pub fn cpu_pct(last: (u64, u64), now: (u64, u64)) -> Option<f64> {
+    let total = now.1.checked_sub(last.1).filter(|t| *t > 0)?;
+    let idle = now.0.saturating_sub(last.0).min(total);
+    Some(((total - idle) as f64 * 1000.0 / total as f64).round() / 10.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +94,18 @@ mod tests {
         assert!(!is_real_gpu(MICROSOFT, 0));
         assert!(!is_real_gpu(NVIDIA, 2));
         assert!(is_real_gpu(NVIDIA, 0));
+    }
+
+    #[test]
+    fn cpu_use_between_two_readings() {
+        assert_eq!(cpu_pct((900, 1000), (1600, 2000)), Some(30.0));
+        assert_eq!(cpu_pct((900, 1000), (900, 1000)), None, "no time passed");
+        assert_eq!(
+            cpu_pct((900, 1000), (10, 20)),
+            None,
+            "the clock started over"
+        );
+        assert_eq!(cpu_pct((0, 0), (11, 10)), Some(0.0), "idle past the total");
     }
 
     #[test]

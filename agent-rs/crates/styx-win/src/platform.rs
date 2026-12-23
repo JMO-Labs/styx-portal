@@ -20,6 +20,8 @@ pub struct WinPlatform {
     framerate: AtomicU32,
     /// Seconds privacy mode outlives the last viewer (portal `privacy_grace_s`).
     grace_s: AtomicU64,
+    /// The system's times at the last heartbeat (`host::cpu_times`).
+    cpu: Mutex<Option<(u64, u64)>>,
 }
 
 impl Default for WinPlatform {
@@ -33,6 +35,7 @@ impl Default for WinPlatform {
             hold: Hold::default(),
             framerate: AtomicU32::new(60),
             grace_s: AtomicU64::new(DEFAULT_GRACE_S),
+            cpu: Mutex::default(),
         }
     }
 }
@@ -151,6 +154,13 @@ impl Platform for WinPlatform {
         m.insert("seat_shell".into(), "console".into());
         m.insert("privacy".into(), self.privacy.status().into());
         m.insert("local_hold".into(), self.hold.label().into());
+        let now = host::cpu_times();
+        let last = std::mem::replace(&mut *self.cpu.lock().unwrap(), now);
+        let cpu = last
+            .zip(now)
+            .and_then(|(last, now)| fmt::cpu_pct(last, now));
+        m.insert("cpu_pct".into(), cpu.into());
+        m.insert("mem_used_pct".into(), host::mem_used_pct().into());
         m
     }
     fn stream_active(&self, active: bool) {

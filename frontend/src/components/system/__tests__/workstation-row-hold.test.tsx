@@ -15,6 +15,21 @@ const row = (w: Workstation, onHold = vi.fn()) => {
   return onHold;
 };
 
+describe("WorkstationRow resource use", () => {
+  const os_info = { cpu_pct: 12.3, mem_used_pct: 63 };
+
+  test("shows what a live agent reports, and nothing stale once it is offline", () => {
+    row(ws({ os_info }));
+    expect(screen.getByText("Processor").nextSibling?.textContent).toBe("12%");
+    expect(screen.getByText("Memory").nextSibling?.textContent).toBe("63%");
+  });
+
+  test("an offline workstation shows dashes", () => {
+    row(ws({ os_info, status: "offline" }));
+    expect(screen.getAllByText("—")).toHaveLength(2);
+  });
+});
+
 describe("WorkstationRow local hold", () => {
   test("a privacy-mode Windows workstation can be released to local", () => {
     const onHold = row(ws());

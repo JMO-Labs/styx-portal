@@ -3,13 +3,16 @@ use crate::fmt::{self, Gpu};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use styx_core::platform::HostInfo;
-use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE};
+use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME, HANDLE};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
-use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
+use windows::Win32::System::SystemInformation::{
+    ComputerNameDnsHostname, GetComputerNameExW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
+use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::UI::Shell::{FOLDERID_ProgramData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::core::{GUID, PCWSTR, PWSTR, w};
 
@@ -30,6 +33,26 @@ pub fn hostname() -> String {
         Ok(()) => String::from_utf16_lossy(&buf[..len as usize]),
         Err(_) => std::env::var("COMPUTERNAME").unwrap_or_default(),
     }
+}
+
+/// The `(idle, total)` time of all processors since boot, in 100 ns.
+pub fn cpu_times() -> Option<(u64, u64)> {
+    let (mut idle, mut kernel, mut user) = <(FILETIME, FILETIME, FILETIME)>::default();
+    // SAFETY: three writable FILETIMEs.
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Some((ticks(idle), ticks(kernel) + ticks(user))) // the kernel's time counts the idle time
+}
+
+/// Physical memory in use, in percent.
+pub fn mem_used_pct() -> Option<u32> {
+    let mut m = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `dwLength` tells the call the size of the struct it fills.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    Some(m.dwMemoryLoad)
 }
 
 fn reg_string(name: PCWSTR) -> String {
@@ -157,6 +180,13 @@ mod tests {
         assert!(pn.starts_with("Windows "), "{pn}");
         assert!(pn.contains("(build "), "{pn}");
         assert!(h.gpu_info["gpus"].is_array());
+    }
+
+    #[test]
+    fn resource_use_is_read() {
+        let (idle, total) = cpu_times().unwrap();
+        assert!(total >= idle && total > 0, "{idle} of {total}");
+        assert!((1..=100).contains(&mem_used_pct().unwrap()));
     }
 
     #[test]
