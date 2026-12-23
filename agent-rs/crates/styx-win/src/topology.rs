@@ -197,9 +197,17 @@ fn only(
     let exact = |now: &[DISPLAYCONFIG_PATH_INFO]| {
         now.len() == n && (0..n).all(|i| now.iter().any(|p| matches(p, i)))
     };
-    let (now, _) = query(QDC_ONLY_ACTIVE_PATHS)?;
+    let (now, modes) = query(QDC_ONLY_ACTIVE_PATHS)?;
     if exact(&now) {
         return Ok(false);
+    }
+    // Only turning displays off: the ones that stay are named with their sizes, which Windows
+    // would otherwise pick anew and show for a moment.
+    if let Some((paths, sources)) = staying(&now, &modes, n, &matches)
+        && apply(&paths, &sources, save).is_ok()
+        && exact(&query(QDC_ONLY_ACTIVE_PATHS)?.0)
+    {
+        return Ok(true);
     }
     let (all, _) = query(QDC_ALL_PATHS)?;
     let mut picked: Vec<DISPLAYCONFIG_PATH_INFO> = Vec::with_capacity(n);
@@ -235,6 +243,30 @@ fn only(
             now.len()
         ))
     }
+}
+
+/// The active paths `matches` picks (one per index below `n`) and their source modes, or None
+/// where one is not active yet.
+fn staying(
+    now: &[DISPLAYCONFIG_PATH_INFO],
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+    n: usize,
+    matches: &impl Fn(&DISPLAYCONFIG_PATH_INFO, usize) -> bool,
+) -> Option<(Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>)> {
+    let (mut paths, mut sources) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for i in 0..n {
+        let mut path = *now.iter().find(|p| matches(p, i))?;
+        // SAFETY: the union member QDC fills for a path without virtual-mode support.
+        let source = *modes.get(unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize)?;
+        if source.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE {
+            return None;
+        }
+        path.sourceInfo.Anonymous.modeInfoIdx = u32::try_from(sources.len()).ok()?;
+        path.targetInfo.Anonymous.modeInfoIdx = MODE_IDX_INVALID;
+        paths.push(path);
+        sources.push(source);
+    }
+    Some((paths, sources))
 }
 
 /// Keep target `first` the primary display (at the desktop origin) while `second` is active

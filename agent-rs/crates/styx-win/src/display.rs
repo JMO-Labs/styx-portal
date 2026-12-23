@@ -34,9 +34,9 @@ pub const OPS: [&str; 10] = [
     "dump",
 ];
 
-/// The Styx displays to show, alone on the desktop: `[adapter LowPart, adapter HighPart, [target
-/// ids]]`, the stream's display first and then its second screen, written by the service before
-/// `virtual-target`.
+/// The Styx displays to show, alone on the desktop: `[adapter LowPart, adapter HighPart, [[target
+/// id, width, height]]]`, the stream's display first and then its second screen, written by the
+/// service before `virtual-target` and `virtual-size`.
 pub fn target_path() -> PathBuf {
     state_dir().join("virtual-target.json")
 }
@@ -46,13 +46,7 @@ pub fn record_path() -> PathBuf {
     state_dir().join("privacy.json")
 }
 
-/// The shown display's wanted size: `[adapter LowPart, adapter HighPart, target id, width,
-/// height]`, written by the service before `virtual-size`.
-pub fn size_path() -> PathBuf {
-    state_dir().join("virtual-size.json")
-}
-
-/// How long `virtual-size` waits for the size to hold.
+/// How long `virtual-size` tries for the size.
 const SIZE_TIMEOUT: Duration = Duration::from_secs(4);
 
 fn log_path() -> PathBuf {
@@ -177,6 +171,45 @@ fn join_input_desktop() {
     }
 }
 
+/// The displays the service wants shown: their adapter, and `(target id, width, height)` each.
+type Shown = ((u32, i32), Vec<(u32, u32, u32)>);
+
+fn read_shown() -> Result<Shown, String> {
+    let (lo, hi, shown): (u32, i32, Vec<(u32, u32, u32)>) =
+        serde_json::from_slice(&std::fs::read(target_path()).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("display target unreadable: {e}"))?;
+    if !(1..=2).contains(&shown.len()) {
+        return Err(format!("{} display targets", shown.len()));
+    }
+    Ok(((lo, hi), shown))
+}
+
+/// Give every shown display its size; nothing when all have theirs.
+///
+/// A switch, or a mode-list update of one display, makes Windows re-commit all of them at sizes
+/// of its own choosing, often ones from before the last resize. Setting a size blocks until it
+/// is committed and saves it. The guard runs this again for a while, for a late re-commit.
+fn hold_sizes(adapter: (u32, i32), shown: &[(u32, u32, u32)]) -> Result<(), String> {
+    let end = Instant::now() + SIZE_TIMEOUT;
+    loop {
+        let mut held = true;
+        for &(id, w, h) in shown {
+            if topology::target_size(adapter, id)? != Some((w, h)) {
+                topology::set_target_size(adapter, id, (w, h))?;
+                eprintln!("set {w}x{h} on target {id}");
+                held = false;
+            }
+        }
+        if held {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            return Err(format!("the sizes did not take: {shown:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Body of `styx-agent display <op>`.
 pub fn helper_main(op: &str) -> Result<(), String> {
     if op == "serve" {
@@ -202,21 +235,22 @@ pub fn helper_main(op: &str) -> Result<(), String> {
             }
         }
         "virtual-target" => {
-            let (lo, hi, ids): (u32, i32, Vec<u32>) =
-                serde_json::from_slice(&std::fs::read(target_path()).map_err(|e| e.to_string())?)
-                    .map_err(|e| format!("display target unreadable: {e}"))?;
-            if !(1..=2).contains(&ids.len()) {
-                return Err(format!("{} display targets", ids.len()));
-            }
+            let (adapter, shown) = read_shown()?;
+            let ids: Vec<u32> = shown.iter().map(|s| s.0).collect();
             let (t, end) = (Instant::now(), Instant::now() + APPEAR_TIMEOUT);
             loop {
-                match topology::targets_only((lo, hi), &ids) {
+                match topology::targets_only(adapter, &ids) {
                     Ok(applied) => {
                         if applied {
                             eprintln!("targets {ids:?} shown in {} ms", t.elapsed().as_millis());
+                            // Only then: a game may set a mode of its own later. The right
+                            // display at a wrong size still is a stream.
+                            if let Err(e) = hold_sizes(adapter, &shown) {
+                                eprintln!("sizes after the switch: {e}");
+                            }
                         }
                         if let [first, second] = ids[..] {
-                            topology::keep_primary((lo, hi), first, second)?;
+                            topology::keep_primary(adapter, first, second)?;
                         }
                         return Ok(());
                     }
@@ -226,28 +260,8 @@ pub fn helper_main(op: &str) -> Result<(), String> {
             }
         }
         "virtual-size" => {
-            let (lo, hi, id, w, h): (u32, i32, u32, u32, u32) =
-                serde_json::from_slice(&std::fs::read(size_path()).map_err(|e| e.to_string())?)
-                    .map_err(|e| format!("display size unreadable: {e}"))?;
-            // A mode-list update makes Windows re-commit the display a moment later, at a size
-            // of its own choosing: set ours until it has held for a few reads in a row.
-            let (end, mut held) = (Instant::now() + SIZE_TIMEOUT, 0);
-            loop {
-                match topology::target_size((lo, hi), id)? {
-                    Some(s) if s == (w, h) => held += 1,
-                    _ => {
-                        held = 0;
-                        topology::set_target_size((lo, hi), id, (w, h))?;
-                    }
-                }
-                if held >= 3 {
-                    return Ok(());
-                }
-                if Instant::now() >= end {
-                    return Err(format!("{w}x{h} did not hold on target {id}"));
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            let (adapter, shown) = read_shown()?;
+            hold_sizes(adapter, &shown)
         }
         "virtual-existing" => topology::virtual_only(MTT_MONITOR).map(|_| ()),
         "restore" => {
