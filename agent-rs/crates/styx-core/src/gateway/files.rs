@@ -5,6 +5,8 @@ use axum::http::{Method, header};
 use axum::response::Response;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::path::{Component, Path, PathBuf};
+use tokio::io::AsyncReadExt;
+use tokio_util::io::ReaderStream;
 
 /// Python `urllib.parse.quote`: everything but `A-Za-z0-9_.-~/` is escaped.
 const QUOTE: &AsciiSet = &NON_ALPHANUMERIC
@@ -135,30 +137,33 @@ async fn serve_inner(sh: &Shared, req: axum::extract::Request, prefix: &str) -> 
     }
     let head = req.method() == Method::HEAD;
     if target.is_file() {
-        return match tokio::fs::read(&target).await {
-            Ok(data) => {
-                let active = is_active(&target);
-                let mut b = Response::builder().header(
-                    header::CONTENT_TYPE,
-                    if active {
-                        "application/octet-stream"
-                    } else {
-                        ctype(&target)
-                    },
-                );
-                if active {
-                    b = b.header(header::CONTENT_DISPOSITION, "attachment");
-                }
-                b.header(header::CONTENT_LENGTH, data.len())
-                    .body(if head {
-                        Body::empty()
-                    } else {
-                        Body::from(data)
-                    })
-                    .unwrap()
-            }
-            Err(_) => empty(404),
+        let Ok(file) = tokio::fs::File::open(&target).await else {
+            return empty(404);
         };
+        let Ok(len) = file.metadata().await.map(|m| m.len()) else {
+            return empty(404);
+        };
+        let active = is_active(&target);
+        let mut b = Response::builder()
+            .header(
+                header::CONTENT_TYPE,
+                if active {
+                    "application/octet-stream"
+                } else {
+                    ctype(&target)
+                },
+            )
+            .header(header::CONTENT_LENGTH, len);
+        if active {
+            b = b.header(header::CONTENT_DISPOSITION, "attachment");
+        }
+        // Read as it is sent, no further than the length announced: a log may still grow.
+        let body = if head {
+            Body::empty()
+        } else {
+            Body::from_stream(ReaderStream::with_capacity(file.take(len), 64 * 1024))
+        };
+        return b.body(body).unwrap();
     }
     if !target.is_dir() {
         return empty(404);
