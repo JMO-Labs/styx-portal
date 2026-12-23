@@ -41,6 +41,7 @@ pub struct FakePlatform {
     deny_files: AtomicBool,
     last: Mutex<Option<FakeProcessHandle>>,
     stream_events: Mutex<Vec<bool>>,
+    closed_events: AtomicU64,
     start_ms: AtomicU64,
     updater_targets: Mutex<Vec<String>>,
     extra: Mutex<Map<String, Value>>,
@@ -60,6 +61,7 @@ impl FakePlatform {
             deny_files: AtomicBool::new(false),
             last: Mutex::new(None),
             stream_events: Mutex::new(vec![]),
+            closed_events: AtomicU64::new(0),
             start_ms: AtomicU64::new(0),
             updater_targets: Mutex::new(vec![]),
             extra: Mutex::new(Map::new()),
@@ -77,6 +79,10 @@ impl FakePlatform {
     }
     pub fn stream_events(&self) -> Vec<bool> {
         self.stream_events.lock().unwrap().clone()
+    }
+    /// How many of the ended streams were closed for good.
+    pub fn closed_events(&self) -> u64 {
+        self.closed_events.load(Ordering::SeqCst)
     }
     pub fn game_modes(&self) -> Vec<(bool, (u32, u32))> {
         self.game_modes.lock().unwrap().clone()
@@ -175,6 +181,10 @@ impl Platform for FakePlatform {
             ));
         }
         self.stream_events.lock().unwrap().push(active);
+    }
+    fn stream_closed(&self) {
+        self.closed_events.fetch_add(1, Ordering::SeqCst);
+        self.stream_active(false);
     }
     fn hold(&self) -> Option<&'static str> {
         *self.hold.lock().unwrap()

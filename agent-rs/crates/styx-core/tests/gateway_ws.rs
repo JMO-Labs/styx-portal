@@ -200,6 +200,31 @@ async fn stream_active_transitions() {
     .await;
 }
 
+/// A page that closes says so; a connection that is lost does not.
+#[tokio::test]
+async fn a_closed_page_is_told_from_a_lost_one() {
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+    let (_e, g) = gw_with(|_| {}).await;
+    for (code, closed) in [
+        (None, 0),
+        (Some(CloseCode::Normal), 0),
+        (Some(CloseCode::Away), 1),
+    ] {
+        let mut a = ws_connect(&g, "styx_vid=x").await;
+        send_echo(&mut a, "hi").await;
+        if let Some(code) = code {
+            let reason = "".into();
+            a.close(Some(CloseFrame { code, reason })).await.unwrap();
+        }
+        drop(a);
+        wait_for("the end", || {
+            g.platform.stream_events().last() == Some(&false)
+        })
+        .await;
+        assert_eq!(g.platform.closed_events(), closed, "{code:?}");
+    }
+}
+
 /// The engine's greeting passes while the platform still readies its screens; a picture, and the
 /// page's own messages, which start the capture, do not, whichever socket they are on.
 #[tokio::test]

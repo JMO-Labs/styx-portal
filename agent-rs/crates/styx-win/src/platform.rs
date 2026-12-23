@@ -40,11 +40,23 @@ impl Default for WinPlatform {
 /// How long privacy mode outlives the last viewer before it locks the console, unless the
 /// portal says otherwise: a phone that switches apps comes back to its unlocked desktop.
 const DEFAULT_GRACE_S: u64 = 120;
+/// The same where the stream was closed for good: long enough for a reloading page to say it is
+/// opening ([`Platform::stream_opening`]), which keeps the session.
+const CLOSED_GRACE_S: u64 = 5;
 /// How long a session started for a page that is loading waits for its stream. Longer than the
 /// page takes to give up on WebRTC and fall back.
 const OPENING: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl WinPlatform {
+    /// End privacy mode `grace_s` from now unless a viewer is back or a page opens by then.
+    fn end_after(&self, grace_s: u64) {
+        let (privacy, ticket) = (self.privacy.clone(), self.privacy.left());
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(grace_s));
+            privacy.end_if_still_gone(ticket);
+        });
+    }
+
     /// Hand the console to the person at the machine: refuse streams (the gateway cuts live ones
     /// within a second), then end privacy mode off the caller's thread (it locks and runs the
     /// display helper), and keep refusing until the console has been unlocked and locked again.
@@ -149,12 +161,10 @@ impl Platform for WinPlatform {
             self.privacy.on_stream(true);
             return;
         }
-        let (privacy, ticket) = (self.privacy.clone(), self.privacy.left());
-        let grace = self.grace_s.load(Ordering::Relaxed);
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(grace));
-            privacy.end_if_still_gone(ticket);
-        });
+        self.end_after(self.grace_s.load(Ordering::Relaxed));
+    }
+    fn stream_closed(&self) {
+        self.end_after(self.grace_s.load(Ordering::Relaxed).min(CLOSED_GRACE_S));
     }
     fn stream_opening(&self) {
         if self.hold().is_some() {
