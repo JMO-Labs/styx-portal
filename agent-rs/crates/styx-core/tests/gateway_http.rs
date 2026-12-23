@@ -259,6 +259,10 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
         g.platform.viewports(),
         vec![(2448, 1450), (101_280, 800), (0, 0)]
     );
+    // A page that has just loaded: its size first, then the head start for its stream.
+    let opening = json!({"w":1500,"h":860,"opening":true});
+    assert_eq!(post(opening).await.unwrap().status(), 204);
+    assert_eq!(g.platform.viewports()[3..], [(1500, 860), (1, 1)]);
 }
 
 #[tokio::test]

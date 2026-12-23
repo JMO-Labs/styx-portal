@@ -78,6 +78,9 @@ pub trait Platform: Send + Sync + 'static {
     /// Called by the gateway on `active_connections` 0→1 / 1→0, and with `false` when the
     /// gateway is torn down while viewers were connected. Must be idempotent.
     fn stream_active(&self, _active: bool) {}
+    /// A page that is about to stream has loaded and nobody is connected: what the stream start
+    /// needs may begin now. A stream may never follow, so the platform must undo it by itself.
+    fn stream_opening(&self) {}
     /// Why streams are refused right now, as the close reason a viewer is shown (Windows: the
     /// console was handed back to the person at the machine). `None` admits. Called on every
     /// stream admission and about once a second per live stream, so it must not block.

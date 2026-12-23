@@ -1,0 +1,57 @@
+From 46352fad514ba1e04005a96c1fd5a03bbd3a28a9 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Tue, 22 Dec 2026 19:11:35 -0500
+Subject: [PATCH] feat(windows): log how long a capture took to its first
+ picture
+
+---
+ crates/pixelflux/src/windows/mod.rs | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index d683c6e..249f69a 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -1516,6 +1516,7 @@ where
+         settings.capture_x,
+         settings.capture_y,
+     )));
++    let begun = std::time::Instant::now();
+     let factory: IDXGIFactory1 =
+         unsafe { CreateDXGIFactory1() }.map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
+     let (backend, forced) = capture_backend();
+@@ -1541,6 +1542,7 @@ where
+         size,
+         display_name,
+     } = opened;
++    let source_ready = begun.elapsed();
+     let nvenc_capable = nvidia && hardware_device;
+     let (mut width, mut height) = (size.width, size.height);
+     let mut geometry = geometry::fit(&settings, size);
+@@ -1554,6 +1556,7 @@ where
+ 
+     controls.seed(&settings);
+     let mut encoder = open_encoder(&device, width, height, &settings, nvenc_capable)?;
++    let encoder_ready = begun.elapsed();
+     let mut software_encoder = matches!(encoder, CaptureEncoder::Software(_));
+     crate::report::zero_copy_available(nvenc_capable);
+     record_encoder_path(&settings, software_encoder, &adapter_desc);
+@@ -1823,6 +1826,15 @@ where
+         if stripes.is_empty() {
+             continue;
+         }
++        if first {
++            println!(
++                "[Windows] First picture {} ms after the start: source {} ms, encoder {} ms, picture {} ms",
++                begun.elapsed().as_millis(),
++                source_ready.as_millis(),
++                (encoder_ready - source_ready).as_millis(),
++                (begun.elapsed() - encoder_ready).as_millis()
++            );
++        }
+         first = false;
+         frames_coded += 1;
+         crate::screen_change::global().note_change(settings.display_id, None);
+-- 
+2.53.0
+

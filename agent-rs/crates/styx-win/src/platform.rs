@@ -37,6 +37,9 @@ impl Default for WinPlatform {
 /// How long privacy mode outlives the last viewer before it locks the console, unless the
 /// portal says otherwise: a phone that switches apps comes back to its unlocked desktop.
 const DEFAULT_GRACE_S: u64 = 120;
+/// How long a session started for a page that is loading waits for its stream. Longer than the
+/// page takes to give up on WebRTC and fall back.
+const OPENING: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl WinPlatform {
     /// Hand the console to the person at the machine: refuse streams (the gateway cuts live ones
@@ -149,6 +152,18 @@ impl Platform for WinPlatform {
             std::thread::sleep(std::time::Duration::from_secs(grace));
             privacy.end_if_still_gone(ticket);
         });
+    }
+    fn stream_opening(&self) {
+        if self.hold().is_some() {
+            return;
+        }
+        if let Some(ticket) = self.privacy.open_early() {
+            let privacy = self.privacy.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(OPENING);
+                privacy.end_if_still_gone(ticket);
+            });
+        }
     }
     fn hold(&self) -> Option<&'static str> {
         if takeover::signaled() {

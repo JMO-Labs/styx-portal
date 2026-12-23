@@ -185,6 +185,10 @@ impl Platform for FakePlatform {
             .push((size.0 + 100_000, size.1));
         false
     }
+    /// Logged as `(1, 1)` among the sizes.
+    fn stream_opening(&self) {
+        self.viewports.lock().unwrap().push((1, 1));
+    }
     /// Logged as `(0, 0)` among the sizes.
     fn second_screen_closed(&self) {
         self.viewports.lock().unwrap().push((0, 0));

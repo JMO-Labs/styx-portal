@@ -121,6 +121,12 @@ impl Shared {
         due
     }
 
+    /// Whether no viewer is connected or being handed over.
+    pub fn idle(&self) -> bool {
+        let rt = self.rt.lock().unwrap();
+        rt.ws_conns + rt.rtc_conns + rt.handover == 0
+    }
+
     /// Tell the platform when the total connection count crosses zero.
     pub async fn notify_stream(&self, active: bool) {
         let p = self.platform.clone();

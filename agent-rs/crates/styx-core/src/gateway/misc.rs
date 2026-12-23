@@ -108,10 +108,11 @@ async fn json_body(req: axum::extract::Request) -> Result<Value, Response> {
     Ok(serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
-/// `POST /styx/viewport {w, h, display?}`: the stream size in physical pixels the page asked the
+/// `POST /styx/viewport {w, h, display?, opening?}`: the stream size in physical pixels the page asked the
 /// engine for (its `r,WxH`), reported to the platform so a later stream can get it natively.
 /// `display: "display2"` is a second-screen page, which repeats it while open and sends
-/// `{display: "display2", closed: true}` as it closes.
+/// `{display: "display2", closed: true}` as it closes. `opening: true` is a page that has just
+/// loaded and streams next.
 pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
     let d = match json_body(req).await {
         Ok(d) => d,
@@ -136,13 +137,17 @@ pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
     };
     let size = (w, h);
     let second = d.get("display").and_then(Value::as_str) == Some("display2");
+    let opening = d.get("opening").and_then(Value::as_bool) == Some(true) && sh.idle();
     let platform = sh.platform.clone();
     let asked = move || {
         if second {
-            platform.second_screen(size)
-        } else {
-            platform.viewport(size)
+            return platform.second_screen(size);
         }
+        let replaced = platform.viewport(size);
+        if opening {
+            platform.stream_opening();
+        }
+        replaced
     };
     match tokio::task::spawn_blocking(asked).await {
         Ok(true) => axum::Json(serde_json::json!({ "replaced": true })).into_response(),
