@@ -7,7 +7,7 @@
 //! removed so the desktop never falls back to a physical screen: add, show it alone, then
 //! remove the old. Dropping the screen closes the driver handle, and the driver removes the
 //! display.
-use crate::display::{Helper, size_path, target_path};
+use crate::display::{Helper, target_path};
 use crate::styxvda::{Display, StyxVda};
 use std::time::{Duration, Instant};
 
@@ -149,9 +149,9 @@ impl Screen {
 }
 
 impl Screen {
-    /// Resize the shown display in place: the driver re-modes it (protocol 0.6) and the console
-    /// helper sets and holds the size. On failure the display goes back to its old mode.
-    /// Resize the stream's display, or the second screen, in place (same display, same id).
+    /// Resize the stream's display, or the second screen, in place (same display, same id): the
+    /// driver re-modes it (protocol 0.6) and the console helper sets the size. On failure the
+    /// display goes back to its old mode.
     fn remode(&mut self, size: (u32, u32), second: bool) -> Result<(), String> {
         let d = match (second, &self.second) {
             (false, _) => self.shown,
@@ -160,26 +160,30 @@ impl Screen {
         };
         let old = (d.width, d.height);
         self.vda()?.set_mode(&d, size.0, size.1)?;
-        let rec = (
-            d.adapter.LowPart,
-            d.adapter.HighPart,
-            d.target_id,
-            size.0,
-            size.1,
-        );
-        let bytes = serde_json::to_vec(&rec).map_err(|e| e.to_string())?;
-        styx_core::fsutil::write_atomic_private(&size_path(), &bytes).map_err(|e| e.to_string())?;
-        if let Err(e) = self.helper.run("virtual-size") {
+        self.sized(size, second);
+        let held = self.aim().and_then(|()| self.helper.run("virtual-size"));
+        if held.is_err() {
+            self.sized(old, second);
+            let _ = self.aim();
             if let Ok(v) = self.vda() {
                 let _ = v.set_mode(&d, old.0, old.1);
             }
-            return Err(e);
         }
+        settle();
+        held
+    }
+
+    /// Record the size of the shown display, or of the second screen.
+    fn sized(&mut self, size: (u32, u32), second: bool) {
         match self.second.as_mut() {
             Some((s, seen)) if second => ((s.width, s.height), *seen) = (size, Instant::now()),
             _ => (self.shown.width, self.shown.height) = size,
         }
-        Ok(())
+    }
+
+    /// Name the displays to show, and their sizes, for the helper.
+    fn aim(&self) -> Result<(), String> {
+        write_target(&self.shown, self.second.as_ref().map(|(d, _)| d))
     }
 
     /// Every path that keeps a spare ends here: past [`SPARES`] the oldest go (rare), and
@@ -232,7 +236,14 @@ impl Screen {
                 self.helper = Helper::start()?;
                 self.helper.run("virtual-target")
             })
-            .map_err(SwapError::Kept)
+            .map_err(SwapError::Kept)?;
+        // Not for good: a game may set a mode of its own.
+        if settling()
+            && let Err(e) = self.helper.run("virtual-size")
+        {
+            tracing::warn!("display guard: {e}");
+        }
+        Ok(())
     }
 
     fn driver_holds_shown(&self) -> bool {
@@ -381,14 +392,19 @@ fn add_and_show(
     }
 }
 
-/// When a display was last shown: Windows may re-apply its saved layout, extending the desktop
-/// back onto the spares, some time after a display arrives, so the guard watches closely then.
+/// When a display was last shown or resized: Windows may re-apply its saved layout, extending the
+/// desktop back onto the spares or bringing an old size back, some time after, so the guard
+/// watches closely then.
 static SHOWN_AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 /// How long after a show the guard checks at [`SETTLE_POLL`] rather than once a second.
 const SETTLE: Duration = Duration::from_secs(2);
 pub const SETTLE_POLL: Duration = Duration::from_millis(100);
 
-/// Whether a display was shown within [`SETTLE`]: a stray layout then is put right at once,
+fn settle() {
+    *SHOWN_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+/// Whether a display was shown or resized within [`SETTLE`]: a stray layout then is put right at once,
 /// before the engine reads the desktop at a size nobody asked for.
 pub fn settling() -> bool {
     SHOWN_AT
@@ -399,12 +415,18 @@ pub fn settling() -> bool {
 
 /// Make `d`, and `second` beside it, the only active displays.
 fn show(helper: &mut Helper, d: &Display, second: Option<&Display>) -> Result<(), String> {
-    *SHOWN_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-    let ids: Vec<u32> = std::iter::once(d.target_id)
-        .chain(second.map(|s| s.target_id))
-        .collect();
-    let target = (d.adapter.LowPart, d.adapter.HighPart, ids);
-    let bytes = serde_json::to_vec(&target).map_err(|e| e.to_string())?;
-    styx_core::fsutil::write_atomic_private(&target_path(), &bytes).map_err(|e| e.to_string())?;
+    settle();
+    write_target(d, second)?;
     helper.run("virtual-target")
+}
+
+/// Name the displays to show, and their sizes, for the helper.
+fn write_target(d: &Display, second: Option<&Display>) -> Result<(), String> {
+    let shown: Vec<(u32, u32, u32)> = std::iter::once(d)
+        .chain(second)
+        .map(|s| (s.target_id, s.width, s.height))
+        .collect();
+    let target = (d.adapter.LowPart, d.adapter.HighPart, shown);
+    let bytes = serde_json::to_vec(&target).map_err(|e| e.to_string())?;
+    styx_core::fsutil::write_atomic_private(&target_path(), &bytes).map_err(|e| e.to_string())
 }

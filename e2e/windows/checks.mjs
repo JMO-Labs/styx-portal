@@ -225,8 +225,19 @@ const CASES = {
       const [first, second] = [await frameSize(p), await frameSize(q)];
       // Resizing the second window resizes its screen, on the same connection.
       const resized = await followed(q, 1000, 700, 10000);
-      const pass = second.join('x') === '1280x800' && first.join('x') === want1.join('x') && resized.pass;
-      return { pass, ms, want1: want1.join('x'), first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms, reconnects: resized.reconnects };
+      // A page that vanishes without a word (a crash, a lost network) has its screen closed 30 s
+      // later, after the first was resized; the first keeps its size.
+      await q.evaluate(() => { navigator.sendBeacon = () => true; self.fetch = () => Promise.reject(new Error('gone')); });
+      await q.close();
+      const main = await followed(p, 1280, 720, 10000);
+      const strayed = [];
+      for (let i = 0; i < 90; i++) {
+        const now = (await frameSize(p)).join('x');
+        if (now !== '1280x720') strayed.push(`${now} at ${i * 400} ms`);
+        await p.waitForTimeout(400);
+      }
+      const pass = second.join('x') === '1280x800' && first.join('x') === want1.join('x') && resized.pass && main.pass && !strayed.length;
+      return { pass, ms, strayed: strayed.length, stray: strayed[0], want1: want1.join('x'), first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms, reconnects: resized.reconnects };
     } finally { await b.close(); }
   },
 };
@@ -254,7 +265,7 @@ async function followed(p, width, height, limit) {
   while (Date.now() - t0 < limit) {
     got = await frameSize(p);
     if (got[0] === width && got[1] === height) break;
-    await p.waitForTimeout(100);
+    await p.waitForTimeout(20);
   }
   const ms = Date.now() - t0;
   await p.waitForTimeout(3000); // a late drop shows as a new connection or a lost size
