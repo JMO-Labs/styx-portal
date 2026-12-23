@@ -46,6 +46,13 @@ pub async fn forward(sh: &Shared, req: axum::extract::Request, pq: &str) -> Resp
     };
     let (rp, rb) = resp.into_parts();
     let mut out = Response::builder().status(rp.status);
+    if rp.status == hyper::StatusCode::OK && parts.uri.path().starts_with("/assets/") {
+        // Named by their content, so a copy never goes stale.
+        out = out.header(
+            header::CACHE_CONTROL,
+            "private, max-age=31536000, immutable",
+        );
+    }
     for (k, v) in &rp.headers {
         if is_hop(k.as_str()) {
             continue;

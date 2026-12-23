@@ -29,7 +29,7 @@ async fn unauthenticated_is_401() {
 }
 
 #[tokio::test]
-async fn proxy_strips_auth_and_accept_encoding() {
+async fn proxy_strips_auth_and_lets_the_engine_compress() {
     let (_e, g) = gw().await;
     let v: Value = get(&g, "/echo-headers")
         .header("accept-encoding", "gzip")
@@ -41,7 +41,7 @@ async fn proxy_strips_auth_and_accept_encoding() {
         .await
         .unwrap();
     assert!(v.get("authorization").is_none());
-    assert!(v.get("accept-encoding").is_none());
+    assert_eq!(v["accept-encoding"], "gzip");
     assert_eq!(v["cookie"], "k=v");
 }
 

@@ -195,6 +195,8 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
             _ = shared.cancel.cancelled() => break,
             r = listener.accept() => {
                 let Ok((stream, _)) = r else { continue };
+                // No Nagle: it would hold the tail of each frame for an acknowledgement.
+                let _ = stream.set_nodelay(true);
                 let sh = shared.clone();
                 tokio::spawn(async move {
                     let svc = hyper::service::service_fn({

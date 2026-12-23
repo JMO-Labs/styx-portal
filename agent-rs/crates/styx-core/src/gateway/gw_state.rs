@@ -1,5 +1,5 @@
 //! `gw_state.json` (gateway → agent) and its sibling files (contract §5.9, §5.10).
-use crate::fsutil::write_atomic;
+use crate::fsutil::{write_atomic, write_atomic_unsynced};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -15,10 +15,11 @@ pub struct GwState {
 }
 
 impl GwState {
-    /// Atomic; I/O errors are ignored (the agent copes with a stale file).
+    /// Atomic; I/O errors are ignored (the agent copes with a stale file). Written under the lock
+    /// video and input share, so it never waits for the disk.
     pub fn write(&self, path: &Path) {
         if let Ok(data) = serde_json::to_vec(self) {
-            let _ = write_atomic(path, &data);
+            let _ = write_atomic_unsynced(path, &data);
         }
     }
 }

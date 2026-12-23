@@ -41,7 +41,8 @@ pub async fn connect_up(sh: &Shared, path: &str, qs: &str) -> Option<Upstream> {
     let cfg = WebSocketConfig::default()
         .max_message_size(None)
         .max_frame_size(None);
-    tokio_tungstenite::connect_async_with_config(url, Some(cfg), false)
+    // No Nagle: it would hold each small mouse message until the one before it is acknowledged.
+    tokio_tungstenite::connect_async_with_config(url, Some(cfg), true)
         .await
         .ok()
         .map(|(s, _)| s)

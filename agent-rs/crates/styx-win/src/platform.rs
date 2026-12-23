@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
+use windows::Win32::System::Threading::{
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+};
 
 pub struct WinPlatform {
     updater: Mutex<Option<std::process::Child>>,
@@ -180,6 +183,13 @@ impl Platform for WinPlatform {
     }
     fn start(&self) {
         crate::transfer::spawn();
+        // Every frame and mouse message passes through here, beside a game that fills the CPU.
+        // SAFETY: the pseudo handle of this process.
+        if let Err(e) =
+            unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) }
+        {
+            tracing::warn!("cannot raise the agent's priority: {e}");
+        }
         let _ = takeover::signaled(); // a Ctrl+Alt+Del from before this start is not a request now
         self.privacy.recover();
     }
