@@ -78,6 +78,11 @@ pub trait Platform: Send + Sync + 'static {
     /// Called by the gateway on `active_connections` 0→1 / 1→0, and with `false` when the
     /// gateway is torn down while viewers were connected. Must be idempotent.
     fn stream_active(&self, _active: bool) {}
+    /// Instead of `stream_active(false)` where the last viewer's stream was closed for good (its
+    /// page closed, or the session timed out) rather than lost, so nobody is expected back.
+    fn stream_closed(&self) {
+        self.stream_active(false);
+    }
     /// A page that is about to stream has loaded and nobody is connected: what the stream start
     /// needs may begin now. A stream may never follow, so the platform must undo it by itself.
     fn stream_opening(&self) {}

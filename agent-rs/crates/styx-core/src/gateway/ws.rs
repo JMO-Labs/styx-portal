@@ -10,7 +10,7 @@ use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgr
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
@@ -46,6 +46,12 @@ pub async fn connect_up(sh: &Shared, path: &str, qs: &str) -> Option<Upstream> {
         .await
         .ok()
         .map(|(s, _)| s)
+}
+
+/// Whether a close from the page says the page itself is going (RFC 6455's 1001: its tab closed or
+/// went elsewhere). A lost connection or a phone's suspended tab sends none.
+pub fn page_left(m: &Message) -> bool {
+    matches!(m, Message::Close(Some(f)) if f.code == 1001)
 }
 
 pub fn close_msg(code: u16, reason: impl Into<Utf8Bytes>) -> Message {
@@ -202,7 +208,7 @@ async fn session(
             ready.cancel();
         });
     }
-    pump(&sh, socket, up, &vid, (opened, start), krx, &ready).await;
+    let closed = pump(&sh, socket, up, &vid, (opened, start), krx, &ready).await;
     // A page that left early: the platform hears of the end only after the start.
     ready.cancelled().await;
     let now = now_unix();
@@ -222,10 +228,11 @@ async fn session(
         t.cancel();
     }
     if zero {
-        sh.notify_stream(false).await;
+        sh.notify_end(closed).await;
     }
 }
 
+/// Whether the stream was closed for good: by its page closing, or by a timeout.
 async fn pump(
     sh: &Shared,
     socket: WebSocket,
@@ -234,13 +241,14 @@ async fn pump(
     (opened, start): (f64, f64),
     mut kick: UnboundedReceiver<(u16, String)>,
     ready: &CancellationToken,
-) {
+) -> bool {
     let t = &sh.cfg.timing;
     let (csink, mut cstream) = socket.split();
     let csink = Mutex::new(csink);
     let (mut usink, mut ustream) = up.split();
     let epoch = Instant::now();
     let last_rx = AtomicU64::new(0); // ms since `epoch`
+    let left = AtomicBool::new(false);
     let c2u = async {
         // The page's settings start the capture, so they wait for the platform's screens.
         ready.cancelled().await;
@@ -258,6 +266,7 @@ async fn pump(
             };
             last_rx.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
             if matches!(m, Message::Close(_)) {
+                left.store(page_left(&m), Ordering::Relaxed);
                 break;
             }
             let Some(out) = to_up(&m) else { continue };
@@ -342,6 +351,7 @@ async fn pump(
             Some(k) = kick.recv() => Some(k),
         }
     };
+    let timed_out = matches!(&close, Some((FINAL_CODE, _)));
     if let Some((code, reason)) = close {
         let _ = csink.lock().await.send(close_msg(code, reason)).await;
         // let the client echo the close before the socket goes away
@@ -354,6 +364,7 @@ async fn pump(
         })
         .await;
     }
+    timed_out || left.load(Ordering::Relaxed)
 }
 
 /// Sub-display window bound to an owner tab: no viewer record, busy check, idle clock or

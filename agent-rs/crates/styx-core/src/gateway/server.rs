@@ -136,6 +136,15 @@ impl Shared {
         let _ = tokio::task::spawn_blocking(move || p.stream_active(active)).await;
     }
 
+    /// Tell the platform the last viewer is gone: `closed` for good, or lost.
+    pub async fn notify_end(&self, closed: bool) {
+        if !closed {
+            return self.notify_stream(false).await;
+        }
+        let p = self.platform.clone();
+        let _ = tokio::task::spawn_blocking(move || p.stream_closed()).await;
+    }
+
     pub fn upstream(&self) -> String {
         format!("http://127.0.0.1:{}", self.cfg.upstream_port)
     }

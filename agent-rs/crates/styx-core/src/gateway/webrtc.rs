@@ -7,7 +7,9 @@ use super::server::{Shared, empty, origin_ok, text};
 use super::takeover::{Handover, split_flags};
 use super::turn::{RelayCounter, credit, parse_relay};
 use super::viewers::{is_shared, split_sub, split_vid};
-use super::ws::{BUSY_CODE, FINAL_CODE, Upstream, close_msg, connect_up, reject, to_client, to_up};
+use super::ws::{
+    BUSY_CODE, FINAL_CODE, Upstream, close_msg, connect_up, page_left, reject, to_client, to_up,
+};
 use crate::fsutil::now_unix;
 use axum::extract::FromRequest;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -18,7 +20,7 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -250,7 +252,7 @@ async fn session(
     }
     // Its media goes past this gateway, so nothing passes before the screens are ready.
     ready.cancelled().await;
-    raw_pump(&sh, socket, up, || watch(&sh, &sid), Some(krx)).await;
+    let closed = raw_pump(&sh, socket, up, || watch(&sh, &sid), Some(krx)).await;
     let now = now_unix();
     let (zero, cancels) = {
         let mut rt = sh.rt.lock().unwrap();
@@ -269,7 +271,7 @@ async fn session(
         t.cancel();
     }
     if zero {
-        sh.notify_stream(false).await;
+        sh.notify_end(closed).await;
     }
 }
 
@@ -305,24 +307,27 @@ fn watch(sh: &Shared, sid: &str) -> Result<Duration, (u16, &'static str)> {
     Ok(Duration::from_secs_f64(left.max(0.0) + 0.001))
 }
 
-/// Raw text/binary pump both ways with ping heartbeat; `check` drives timed cuts.
+/// Raw text/binary pump both ways with ping heartbeat; `check` drives timed cuts. Whether the
+/// stream was closed for good: by its page closing, or by a timed cut.
 async fn raw_pump(
     sh: &Shared,
     socket: WebSocket,
     up: Upstream,
     check: impl Fn() -> Result<Duration, (u16, &'static str)>,
     mut kick: Option<UnboundedReceiver<(u16, String)>>,
-) {
+) -> bool {
     let hb = sh.cfg.timing.ws_heartbeat;
     let (csink, mut cstream) = socket.split();
     let csink = Mutex::new(csink);
     let (mut usink, mut ustream) = up.split();
     let epoch = Instant::now();
     let last_rx = AtomicU64::new(0);
+    let left = AtomicBool::new(false);
     let c2u = async {
         while let Some(Ok(m)) = cstream.next().await {
             last_rx.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
             if matches!(m, Message::Close(_)) {
+                left.store(page_left(&m), Ordering::Relaxed);
                 break;
             }
             let Some(out) = to_up(&m) else { continue };
@@ -373,6 +378,7 @@ async fn raw_pump(
             Some(k) = async { kick.as_mut()?.recv().await } => Some(k),
         }
     };
+    let timed_out = matches!(&close, Some((FINAL_CODE, _)));
     if let Some((code, reason)) = close {
         let _ = csink.lock().await.send(close_msg(code, reason)).await;
         let _ = tokio::time::timeout(Duration::from_secs(1), async {
@@ -384,6 +390,7 @@ async fn raw_pump(
         })
         .await;
     }
+    timed_out || left.load(Ordering::Relaxed)
 }
 
 /// Second window bound to its owner session: no viewer record, idle clock or session

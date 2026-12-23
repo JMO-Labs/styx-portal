@@ -106,6 +106,18 @@ fn a_stream_that_follows_its_page_is_never_cut() {
 }
 
 #[test]
+fn a_reloading_page_keeps_the_session_its_old_one_left() {
+    let (dir, p, log) = fixture(true);
+    mid_stream(&dir, &p);
+    let closed = p.left();
+    let opening = p.open_early().expect("waits for the page");
+    p.end_if_still_gone(closed);
+    assert!(log.lock().unwrap().is_empty());
+    p.end_if_still_gone(opening);
+    assert_eq!(*log.lock().unwrap(), ["lock", "restore"]);
+}
+
+#[test]
 fn a_second_page_leaves_a_running_session_alone() {
     let (dir, p, _log) = fixture(true);
     mid_stream(&dir, &p);

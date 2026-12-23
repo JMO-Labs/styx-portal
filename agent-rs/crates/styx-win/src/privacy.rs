@@ -77,6 +77,8 @@ struct State {
     /// Bumped by every viewer arrival and departure: a departure's grace timer ends the session
     /// only if nothing happened since ([`Privacy::left`], [`Privacy::end_if_still_gone`]).
     seen: u64,
+    /// The last viewer left and its grace timer has not ended the session yet.
+    waiting: bool,
     /// Parsec opened at least once: a later miss is an adapter re-enumerating, worth a wait.
     parsec_seen: bool,
     /// The helper op that shows the Parsec display alone, while that fallback is in use.
@@ -267,6 +269,7 @@ impl Privacy {
         let mut st = self.state();
         tracing::info!(active, was = st.active, "stream activity");
         st.seen += 1;
+        st.waiting = false;
         if active {
             st.end_pending = false; // a viewer is back: the session simply continues
             if !st.active && self.enabled.load(Ordering::Relaxed) {
@@ -279,9 +282,14 @@ impl Privacy {
 
     /// Start the session for a page that is loading, so the displays switch while it does. The
     /// ticket ends the session through [`Privacy::end_if_still_gone`] if no stream follows.
-    /// `None`, with nothing touched, when a session is running or privacy mode is off.
+    /// A session waiting for its viewer to return waits for this page instead. `None`, with
+    /// nothing touched, when a session is streaming or privacy mode is off.
     pub fn open_early(&self) -> Option<u64> {
         let mut st = self.state();
+        if st.active && st.waiting {
+            st.seen += 1;
+            return Some(st.seen);
+        }
         if st.active || !self.enabled.load(Ordering::Relaxed) {
             return None;
         }
@@ -397,6 +405,7 @@ impl Privacy {
         }
         st.end_pending = false;
         st.active = false;
+        st.waiting = false;
         if let Some(mut h) = st.hook.take() {
             let _ = h.kill(); // the hook is not job-bound: it outlives a crashed agent on purpose
         }
@@ -418,6 +427,7 @@ impl Privacy {
             was = st.active,
             "stream activity: last viewer left; held for a return"
         );
+        st.waiting = true;
         st.seen += 1;
         st.seen
     }
