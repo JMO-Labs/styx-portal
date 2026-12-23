@@ -132,6 +132,7 @@ impl Helper {
 }
 
 fn serve() -> Result<(), String> {
+    keep_awake();
     let mut out = std::io::stdout().lock();
     for op in std::io::stdin().lock().lines() {
         let op = op.map_err(|e| e.to_string())?;
@@ -149,6 +150,22 @@ fn serve() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Keep the screen and the PC on while this process, which lives as long as the stream, does:
+/// watching sends no input, and a display Windows turns off for that delivers no more pictures.
+/// Windows drops the request with the thread that made it.
+fn keep_awake() {
+    use windows::Win32::System::Power::{
+        ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+    };
+    // SAFETY: takes flags only.
+    let was = unsafe {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
+    };
+    if was.0 == 0 {
+        eprintln!("cannot keep the display on");
+    }
 }
 
 /// Join the desktop that currently receives input. On the lock screen / UAC prompt that is
