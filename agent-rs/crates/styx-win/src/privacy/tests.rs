@@ -84,6 +84,45 @@ fn begin_failing_at_the_marker_still_locks_at_the_end() {
 }
 
 #[test]
+fn a_page_that_never_streams_ends_what_it_started() {
+    let (dir, p, log) = fixture(true);
+    std::fs::create_dir(dir.path().join(MARKER)).unwrap(); // begins without touching a display
+    let ticket = p.open_early().unwrap();
+    assert!(p.state().active);
+    p.end_if_still_gone(ticket);
+    assert_eq!(*log.lock().unwrap(), ["lock"]);
+    assert!(!p.state().active);
+}
+
+#[test]
+fn a_stream_that_follows_its_page_is_never_cut() {
+    let (dir, p, log) = fixture(true);
+    std::fs::create_dir(dir.path().join(MARKER)).unwrap();
+    let ticket = p.open_early().unwrap();
+    p.on_stream(true);
+    p.end_if_still_gone(ticket);
+    assert!(log.lock().unwrap().is_empty());
+    assert!(p.state().active);
+}
+
+#[test]
+fn a_second_page_leaves_a_running_session_alone() {
+    let (dir, p, _log) = fixture(true);
+    mid_stream(&dir, &p);
+    let seen = p.state().seen;
+    assert_eq!(p.open_early(), None);
+    assert_eq!(p.state().seen, seen, "a pending end keeps its ticket");
+}
+
+#[test]
+fn an_opening_page_changes_nothing_without_privacy_mode() {
+    let (_dir, p, _log) = fixture(true);
+    p.set_enabled(false);
+    assert_eq!(p.open_early(), None);
+    assert!(!p.state().active);
+}
+
+#[test]
 fn recover_with_only_the_marker_locks() {
     let (dir, p, log) = fixture(true);
     std::fs::write(dir.path().join(MARKER), "1").unwrap();

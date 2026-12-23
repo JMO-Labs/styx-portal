@@ -15,22 +15,21 @@
 //! Any other failed step is logged and reported as `degraded`; the remaining steps still run
 //! (blocked input is useful even if the screen can't be blanked, and vice versa).
 use crate::display::run_helper;
-use crate::launch::{WinProcess, spawn_as_console_user, spawn_in_console_persistent};
-use crate::session::console_locked;
+use crate::launch::{WinProcess, spawn_in_console_persistent};
 use crate::vdd::Vdd;
 use crate::vscreen::{DEFAULT_SIZE, Screen, SwapError, sane};
+use lock::lock_confirmed;
+pub(crate) use lock::system_dir;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use styx_core::platform::{EngineProcess, EngineSpec};
-use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 const MARKER: &str = "privacy-active";
 const RECORD: &str = "privacy.json";
 /// The size and refresh the last page asked for.
 const WANT: &str = "viewport.json";
-const LOCK_CONFIRM: Duration = Duration::from_secs(3);
 
 type Step = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
 /// A step on the state dir.
@@ -278,6 +277,20 @@ impl Privacy {
         }
     }
 
+    /// Start the session for a page that is loading, so the displays switch while it does. The
+    /// ticket ends the session through [`Privacy::end_if_still_gone`] if no stream follows.
+    /// `None`, with nothing touched, when a session is running or privacy mode is off.
+    pub fn open_early(&self) -> Option<u64> {
+        let mut st = self.state();
+        if st.active || !self.enabled.load(Ordering::Relaxed) {
+            return None;
+        }
+        st.seen += 1;
+        tracing::info!("a page is opening; starting ahead of its stream");
+        self.begin(&mut st);
+        Some(st.seen)
+    }
+
     fn begin(&self, st: &mut State) {
         tracing::info!("privacy mode: starting");
         st.problem = None;
@@ -361,6 +374,11 @@ impl Privacy {
                 }
                 Err(e) => Self::fail(st, "restore displays", e),
             }
+        }
+        if self.dir.join(crate::pointer::RECORD).exists()
+            && let Err(e) = run_helper("pointer")
+        {
+            Self::fail(st, "restore the mouse curve", e);
         }
         st.vdd = None; // Drop removes the display
         st.screen = None;
@@ -449,48 +467,7 @@ impl Privacy {
     }
 }
 
-pub(crate) fn system_dir() -> Result<PathBuf, String> {
-    let mut buf = [0u16; 260];
-    // SAFETY: `buf` is a valid writable buffer; the call returns the length written.
-    let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
-    if n == 0 || n >= buf.len() {
-        return Err("cannot find the system directory".into());
-    }
-    Ok(PathBuf::from(String::from_utf16_lossy(&buf[..n])))
-}
-
-/// `LockWorkStation` only locks the *calling process's* session, so it runs as the console user.
-fn lock_once() -> Result<(), String> {
-    if console_locked() == Some(true) {
-        return Ok(());
-    }
-    let rundll = system_dir()?.join("rundll32.exe");
-    match spawn_as_console_user(
-        &rundll,
-        &["user32.dll,LockWorkStation".to_string()],
-        Duration::from_secs(5),
-    ) {
-        Ok(_) => {}
-        Err(e) => return Err(e.to_string()),
-    }
-    let end = Instant::now() + LOCK_CONFIRM;
-    while Instant::now() < end {
-        if console_locked() == Some(true) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    Err("the session did not report locked".into())
-}
-
-/// Lock and confirm, retrying once.
-fn lock_confirmed() -> Result<(), String> {
-    lock_once().or_else(|first| {
-        tracing::warn!("lock not confirmed ({first}); retrying");
-        lock_once()
-    })
-}
-
 mod guard;
+mod lock;
 #[cfg(test)]
 mod tests;

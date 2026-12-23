@@ -29,7 +29,7 @@ async fn unauthenticated_is_401() {
 }
 
 #[tokio::test]
-async fn proxy_strips_auth_and_accept_encoding() {
+async fn proxy_strips_auth_and_lets_the_engine_compress() {
     let (_e, g) = gw().await;
     let v: Value = get(&g, "/echo-headers")
         .header("accept-encoding", "gzip")
@@ -41,7 +41,7 @@ async fn proxy_strips_auth_and_accept_encoding() {
         .await
         .unwrap();
     assert!(v.get("authorization").is_none());
-    assert!(v.get("accept-encoding").is_none());
+    assert_eq!(v["accept-encoding"], "gzip");
     assert_eq!(v["cookie"], "k=v");
 }
 
@@ -259,6 +259,10 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
         g.platform.viewports(),
         vec![(2448, 1450), (101_280, 800), (0, 0)]
     );
+    // A page that has just loaded: its size first, then the head start for its stream.
+    let opening = json!({"w":1500,"h":860,"opening":true});
+    assert_eq!(post(opening).await.unwrap().status(), 204);
+    assert_eq!(g.platform.viewports()[3..], [(1500, 860), (1, 1)]);
 }
 
 #[tokio::test]

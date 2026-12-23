@@ -9,7 +9,7 @@ fn tmp_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-fn write_tmp(path: &Path, data: &[u8], private: bool) -> io::Result<PathBuf> {
+fn write_tmp(path: &Path, data: &[u8], private: bool, sync: bool) -> io::Result<PathBuf> {
     let tmp = tmp_path(path);
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -22,20 +22,28 @@ fn write_tmp(path: &Path, data: &[u8], private: bool) -> io::Result<PathBuf> {
     let _ = private;
     let mut f = opts.open(&tmp)?;
     f.write_all(data)?;
-    f.sync_all()?;
+    if sync {
+        f.sync_all()?;
+    }
     Ok(tmp)
 }
 
 /// Write `<name>.tmp` then rename over `path`.
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
-    std::fs::rename(write_tmp(path, data, false)?, path)
+    std::fs::rename(write_tmp(path, data, false, true)?, path)
+}
+
+/// Like [`write_atomic`] without waiting for the disk: for a status file rewritten all the time,
+/// which nobody needs after a power cut.
+pub fn write_atomic_unsynced(path: &Path, data: &[u8]) -> io::Result<()> {
+    std::fs::rename(write_tmp(path, data, false, false)?, path)
 }
 
 /// Like [`write_atomic`] but the file is owner-only (0600) on unix. On Windows there is no
 /// per-file mode: privacy comes from the protected DACL on the state directory
 /// (`styx_win::acl::secure_state_dir`), which new files inherit.
 pub fn write_atomic_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    std::fs::rename(write_tmp(path, data, true)?, path)
+    std::fs::rename(write_tmp(path, data, true, true)?, path)
 }
 
 /// Seconds since the Unix epoch.

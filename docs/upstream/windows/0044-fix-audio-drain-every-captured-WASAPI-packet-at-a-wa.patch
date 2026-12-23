@@ -1,0 +1,95 @@
+From 2a99f3ad08bbfdc7b07a1172a160d0561ded0942 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Tue, 22 Dec 2026 19:29:29 -0500
+Subject: [PATCH 44/45] fix(audio): drain every captured WASAPI packet at a
+ wake
+
+---
+ crates/pcmflux/src/wasapi.rs | 48 ++++++++++++++++++++----------------
+ 1 file changed, 27 insertions(+), 21 deletions(-)
+
+diff --git a/crates/pcmflux/src/wasapi.rs b/crates/pcmflux/src/wasapi.rs
+index 95b3507..2c06836 100644
+--- a/crates/pcmflux/src/wasapi.rs
++++ b/crates/pcmflux/src/wasapi.rs
+@@ -17,21 +17,21 @@ use std::sync::Arc;
+ use std::sync::atomic::Ordering;
+ use std::time::Duration;
+ 
++use windows::Win32::Foundation::PROPERTYKEY;
+ use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
+ use windows::Win32::Media::Audio::{
+     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, EDataFlow,
+-    DEVICE_STATE_ACTIVE, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice,
++    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, DEVICE_STATE_ACTIVE,
++    EDataFlow, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice,
+     IMMDeviceEnumerator, WAVEFORMATEX, eMultimedia, eRender,
+ };
+-use windows::Win32::Foundation::PROPERTYKEY;
+ use windows::Win32::System::Com::STGM_READ;
+ use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+-use windows::Win32::System::Variant::VT_LPWSTR;
+ use windows::Win32::System::Com::{
+     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+ };
+ use windows::Win32::System::Threading::{CreateEventA, WaitForSingleObject};
++use windows::Win32::System::Variant::VT_LPWSTR;
+ use windows::core::GUID;
+ 
+ use super::{
+@@ -264,28 +264,34 @@ impl CaptureSession {
+         })
+     }
+ 
+-    /// Wait for one buffer period and return the captured PCM bytes. An empty slice is an
+-    /// underrun, which the caller treats as a gap rather than an error.
++    /// Wait for one buffer period and return every packet captured by then, so a wake that came
++    /// late leaves none behind to delay all that follow. An empty slice is an underrun, which
++    /// the caller treats as a gap rather than an error.
+     fn read(&self) -> Result<Vec<u8>, String> {
+         if !event_ready(self.event)? {
+             return Ok(Vec::new());
+         }
+-        let mut ptr = std::ptr::null_mut();
+-        let mut frames = 0u32;
+-        let mut flags = 0u32;
+-        unsafe {
+-            self.capture
+-                .GetBuffer(&mut ptr, &mut frames, &mut flags, None, None)
++        let mut bytes = Vec::new();
++        while unsafe { self.capture.GetNextPacketSize() }
++            .map_err(|e| format!("WASAPI capture packet size failed: {e:?}"))?
++            > 0
++        {
++            let mut ptr = std::ptr::null_mut();
++            let mut frames = 0u32;
++            let mut flags = 0u32;
++            unsafe {
++                self.capture
++                    .GetBuffer(&mut ptr, &mut frames, &mut flags, None, None)
++            }
++            .map_err(|e| format!("WASAPI capture read failed: {e:?}"))?;
++            if !ptr.is_null() && frames > 0 {
++                bytes.extend_from_slice(unsafe {
++                    std::slice::from_raw_parts(ptr, frames as usize * self.block_align)
++                });
++            }
++            unsafe { self.capture.ReleaseBuffer(frames) }
++                .map_err(|e| format!("WASAPI capture release failed: {e:?}"))?;
+         }
+-        .map_err(|e| format!("WASAPI capture read failed: {e:?}"))?;
+-        let bytes = if ptr.is_null() || frames == 0 {
+-            Vec::new()
+-        } else {
+-            unsafe { std::slice::from_raw_parts(ptr, frames as usize * self.block_align) }.to_vec()
+-        };
+-        unsafe { self.capture.ReleaseBuffer(frames) }
+-            .map_err(|e| format!("WASAPI capture release failed: {e:?}"))?;
+-        let _ = flags;
+         Ok(bytes)
+     }
+ }
+-- 
+2.53.0
+

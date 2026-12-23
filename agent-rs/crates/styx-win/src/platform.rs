@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use styx_core::platform::{EngineProcess, EngineSpec, HostInfo, Platform};
+use windows::Win32::System::Threading::{
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+};
 
 pub struct WinPlatform {
     updater: Mutex<Option<std::process::Child>>,
@@ -37,6 +40,9 @@ impl Default for WinPlatform {
 /// How long privacy mode outlives the last viewer before it locks the console, unless the
 /// portal says otherwise: a phone that switches apps comes back to its unlocked desktop.
 const DEFAULT_GRACE_S: u64 = 120;
+/// How long a session started for a page that is loading waits for its stream. Longer than the
+/// page takes to give up on WebRTC and fall back.
+const OPENING: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl WinPlatform {
     /// Hand the console to the person at the machine: refuse streams (the gateway cuts live ones
@@ -150,6 +156,18 @@ impl Platform for WinPlatform {
             privacy.end_if_still_gone(ticket);
         });
     }
+    fn stream_opening(&self) {
+        if self.hold().is_some() {
+            return;
+        }
+        if let Some(ticket) = self.privacy.open_early() {
+            let privacy = self.privacy.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(OPENING);
+                privacy.end_if_still_gone(ticket);
+            });
+        }
+    }
     fn hold(&self) -> Option<&'static str> {
         if takeover::signaled() {
             self.take_over(takeover::LOCAL);
@@ -165,6 +183,13 @@ impl Platform for WinPlatform {
     }
     fn start(&self) {
         crate::transfer::spawn();
+        // Every frame and mouse message passes through here, beside a game that fills the CPU.
+        // SAFETY: the pseudo handle of this process.
+        if let Err(e) =
+            unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS) }
+        {
+            tracing::warn!("cannot raise the agent's priority: {e}");
+        }
         let _ = takeover::signaled(); // a Ctrl+Alt+Del from before this start is not a request now
         self.privacy.recover();
     }

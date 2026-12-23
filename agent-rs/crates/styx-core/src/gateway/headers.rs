@@ -1,7 +1,7 @@
 //! Proxy header rules and redirect rewriting (contract §4.4).
 
 /// Never forwarded to or from the engine.
-pub const HOP: [&str; 9] = [
+pub const HOP: [&str; 8] = [
     "host",
     "connection",
     "keep-alive",
@@ -10,7 +10,6 @@ pub const HOP: [&str; 9] = [
     "authorization",
     "origin",
     "content-length",
-    "accept-encoding",
 ];
 
 pub fn is_hop(name: &str) -> bool {
@@ -87,12 +86,12 @@ mod tests {
             "Authorization",
             "origin",
             "Content-Length",
-            "ACCEPT-ENCODING",
         ] {
             assert!(is_hop(h), "{h}");
         }
         assert!(!is_hop("cookie"));
-        assert_eq!(HOP.len(), 9);
+        assert!(!is_hop("accept-encoding"));
+        assert_eq!(HOP.len(), 8);
     }
     #[test]
     fn relative_location_rows() {

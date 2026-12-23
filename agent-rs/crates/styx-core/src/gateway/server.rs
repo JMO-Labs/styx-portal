@@ -121,6 +121,12 @@ impl Shared {
         due
     }
 
+    /// Whether no viewer is connected or being handed over.
+    pub fn idle(&self) -> bool {
+        let rt = self.rt.lock().unwrap();
+        rt.ws_conns + rt.rtc_conns + rt.handover == 0
+    }
+
     /// Tell the platform when the total connection count crosses zero.
     pub async fn notify_stream(&self, active: bool) {
         let p = self.platform.clone();
@@ -189,6 +195,8 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
             _ = shared.cancel.cancelled() => break,
             r = listener.accept() => {
                 let Ok((stream, _)) = r else { continue };
+                // No Nagle: it would hold the tail of each frame for an acknowledgement.
+                let _ = stream.set_nodelay(true);
                 let sh = shared.clone();
                 tokio::spawn(async move {
                     let svc = hyper::service::service_fn({
