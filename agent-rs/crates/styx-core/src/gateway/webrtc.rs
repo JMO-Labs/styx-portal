@@ -224,10 +224,13 @@ async fn session(
     let sock = sh.next_sock();
     let (ktx, krx) = unbounded_channel();
     let now = now_unix();
-    let first = {
+    let (first, ready) = {
         let mut rt = sh.rt.lock().unwrap();
         let before = rt.ws_conns + rt.rtc_conns;
         rt.rtc_conns += 1;
+        if before == 0 {
+            rt.ready = CancellationToken::new();
+        }
         let s = rt
             .sessions
             .entry(sid.clone())
@@ -238,12 +241,15 @@ async fn session(
         rt.viewers.register(&sid, sock, &label, ktx);
         rt.state.last_input_ts = now;
         sh.write_state_locked(&mut rt);
-        before == 0
+        (before == 0, rt.ready.clone())
     };
     drop(handover); // counted: the old sockets' closes can no longer zero the count
     if first {
         sh.notify_stream(true).await;
+        ready.cancel();
     }
+    // Its media goes past this gateway, so nothing passes before the screens are ready.
+    ready.cancelled().await;
     raw_pump(&sh, socket, up, || watch(&sh, &sid), Some(krx)).await;
     let now = now_unix();
     let (zero, cancels) = {

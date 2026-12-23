@@ -174,10 +174,13 @@ async fn session(
     let sock = sh.next_sock();
     let (ktx, krx) = unbounded_channel();
     let opened = now_unix();
-    let (first, start) = {
+    let (first, start, ready) = {
         let mut rt = sh.rt.lock().unwrap();
         let before = rt.ws_conns + rt.rtc_conns;
         rt.ws_conns += 1;
+        if before == 0 {
+            rt.ready = CancellationToken::new();
+        }
         rt.state.last_input_ts = opened;
         if rt.ws_conns == 1 {
             rt.got_frame = false;
@@ -189,13 +192,19 @@ async fn session(
         let grace = sh.cfg.timing.grace.as_secs_f64();
         let start = rt.viewers.session_start(&vid, opened, grace);
         sh.write_state_locked(&mut rt);
-        (before == 0, start)
+        (before == 0, start, rt.ready.clone())
     };
     drop(handover); // counted: the old sockets' closes can no longer zero the count
     if first {
-        sh.notify_stream(true).await;
+        let (sh, ready) = (sh.clone(), ready.clone());
+        tokio::spawn(async move {
+            sh.notify_stream(true).await;
+            ready.cancel();
+        });
     }
-    pump(&sh, socket, up, &vid, opened, start, krx).await;
+    pump(&sh, socket, up, &vid, (opened, start), krx, &ready).await;
+    // A page that left early: the platform hears of the end only after the start.
+    ready.cancelled().await;
     let now = now_unix();
     let (zero, cancels) = {
         let mut rt = sh.rt.lock().unwrap();
@@ -222,9 +231,9 @@ async fn pump(
     socket: WebSocket,
     up: Upstream,
     vid: &str,
-    opened: f64,
-    start: f64,
+    (opened, start): (f64, f64),
     mut kick: UnboundedReceiver<(u16, String)>,
+    ready: &CancellationToken,
 ) {
     let t = &sh.cfg.timing;
     let (csink, mut cstream) = socket.split();
@@ -233,6 +242,8 @@ async fn pump(
     let epoch = Instant::now();
     let last_rx = AtomicU64::new(0); // ms since `epoch`
     let c2u = async {
+        // The page's settings start the capture, so they wait for the platform's screens.
+        ready.cancelled().await;
         let mut stall = StallClock::new(now_unix());
         loop {
             // Woken without a message too: a page that waits for a picture may send nothing.
@@ -267,10 +278,12 @@ async fn pump(
             if matches!(m, TMsg::Close(_)) {
                 break;
             }
-            if let TMsg::Binary(b) = &m
-                && is_frame(b)
-            {
-                sh.mark_frame();
+            if let TMsg::Binary(b) = &m {
+                // The engine's greeting goes out at once and saves a round trip; no picture does.
+                ready.cancelled().await;
+                if is_frame(b) {
+                    sh.mark_frame();
+                }
             }
             let Some(out) = to_client(m) else { continue };
             if csink.lock().await.send(out).await.is_err() {
