@@ -23,7 +23,7 @@ pub(crate) use lock::system_dir;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use styx_core::platform::{EngineProcess, EngineSpec};
 
 const MARKER: &str = "privacy-active";
