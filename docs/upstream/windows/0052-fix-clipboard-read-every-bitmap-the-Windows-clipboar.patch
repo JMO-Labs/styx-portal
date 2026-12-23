@@ -1,0 +1,167 @@
+From 392c77bf5ae90090e50340eb9fb3ab9c6218b04f Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Wed, 23 Dec 2026 15:04:59 -0500
+Subject: [PATCH] fix(clipboard): read every bitmap the Windows clipboard hands
+ out
+
+An image an application puts on the clipboard as a bitmap reaches a CF_DIB
+reader as a 32-bit one with channel masks, which the reader refused along
+with every depth but 32 bits. The fourth byte of the pixels it did take is
+reserved, commonly zero, and made the picture transparent. The BMP decoder
+reads the format whole.
+---
+ crates/selkies/src/clipboard/win32.rs | 121 ++++++++++++++++++--------
+ 1 file changed, 84 insertions(+), 37 deletions(-)
+
+diff --git a/crates/selkies/src/clipboard/win32.rs b/crates/selkies/src/clipboard/win32.rs
+index c87aaf2..3048b2d 100644
+--- a/crates/selkies/src/clipboard/win32.rs
++++ b/crates/selkies/src/clipboard/win32.rs
+@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock};
+ use std::time::{Duration, Instant};
+ 
+ use bytes::Bytes;
++use image::codecs::bmp::BmpDecoder;
++use image::{DynamicImage, ImageDecoder};
+ use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+ use windows::Win32::System::DataExchange::{
+     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+@@ -184,49 +186,23 @@ fn text_payload(bytes: &[u8]) -> Payload {
+     Payload::text(text.trim_end_matches('\0').to_string())
+ }
+ 
+-/// A top-down 32-bit BGRA DIB to PNG bytes.
++/// A `CF_DIB` image to PNG bytes: a bitmap file without its file header, in any depth and
++/// compression an application or the system's own conversion leaves there. The fourth byte of a
++/// 32-bit pixel is reserved in this format, commonly zero, and is no alpha.
+ fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
+-    if dib.len() < 40 {
+-        return None;
+-    }
+-    let le = |at: usize| -> Option<u32> {
+-        Some(u32::from_le_bytes(dib.get(at..at + 4)?.try_into().ok()?))
+-    };
+-    let width = le(4)?;
+-    let raw_height = le(8)? as i32;
+-    let bpp = u16::from_le_bytes(dib.get(14..16)?.try_into().ok()?) as usize;
+-    let compression = le(16)?;
+-    if width == 0 || width > 16384 || bpp != 32 || compression != 0 {
+-        return None;
+-    }
+-    let height = raw_height.unsigned_abs();
+-    // Compared in `u64` so a hostile height cannot overflow `usize` (32-bit) past the cap.
+-    if height == 0
++    let decoder = BmpDecoder::new_without_file_header(Cursor::new(dib)).ok()?;
++    let (width, height) = decoder.dimensions();
++    if width == 0
++        || height == 0
+         || u64::from(width) * u64::from(height) > u64::try_from(MAX_IMAGE).unwrap_or(u64::MAX)
+     {
+         return None;
+     }
+-    let (width, height) = (width as usize, height as usize);
+-    let stride = ((width * bpp).div_ceil(32)) * 4;
+-    let pixels = dib.get(40..)?.get(..stride.checked_mul(height)?)?;
+-    let mut rgba = Vec::with_capacity(width * height * 4);
+-    for y in 0..height {
+-        let row = if raw_height > 0 {
+-            &pixels[(height - 1 - y) * stride..(height - y) * stride]
+-        } else {
+-            &pixels[y * stride..(y + 1) * stride]
+-        };
+-        for x in 0..width {
+-            let b = row[x * 4];
+-            let g = row[x * 4 + 1];
+-            let r = row[x * 4 + 2];
+-            let a = row[x * 4 + 3];
+-            rgba.extend_from_slice(&[r, g, b, a]);
+-        }
+-    }
+-    let image = image::RgbaImage::from_raw(width as u32, height as u32, rgba)?;
+     let mut out = Cursor::new(Vec::new());
+-    image.write_to(&mut out, image::ImageFormat::Png).ok()?;
++    DynamicImage::from_decoder(decoder)
++        .ok()?
++        .write_to(&mut out, image::ImageFormat::Png)
++        .ok()?;
+     Some(out.into_inner())
+ }
+ 
+@@ -435,3 +411,74 @@ pub fn display_is_xwayland(_display: &str) -> bool {
+ pub fn resolve_uri_list_image(_data: &[u8]) -> Option<(Vec<u8>, &'static str)> {
+     None
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A bottom-up 2x2 DIB, red over blue: its header, the `masks` behind it, then `rows`.
++    fn dib(bpp: u16, compression: u32, masks: &[u32], rows: &[u8]) -> Vec<u8> {
++        let mut dib = Vec::new();
++        for v in [
++            40u32,
++            2,
++            2,
++            1 | u32::from(bpp) << 16,
++            compression,
++            0,
++            0,
++            0,
++            0,
++            0,
++        ] {
++            dib.extend(v.to_le_bytes());
++        }
++        dib.extend(masks.iter().flat_map(|m| m.to_le_bytes()));
++        dib.extend(rows);
++        dib
++    }
++
++    fn pixels(png: &[u8]) -> Vec<[u8; 4]> {
++        let image = image::load_from_memory(png).unwrap().to_rgba8();
++        assert_eq!(image.dimensions(), (2, 2));
++        image.pixels().map(|p| p.0).collect()
++    }
++
++    const RED: [u8; 4] = [255, 0, 0, 255];
++    const BLUE: [u8; 4] = [0, 0, 255, 255];
++
++    #[test]
++    fn a_dib_in_the_shapes_windows_hands_out_reads_as_its_opaque_picture() {
++        let (red, blue) = ([0, 0, 255, 0], [255, 0, 0, 0]);
++        let rows = [blue, blue, red, red].concat();
++        let masks = [0xff_0000, 0xff00, 0xff];
++        let packed = [[255, 0, 0, 255, 0, 0, 0, 0], [0, 0, 255, 0, 0, 255, 0, 0]].concat();
++        for (shape, dib) in [
++            ("a bitmap the system converted", dib(32, 3, &masks, &rows)),
++            ("32 bits, the last reserved", dib(32, 0, &[], &rows)),
++            ("24 bits, rows padded", dib(24, 0, &[], &packed)),
++        ] {
++            let png = dib_to_png(&dib).expect(shape);
++            assert_eq!(pixels(&png), [RED, RED, BLUE, BLUE], "{shape}");
++        }
++    }
++
++    #[test]
++    fn a_png_put_as_a_dib_reads_back() {
++        let picture = image::RgbaImage::from_fn(2, 2, |_, y| image::Rgba([RED, BLUE][y as usize]));
++        let mut png = Cursor::new(Vec::new());
++        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
++        let dib = png_to_dib(png.get_ref()).unwrap();
++        assert_eq!(pixels(&dib_to_png(&dib).unwrap()), [RED, RED, BLUE, BLUE]);
++    }
++
++    #[test]
++    fn a_dib_cut_short_or_past_the_size_limit_is_none() {
++        assert!(dib_to_png(&[]).is_none());
++        assert!(dib_to_png(&dib(32, 0, &[], &[0; 4])).is_none(), "cut short");
++        let mut huge = dib(32, 0, &[], &[0; 16]);
++        huge[4..8].copy_from_slice(&60_000u32.to_le_bytes());
++        huge[8..12].copy_from_slice(&60_000u32.to_le_bytes());
++        assert!(dib_to_png(&huge).is_none(), "3.6 gigapixels");
++    }
++}
+-- 
+2.53.0
+
