@@ -53,6 +53,39 @@ async fn files_listing_and_escape() {
 }
 
 #[tokio::test]
+async fn a_large_file_arrives_whole() {
+    let e = fake_engine().await;
+    let fd = files_gw_dir();
+    let data: Vec<u8> = (0..3_000_001u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(fd.path().join("big.bin"), &data).unwrap();
+    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
+    let r = get(&g, "/files/big.bin").send().await.unwrap();
+    assert_eq!(r.headers()["content-length"], "3000001");
+    assert!(r.bytes().await.unwrap() == data);
+    let head = client()
+        .head(g.url("/files/big.bin"))
+        .basic_auth(USER, Some(PASS))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head.headers()["content-length"], "3000001");
+}
+
+/// A sparse file no memory could hold: it is sent as it is read.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_download_is_not_read_into_memory_first() {
+    let e = fake_engine().await;
+    let fd = files_gw_dir();
+    let huge = std::fs::File::create(fd.path().join("huge.bin")).unwrap();
+    huge.set_len(1 << 40).unwrap();
+    let g = start_gw(e.addr.port(), Some(fd.path().to_path_buf()), |_| {}).await;
+    let mut r = get(&g, "/files/huge.bin").send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(!r.chunk().await.unwrap().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn files_denied_by_platform_acl_is_404() {
     let e = fake_engine().await;
     let fd = files_gw_dir();
