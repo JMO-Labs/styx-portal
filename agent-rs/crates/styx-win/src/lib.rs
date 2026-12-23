@@ -29,6 +29,8 @@ pub mod msi;
 #[cfg(windows)]
 mod platform;
 #[cfg(windows)]
+mod pointer;
+#[cfg(windows)]
 pub mod privacy;
 #[cfg(windows)]
 pub mod session;

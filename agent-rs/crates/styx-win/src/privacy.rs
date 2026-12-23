@@ -375,6 +375,11 @@ impl Privacy {
                 Err(e) => Self::fail(st, "restore displays", e),
             }
         }
+        if self.dir.join(crate::pointer::RECORD).exists()
+            && let Err(e) = run_helper("pointer")
+        {
+            Self::fail(st, "restore the mouse curve", e);
+        }
         st.vdd = None; // Drop removes the display
         st.screen = None;
         st.parsec = None;

@@ -9,6 +9,8 @@
 //! takeover signal for the agent ([`crate::takeover`]). It counts when Del is seen under Ctrl+Alt
 //! or when the secure desktop takes the keyboard while Ctrl+Alt is held.
 //!
+//! It also holds the mouse curve flat for the viewer ([`crate::pointer`]).
+//!
 //! Fail to locked: the hook never hands input back to an unlocked console. When the agent dies
 //! it locks the workstation itself, keeps blocking, and exits only once the console is confirmed
 //! locked. A hook whose agent is gone (marker removed by the restarted agent's recovery) exits as
@@ -111,6 +113,7 @@ pub fn run(parent: u32) -> Result<(), String> {
     let marker = crate::privacy::marker_path();
     let mut parent_dead = false;
     let mut signaled = false;
+    let mut curve_failed = false;
     loop {
         // SAFETY: wakes for the parent exiting (until it has), a queued message, or the poll tick.
         let r = unsafe {
@@ -141,6 +144,14 @@ pub fn run(parent: u32) -> Result<(), String> {
             }
         } else if locked && !marker.exists() {
             break; // orphaned: the restarted agent's recovery locked and cleared the marker
+        }
+        // Not on a locked console: there the session may be ending, with the curve put back.
+        if !locked
+            && !parent_dead
+            && let Err(e) = crate::pointer::hold_flat()
+            && !std::mem::replace(&mut curve_failed, true)
+        {
+            eprintln!("{e}");
         }
         let mut msg = MSG::default();
         // SAFETY: standard message pump; LL hooks run inside PeekMessage/GetMessage.

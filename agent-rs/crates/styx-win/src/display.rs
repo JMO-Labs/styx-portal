@@ -21,7 +21,7 @@ const HELPER_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `virtual-only` waits for a freshly added monitor to appear in the display config.
 const APPEAR_TIMEOUT: Duration = Duration::from_secs(8);
 
-pub const OPS: [&str; 9] = [
+pub const OPS: [&str; 10] = [
     "serve",
     "snapshot",
     "virtual-only",
@@ -30,6 +30,7 @@ pub const OPS: [&str; 9] = [
     "virtual-existing",
     "restore",
     "gather",
+    "pointer",
     "dump",
 ];
 
@@ -261,6 +262,7 @@ pub fn helper_main(op: &str) -> Result<(), String> {
             gather();
             Ok(())
         }
+        "pointer" => crate::pointer::restore(),
         // Diagnostics: the active layout, one line per display.
         "dump" => topology::describe().map(|l| l.iter().for_each(|x| println!("{x}"))),
         other => Err(format!("unknown display op {other:?}")),
