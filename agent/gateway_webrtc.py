@@ -193,7 +193,9 @@ class WebRTCGateway:
         refuse = None
         if s is not None and s.dead:
             refuse = (FINAL_CODE, b"session ended")
-        elif not shared and (why := await self.taker.refusal(
+        elif shared:
+            await self.taker.take_watch(sid, label)
+        elif (why := await self.taker.refusal(
                 sid, take, label, asks, self.hold_s)):
             refuse = (refit.BUSY_CODE, why)
             self.log(f"webrtc reject sid={sid[:8]}: seat in use by another tab")

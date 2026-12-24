@@ -117,6 +117,11 @@ async def test_webrtc_moves_the_same_way(tmp_path):
         b = await sig("B", "styx_dev=iPad", "styx_takeover=1")
         await told
         assert not b.closed and not any("styx_" in q for q in seen)
+        w1 = await sig("W1", "styx_dev=Mac", "role=viewer")
+        told = asyncio.create_task(_closed_with(w1, takeover.MOVED_CODE, reason="moved:iPhone"))
+        w2 = await sig("W2", "styx_dev=iPhone", "role=viewer")      # one watcher: the newest
+        await told
+        assert not w2.closed and not b.closed
     finally:
         await client.close()
         await up.close()

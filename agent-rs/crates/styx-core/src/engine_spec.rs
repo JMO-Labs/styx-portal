@@ -193,6 +193,12 @@ pub fn build_engine_spec(
         "--force-aligned-resolution=false|locked".into(),
         bitrate_arg(s),
         "--enable-sharing=false".into(),
+        // Another device may watch, read-only; it has no other way in: no input, no gamepad.
+        "--enable-shared=true|locked".into(),
+        "--enable-collab=false|locked".into(),
+        "--enable-player2=false|locked".into(),
+        "--enable-player3=false|locked".into(),
+        "--enable-player4=false|locked".into(),
         "--raw-pointer-motion=false".into(),
     ];
     let mut env = BTreeMap::new();
@@ -412,6 +418,11 @@ mod tests {
             "--framerate=60",
             "--second-screen=true",
             "--enable-sharing=false",
+            "--enable-shared=true|locked",
+            "--enable-collab=false|locked",
+            "--enable-player2=false|locked",
+            "--enable-player3=false|locked",
+            "--enable-player4=false|locked",
             "--raw-pointer-motion=false",
             "--video-10bit=false|locked",
             "--force-aligned-resolution=false|locked",

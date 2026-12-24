@@ -156,7 +156,7 @@ Source: `e2e/stream-ab/RESULTS-2026-10-30.md`.
 
 * **Second screen** is disabled (`--second-screen=false`); an upstream limit.
 * **Mirror mode** is X11 only; Wayland hosts use a seat.
-* **One controller** per seat. Another device is told who has the seat (close code 4003) and may take over; the first is then told where the stream went (4004) and may take it back.
+* **One controller** per seat. Another device is told who has the seat (close code 4003) and may take over; the first is then told where the stream went (4004) and may take it back. Others may watch (any number over WebSockets, one over WebRTC, the newest): `?role=viewer#shared` gets the picture and no input, and offers "Take control". The idle timeout applies to watchers too.
 * **Printing, microphone, webcam, gamepad, 10-bit** are disabled and locked in the engine command until their phases ship.
 * **4:4:4 chroma** is opt-in: no AMD/Intel VA-API driver encodes H.264 4:4:4, so selkies would fall back to CPU x264.
 * **Software AV1/HEVC are never offered**; a host without a hardware encoder streams H.264 only.

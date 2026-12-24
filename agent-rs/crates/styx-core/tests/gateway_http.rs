@@ -263,6 +263,11 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
     let opening = json!({"w":1500,"h":860,"opening":true});
     assert_eq!(post(opening).await.unwrap().status(), 204);
     assert_eq!(g.platform.viewports()[3..], [(1500, 860), (1, 1)]);
+    // While someone streams, another device's page must not size their desktop by loading.
+    let _a = ws_connect(&g, "styx_vid=A").await;
+    let phone = json!({"w":400,"h":800,"opening":true});
+    assert_eq!(post(phone).await.unwrap().status(), 204);
+    assert_eq!(g.platform.viewports().len(), 5);
 }
 
 #[tokio::test]
