@@ -12,6 +12,8 @@ macro_rules! shim {
     };
 }
 
+/// First of all: the other shims read the density it steadies.
+pub const HIDDEN: &str = shim!("hidden");
 pub const TITLE: &str = shim!("title");
 pub const FAVICON: &str = shim!("favicon");
 pub const IDLE: &str = shim!("idle");
@@ -47,6 +49,7 @@ fn put(html: &mut String, script: &str, prepend: bool) {
 
 pub fn inject(html: &str, cfg: &GatewayConfig, icon_etag: Option<&str>) -> String {
     let mut h = html.to_string();
+    put(&mut h, HIDDEN, true);
     put(
         &mut h,
         &TITLE

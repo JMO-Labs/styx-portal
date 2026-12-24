@@ -13,6 +13,7 @@ CLOSE_WAIT_S = 1.0      # a device that is gone never answers the close
 HELD_S = 3.0            # the count of viewers stays above 0 this long, until the new one is counted
 FALLBACK = "another device"
 JS = Path(__file__).with_name("shim_takeover.js")
+HIDDEN_JS = JS.with_name("shim_hidden.js")
 
 
 def label_of(raw: str) -> str:
@@ -86,4 +87,4 @@ def inject(html: str) -> str:
     """First in the head: it wraps WebSocket and Worker before any other script does."""
     if "<head>" not in html:
         return html
-    return html.replace("<head>", f'<head><script id="styx-takeover">{JS.read_text()}</script>', 1)
+    return html.replace("<head>", f'<head>{HIDDEN_JS.read_text()}<script id="styx-takeover">{JS.read_text()}</script>', 1)
