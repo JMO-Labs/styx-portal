@@ -65,10 +65,19 @@ class Takeover:
         self.last = (now, label)
         self.held += 1
         asyncio.get_running_loop().call_later(HELD_S, self._release)
-        await asyncio.wait([asyncio.ensure_future(
-            ws.close(code=MOVED_CODE, message=f"moved:{label}".encode()))
-            for r in others for ws in list(r.socks)], timeout=CLOSE_WAIT_S)
+        await self._move(others, label)
         return None
+
+    async def take_watch(self, vid: str, label: str) -> None:
+        """Over WebRTC selkies keeps one watcher: two would throw each other out for ever. The
+        newest has it, and the older is told, which ends its retries."""
+        await self._move([r for r in self.viewers.live() if r.shared and r.vid != vid], label)
+
+    async def _move(self, recs, label: str) -> None:
+        closes = [asyncio.ensure_future(ws.close(code=MOVED_CODE, message=f"moved:{label}".encode()))
+                  for r in recs for ws in list(r.socks)]
+        if closes:
+            await asyncio.wait(closes, timeout=CLOSE_WAIT_S)
 
     def _release(self) -> None:
         self.held -= 1

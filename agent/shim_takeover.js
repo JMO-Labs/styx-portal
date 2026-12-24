@@ -1,4 +1,4 @@
-var W=window.WebSocket,PM=Worker.prototype.postMessage,t0=Date.now(),shown=false;
+var W=window.WebSocket,PM=Worker.prototype.postMessage,t0=Date.now(),shown=false,gone=false;
 function platform(){var u=navigator.userAgent||'',p=(navigator.userAgentData&&navigator.userAgentData.platform)||'';
 if(/iPhone/.test(u))return'iPhone';if(/iPad/.test(u)||(/Mac/.test(u)&&navigator.maxTouchPoints>1))return'iPad';
 if(/Android/.test(u))return'Android';if(/Windows/.test(u)||/Windows/.test(p))return'Windows';if(/Mac/.test(u))return'Mac';if(/Linux|X11/.test(u))return'Linux';return''}
@@ -31,6 +31,7 @@ function handle(c,r){r=String(r||'');var x;
 if(c===4003&&r.indexOf('busy:')===0){x=r.slice(5)||'another device';
 show('In use on '+x,'Take over to move the stream here, or watch without control.',[btn('Take over',function(){go('styx_takeover','1')},true),btn('Watch',function(){go('role','viewer')})]);return true}
 if(c===4004&&r.indexOf('moved:')===0){x=r.slice(6)||'another device';
+if(watching){gone=true;show('Watching on '+x,'Over WebRTC, one device can watch at a time.',[btn('Watch here',function(){go('role','viewer')},true)]);return true}
 show('Moved to '+x,'The stream is now on another device.',[btn('Take back',function(){go('styx_takeover','1')},true)]);return true}
 return false}
 // A watcher sees no input reach the seat, so say why and offer the way out.
@@ -41,5 +42,7 @@ b.style.cssText+=';position:fixed;top:12px;left:50%;transform:translateX(-50%);z
 var WK=window.Worker;function SWk(u,o){var w=o===undefined?new WK(u):new WK(u,o);
 w.addEventListener('message',function(e){var m=e.data;if(m&&m.type==='close'&&handle(m.code,m.reason))e.stopImmediatePropagation()});return w}
 SWk.prototype=WK.prototype;window.Worker=SWk;
-function SW(u,p){var s=tag(String(u)),w=p===undefined?new W(s):new W(s,p);if(gw(s))w.addEventListener('close',close);return w}
+// A replaced watcher's page would connect again by itself and throw the new one out: it gets a socket that never opens.
+function mute(){var w=new EventTarget();w.readyState=0;w.send=w.close=function(){};return w}
+function SW(u,p){if(gone&&gw(String(u)))return mute();var s=tag(String(u)),w=p===undefined?new W(s):new W(s,p);if(gw(s))w.addEventListener('close',close);return w}
 SW.prototype=W.prototype;SW.CONNECTING=0;SW.OPEN=1;SW.CLOSING=2;SW.CLOSED=3;window.WebSocket=SW;

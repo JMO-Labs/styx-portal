@@ -197,6 +197,7 @@ pub async fn signaling(sh: Arc<Shared>, req: axum::extract::Request) -> Response
                 Err(who) => Some((BUSY_CODE, format!("busy:{who}"))),
             }
         } else if shared {
+            rt.viewers.take_watch(&sid, &flags.label);
             None
         } else {
             rt.viewers

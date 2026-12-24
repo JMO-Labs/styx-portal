@@ -340,7 +340,7 @@ Reader `health.read_stream_mode` `:20`: `strip()`ped content must be in the same
 | Code | Reason bytes | Where / meaning | Client behaviour |
 |---|---|---|---|
 | **4003** (`refit.BUSY_CODE`, `refit.py:14`) | `busy:<label of the active device>`, or from the Python gateway `superseded: in use on another device` to a page that sends no `styx_dev` (label ≤ 32 chars) | busy refusal (stream and signaling); also a take-over refused by the 1.5 s guard | do not auto-take-over; Rust page shim offers Take over / Watch |
-| **4004** (Rust gateway) | `moved:<label of the new device>` | sent to every socket of the other non-shared vids when a connection with `styx_takeover=1` takes the stream over (stream and signaling); `role=viewer` sockets are never closed | page shim shows "Moved to X" + Take back; no reconnect |
+| **4004** (Rust gateway) | `moved:<label of the new device>` | sent to every socket of the other non-shared vids when a connection with `styx_takeover=1` takes the stream over (stream and signaling); `role=viewer` sockets stay. On signaling, a new `role=viewer` vid closes the other viewers' sockets the same way (the engine keeps one WebRTC viewer) | page shim shows "Moved to X" + Take back; no reconnect |
 | 4003 | `no owner session` | sub-display (`styx_sub`) whose owner vid has no live non-shared socket (`gateway.py:356-361`; webrtc: owner missing/dead/no socks/expired, `gateway_webrtc.py:235-239`) | – |
 | 4003 | `owner closed` | sub sockets closed when owner's last socket closes | – |
 | **4001** (`FINAL_CODE`, `gateway_webrtc.py:23`; literal in `gateway.py:476`) | `idle timeout` | stream idle close (§5.4) | final: client must not reconnect |

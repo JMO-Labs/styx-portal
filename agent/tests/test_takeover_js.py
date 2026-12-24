@@ -16,7 +16,7 @@ function boot(url) {
     appendChild(c) { this.children.push(c); this.firstChild = this.children[0] }});
   class WS { constructor(u) { this.url = u; this.on = {}; socks.push(this) } addEventListener(e, f) { this.on[e] = f } }
   class Wk { postMessage() {} }
-  const win = {WebSocket: WS, Worker: Wk, navigator: {userAgent: 'Linux'}, URLSearchParams, encodeURIComponent, Date, Object, String, Array,
+  const win = {WebSocket: WS, Worker: Wk, navigator: {userAgent: 'Linux'}, URLSearchParams, encodeURIComponent, EventTarget, Date, Object, String, Array,
     location: {get search() { return loc.search }, get hash() { return loc.hash }, pathname: loc.pathname, reload() { reloads++ }},
     history: {replaceState(a, b, u) { loc.href = new URL(u, loc).href }},
     document: {createElement: el, body: {appendChild(c) { kids.push(c) }}}, addEventListener(e, f) { if (e === 'DOMContentLoaded') f() }};
@@ -36,6 +36,9 @@ for (const h of ['', '#shared', '#player2']) {
   p = boot('https://h/s/?role=viewer' + h); assert.strictEqual(p.loc.hash, '#shared');
   assert(/[?&]role=viewer/.test(p.open(RTC))); assert.strictEqual(p.open(WSS).split('role=viewer').length, 2);
 }
+p.socks[p.socks.length - 1].on.close({code: 4004, reason: 'moved:iPad', stopImmediatePropagation() {}});
+assert.strictEqual(p.kids[1].children[0].children[2].children[0].textContent, 'Watch here');
+const had = p.socks.length; new p.win.WebSocket('wss://h' + RTC); assert.strictEqual(p.socks.length, had);  // and stays quiet
 // and can take control: neither the role nor the hash stays behind
 p.kids[0].onclick(); assert.strictEqual(p.loc.search + p.loc.hash, '?styx_takeover=1');
 """

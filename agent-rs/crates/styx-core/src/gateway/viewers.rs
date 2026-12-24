@@ -134,7 +134,7 @@ impl Viewers {
     /// Move the stream to `vid`: ask every other live non-shared vid's sockets to close
     /// `4004 moved:<label>`. `Err(label)` when a take-over happened less than
     /// [`GUARD_S`] ago (nothing is closed). Nothing to move (a reload of the same tab)
-    /// is `Ok(0)` and does not arm the guard. Shared viewers are never closed.
+    /// is `Ok(0)` and does not arm the guard. Shared viewers stay.
     pub fn take_over(&mut self, vid: &str, label: &str, now: f64) -> Result<usize, String> {
         let others = |r: &Rec| !r.shared && !r.socks.is_empty();
         if !self.by_vid.iter().any(|(k, r)| k != vid && others(r)) {
@@ -154,6 +154,15 @@ impl Viewers {
         }
         self.last_takeover = Some((now, label.to_string()));
         Ok(n)
+    }
+
+    /// Over WebRTC the engine keeps one watcher: two would throw each other out for ever. The
+    /// newest has it; the others' sockets close `4004 moved:<label>`, which ends their retries.
+    pub fn take_watch(&mut self, vid: &str, label: &str) {
+        let others = self.by_vid.iter().filter(|(k, r)| *k != vid && r.shared);
+        for (_, k) in others.flat_map(|(_, r)| &r.kicks) {
+            let _ = k.send((MOVED_CODE, format!("moved:{label}")));
+        }
     }
 
     /// A sub-display window needs its owner tab to be a live, non-shared viewer.

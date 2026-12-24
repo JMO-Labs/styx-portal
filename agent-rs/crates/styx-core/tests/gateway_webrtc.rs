@@ -220,5 +220,15 @@ async fn signaling_takeover_and_viewer_exempt() {
         (4004, "moved:Mac".into())
     );
     send_echo(&mut v, "still here").await;
+    // The engine keeps one watcher: the newest, and the older is told rather than left to fight.
+    let mut w = ws_connect_at(&g, SIG, "styx_vid=W&styx_dev=iPad&role=viewer", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        expect_close(&mut v, MS(2000)).await,
+        (4004, "moved:iPad".into())
+    );
+    send_echo(&mut w, "watch").await;
+    send_echo(&mut b, "undisturbed").await;
     assert_eq!(g.platform.stream_events(), vec![true]);
 }
