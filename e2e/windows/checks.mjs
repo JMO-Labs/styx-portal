@@ -96,6 +96,19 @@ const CASES = {
   async refresh() {
     const { b, p } = await open(false);
     try {
+      // A slow refresh says which step of the WebRTC connection it waited on.
+      await p.addInitScript(() => {
+        const steps = self.__steps = [], Peer = self.RTCPeerConnection;
+        const note = (s) => steps.push(`${Math.round(performance.now())} ${s}`);
+        self.RTCPeerConnection = class extends Peer {
+          constructor(...a) {
+            super(...a); note('peer');
+            this.addEventListener('track', (e) => note(`track ${e.track.kind}`));
+            this.addEventListener('iceconnectionstatechange', () => note(`ice ${this.iceConnectionState}`));
+            this.addEventListener('connectionstatechange', () => note(`connection ${this.connectionState}`));
+          }
+        };
+      });
       const t0 = Date.now(); p.reload({ waitUntil: 'commit' }).catch(() => {}); await p.waitForTimeout(100);
       while (Date.now() - t0 < 10000) {
         const lit = await p.evaluate(() => [...document.querySelectorAll('video,canvas')].some((e) => {
@@ -103,7 +116,8 @@ const CASES = {
           const c = new OffscreenCanvas(64, 40), g = c.getContext('2d'); g.drawImage(e, 0, 0, 64, 40);
           const d = g.getImageData(0, 0, 64, 40).data; return d.some((v, i) => i % 4 < 3 && v > 20);
         })).catch(() => false);
-        if (lit) return { pass: Date.now() - t0 < 2000, ms: Date.now() - t0 };
+        const ms = Date.now() - t0;
+        if (lit) return ms < 2000 ? { pass: true, ms } : { pass: false, ms, steps: await p.evaluate(() => self.__steps) };
         await p.waitForTimeout(50);
       }
       return { pass: false, ms: null };
