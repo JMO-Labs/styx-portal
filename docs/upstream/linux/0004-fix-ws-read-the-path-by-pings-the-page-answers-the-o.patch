@@ -1,0 +1,564 @@
+From 459e8ab2863266bf0b9c23783545561f83d2306c Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 11:51:59 -0500
+Subject: [PATCH 4/5] fix(ws): read the path by pings the page answers, the
+ opening one included
+
+---
+ crates/selkies/src/ws/client.rs         | 49 ++++++++++++--
+ crates/selkies/src/ws/flight.rs         | 54 +++++++++++++++
+ crates/selkies/src/ws/handler.rs        | 63 +++++++++++++++---
+ crates/selkies/src/ws/link.rs           |  7 ++
+ crates/selkies/src/ws/server.rs         | 35 +++++-----
+ crates/selkies/src/ws/server_tests.rs   | 88 +++++++++++++++++++++++++
+ web/selkies-web-core/selkies-ws-core.ts | 12 +++-
+ 7 files changed, 275 insertions(+), 33 deletions(-)
+
+diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
+index a670a724..7c0d2fe5 100644
+--- a/crates/selkies/src/ws/client.rs
++++ b/crates/selkies/src/ws/client.rs
+@@ -395,6 +395,8 @@ pub struct Client {
+     perms: RwLock<Perms>,
+     pub uplink: Mutex<Uplink>,
+     gz: AtomicBool,
++    /// Whether the page answers `_ping,<n>` itself (`Client::ping_message`).
++    answers_pings: AtomicBool,
+     pad: AtomicBool,
+     /// The page lays the still screen's exact pixels over its video (`_still,1`).
+     still: AtomicBool,
+@@ -413,7 +415,7 @@ pub struct Client {
+     pong_answers: Mutex<Vec<(u64, f64, PongAnswer)>>,
+     /// The round trip of the ping the socket opened with, in milliseconds
+     /// ([`Client::ping_opening`]).
+-    opening_rtt_ms: OnceLock<f64>,
++    opening_rtt_ms: Mutex<Option<f64>>,
+     /// Whether that ping went.
+     opening_ping: watch::Sender<bool>,
+     tx: mpsc::UnboundedSender<Outgoing>,
+@@ -494,6 +496,7 @@ impl Client {
+             perms: RwLock::new(perms),
+             uplink: Mutex::new(Uplink::default()),
+             gz: AtomicBool::new(false),
++            answers_pings: AtomicBool::new(false),
+             pad: AtomicBool::new(false),
+             still: AtomicBool::new(false),
+             frag: AtomicBool::new(false),
+@@ -501,7 +504,7 @@ impl Client {
+             primary: AtomicBool::new(false),
+             still_tiles: StillTiles::default(),
+             pong_answers: Mutex::new(Vec::new()),
+-            opening_rtt_ms: OnceLock::new(),
++            opening_rtt_ms: Mutex::new(None),
+             opening_ping: watch::Sender::new(false),
+             stale_audio: AtomicU64::new(0),
+             audio_written: AtomicU64::new(0),
+@@ -564,6 +567,24 @@ impl Client {
+         self.gz.store(true, Ordering::Relaxed);
+     }
+ 
++    /// Take the page's word that it answers pings itself; whether it is the first time it says so.
++    pub fn set_answers_pings(&self) -> bool {
++        !self.answers_pings.swap(true, Ordering::Relaxed)
++    }
++
++    /// The message a frame leaves as: a clock's ping as the text `_ping,<n>` where the page
++    /// answers those. A proxy that ends the WebSocket answers a protocol ping itself, and
++    /// the clocks would read the way to that proxy as the page's.
++    fn ping_message(&self, frame: Frame) -> Message {
++        if let Frame::Ping(payload) = &frame
++            && self.answers_pings.load(Ordering::Relaxed)
++            && let Ok(counter) = <[u8; 8]>::try_from(payload.as_ref())
++        {
++            return Message::text(format!("_ping,{}", u64::from_be_bytes(counter)));
++        }
++        frame.into_message()
++    }
++
+     /// Whether the page sent `_pad,1` and drops `0x07` padding unread.
+     pub fn pad(&self) -> bool {
+         self.pad.load(Ordering::Relaxed)
+@@ -1108,9 +1129,14 @@ impl Client {
+     /// whatever queue the stream opened with. `answered` is called as its pong is read.
+     pub fn ping_opening(&self, answered: impl FnOnce(&Client) + Send + 'static) {
+         let me = self.me.clone();
++        let by_page = self.answers_pings.load(Ordering::Relaxed);
++        *self.opening_rtt_ms.lock() = None;
+         self.ping_behind_answered(Box::new(move |rtt_s| {
+-            if let Some(client) = me.upgrade() {
+-                let _ = client.opening_rtt_ms.set(rtt_s * 1_000.0);
++            // A socket's own answer is no page's, once the page said it answers itself.
++            if let Some(client) = me.upgrade()
++                && client.answers_pings.load(Ordering::Relaxed) == by_page
++            {
++                client.opening_rtt_ms.lock().get_or_insert(rtt_s * 1_000.0);
+                 answered(&client);
+             }
+         }));
+@@ -1125,7 +1151,7 @@ impl Client {
+ 
+     /// The round trip of the socket's opening ping in milliseconds, `None` until its pong.
+     pub fn opening_rtt_ms(&self) -> Option<f64> {
+-        self.opening_rtt_ms.get().copied()
++        *self.opening_rtt_ms.lock()
+     }
+ 
+     /// The page's own clock, in milliseconds, as it sent the ack just read, and what the ack
+@@ -1150,6 +1176,17 @@ impl Client {
+         back
+     }
+ 
++    /// The ids of the display's frames start over (`Flight::renumbered`).
++    pub fn renumbered(&self) {
++        self.flight.lock().renumbered();
++    }
++
++    /// Whether an ack that counts `received` bytes names a frame of the numbering before the
++    /// last (`Flight::names_an_earlier_frame`).
++    pub fn names_an_earlier_frame(&self, received: u64) -> bool {
++        self.flight.lock().names_an_earlier_frame(received)
++    }
++
+     /// How long its way back holds what the page sends, by its stamps: the least of the last
+     /// few (`Flight::held_back`), which one ack read late or delayed on its own does not
+     /// move.
+@@ -1548,7 +1585,7 @@ pub async fn run_writer<S>(
+             _ => (0, None, false),
+         };
+         let began = now();
+-        let message = out.frame.into_message();
++        let message = client.ping_message(out.frame);
+         let result = write_message(&mut sink, &mut abort, &client, message).await;
+         if result.is_ok() {
+             if out.stale_at.is_some() {
+diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
+index 002e6d07..f55f7d4d 100644
+--- a/crates/selkies/src/ws/flight.rs
++++ b/crates/selkies/src/ws/flight.rs
+@@ -319,6 +319,20 @@ pub struct Flight {
+     reseeded: Option<f64>,
+     /// The frame the last bulk frame the page's count passed carried.
+     counted_frame: Option<u16>,
++    /// Where the frames' numbering last started over (`renumbered`).
++    numbering: Numbering,
++}
++
++/// Where a stream's frame ids stand after they started over.
++#[derive(Clone, Copy, Debug, Default)]
++enum Numbering {
++    /// They never did, or the page has counted a frame of the new ones.
++    #[default]
++    Known,
++    /// No frame of the new ones is written yet.
++    Unwritten,
++    /// Everything written through the first of them.
++    First(u64),
+ }
+ 
+ impl Flight {
+@@ -334,6 +348,26 @@ impl Flight {
+         self.counted_frame
+     }
+ 
++    /// The ids of the frames written from here on start over.
++    pub fn renumbered(&mut self) {
++        self.numbering = Numbering::Unwritten;
++    }
++
++    /// Whether an ack sent when the page had counted `received` bytes names a frame of the
++    /// numbering before the last: no frame of the new one had reached the page. A new frame
++    /// under the same id is out by then, sent less than a way back before that ack arrives,
++    /// and would read as a round trip shorter than the path's.
++    pub fn names_an_earlier_frame(&mut self, received: u64) -> bool {
++        match self.numbering {
++            Numbering::Known => false,
++            Numbering::First(through) if received >= through => {
++                self.numbering = Numbering::Known;
++                false
++            }
++            _ => true,
++        }
++    }
++
+     /// The writer wrote a message at `now`, after a write that `waited` on the socket or
+     /// went at once: `len` bytes of a binary one (none of any other, which the page does
+     /// not count), a `bulk` frame or not, carrying `frame`, a video key frame or not (`key`).
+@@ -347,6 +381,9 @@ impl Flight {
+         waited: bool,
+     ) {
+         self.written += len as u64;
++        if frame.is_some() && matches!(self.numbering, Numbering::Unwritten) {
++            self.numbering = Numbering::First(self.written);
++        }
+         if waited {
+             self.waited_at = now;
+         }
+@@ -2221,6 +2258,23 @@ mod tests {
+         assert!(flight.paced());
+     }
+ 
++    #[test]
++    fn an_ack_names_an_earlier_frame_until_one_of_the_new_numbering_arrived() {
++        let mut flight = Flight::default();
++        flight.wrote(1000, 10.0, true, Some(1), false, false);
++        assert!(!flight.names_an_earlier_frame(0), "one numbering so far");
++        flight.renumbered();
++        assert!(flight.names_an_earlier_frame(1000), "none written yet");
++        flight.wrote(300, 10.05, false, None, false, false);
++        flight.wrote(1000, 10.06, true, Some(1), true, false);
++        assert!(
++            flight.names_an_earlier_frame(1300),
++            "the audio before it arrived, the new frame 1 did not"
++        );
++        assert!(!flight.names_an_earlier_frame(2300), "the new frame 1");
++        assert!(!flight.names_an_earlier_frame(2300), "and for good");
++    }
++
+     #[test]
+     fn a_stream_that_resumes_after_a_pause_is_not_held_to_the_rate_of_the_pause() {
+         // Paced on a narrowed path with frames waiting, then nothing but audio for two
+diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
+index cfa59404..821071ce 100644
+--- a/crates/selkies/src/ws/handler.rs
++++ b/crates/selkies/src/ws/handler.rs
+@@ -21,6 +21,10 @@
+ //! `bufferedAmount` still counts of it (Firefox keeps a message counted after it went out when
+ //! a pong left during it). It is also a page's round trip (the web core's `lib/page-ping.ts`).
+ //!
++//! A page that says `_ping,1` answers the server's `_ping,<n>` with `_pong,<n>`: the clocks'
++//! pings go to it that way (`Client::ping_message`), past any proxy that would answer a
++//! protocol ping on its own.
++//!
+ //! The loop never waits on its own page reading a reply: a reply is queued and watched off
+ //! the loop (`Client::reply`), so input, the heartbeat and the abort keep running while a frame
+ //! ahead of it stands in a stalled path. Only the handshake waits on its own sends, watched,
+@@ -29,7 +33,7 @@
+ //! and watched off the loop (`WsService::tell`), so a page that stops reading holds up no
+ //! other page's loop and is still dropped at its own stall bound.
+ //!
+-//! Dispatch order: `_gz,1`, `_pad,1`, `_frag,1`, `_stillparts,1`, `_still,1` and `_sent,`; the viewer gate; `SETTINGS,`; `_stats,`;
++//! Dispatch order: `_gz,1`, `_ping,1`, `_pong,`, `_pad,1`, `_frag,1`, `_stillparts,1`, `_still,1` and `_sent,`; the viewer gate; `SETTINGS,`; `_stats,`;
+ //! `CLIENT_FRAME_ACK`; `START_VIDEO`; `PAGE_HIDDEN`/`PAGE_SHOWN`; `STOP_VIDEO`; `DECODE_PACE `;
+ //! `LOST_FRAME `; `REQUEST_KEYFRAME`; `START_AUDIO`; `STOP_AUDIO`;
+ //! `SET_NATIVE_CURSOR_RENDERING,`; then the gamepad slot gate, the secure-input gate, the
+@@ -295,7 +299,10 @@ async fn run_socket(
+                 client.set_closed(Some(code.into()));
+                 break;
+             } else if let Some(text) = message.as_text() {
+-                client.heard();
++                // A pong is the socket's answer, not the page's.
++                if !text.starts_with("_pong,") {
++                    client.heard();
++                }
+                 let handling = conn.handle_text(text);
+                 if read_beside(&client, &mut stream, &mut early, handling)
+                     .await
+@@ -363,12 +370,26 @@ pub(crate) async fn read_beside<T, E>(
+                 client.note_pong(message.as_payload());
+                 continue;
+             }
++            if message.as_text().is_some_and(|t| note_page_pong(client, t)) {
++                continue;
++            }
+             held += size(message);
+         }
+         early.push_back(message);
+     }
+ }
+ 
++/// Take a page's own `_pong,<n>` for the ping `n`; whether `text` was one.
++fn note_page_pong(client: &Client, text: &str) -> bool {
++    let Some(n) = text.strip_prefix("_pong,") else {
++        return false;
++    };
++    if let Ok(n) = n.parse::<u64>() {
++        client.note_pong(&n.to_be_bytes());
++    }
++    true
++}
++
+ /// One text the handshake goes on from only once it went, watched as `send_live` watches: a
+ /// peer that takes nothing ends the handshake rather than holding it.
+ async fn handshake_says(client: &Client, text: impl Into<String>) -> bool {
+@@ -398,6 +419,17 @@ pub(crate) struct Connection {
+ }
+ 
+ impl Connection {
++    /// Ping the page ahead of any video, its answer the round trip floor of the display it takes
++    /// (`WsService::seed_floor`).
++    fn ping_opening(&self) {
++        let answered = Arc::downgrade(&self.service);
++        self.client.ping_opening(move |client| {
++            if let Some(service) = answered.upgrade() {
++                service.seed_floor(client);
++            }
++        });
++    }
++
+     pub(crate) fn new(service: Arc<WsService>, client: Arc<Client>) -> Connection {
+         Connection {
+             service,
+@@ -543,12 +575,7 @@ impl Connection {
+         // Behind MODE, which stays the first a page is told, and ahead of all that waits: a page
+         // sends its first SETTINGS as its socket opens, and the rate it kept waits for this
+         // ping's pong (`seat`), read beside this (`read_beside`).
+-        let answered = Arc::downgrade(&service);
+-        self.client.ping_opening(move |client| {
+-            if let Some(service) = answered.upgrade() {
+-                service.seed_floor(client);
+-            }
+-        });
++        self.ping_opening();
+         if secure {
+             // After MODE, which makes the page build the input context this verdict applies to.
+             let granted = service.mk_access_verdict(&perms.role, perms.token.as_deref());
+@@ -672,6 +699,18 @@ impl Connection {
+             self.client.reply(Frame::text("_gz,1"));
+             return Flow::Continue(());
+         }
++        if message == "_ping,1" {
++            // The opening ping may have been a proxy's to answer: the page's own answer replaces
++            // it, still ahead of the first `SETTINGS` and so of any video. Once a socket, since
++            // each ping keeps its answer's callback until a pong comes.
++            if self.client.set_answers_pings() {
++                self.ping_opening();
++            }
++            return Flow::Continue(());
++        }
++        if note_page_pong(&self.client, message) {
++            return Flow::Continue(());
++        }
+         if message == "_pad,1" {
+             // The page drops `0x07` padding unread: its stream may be padded.
+             self.client.set_pad();
+@@ -827,9 +866,15 @@ impl Connection {
+                 };
+                 self.client.note_stamp(sent_ms, said) * 1000.0
+             });
++            let earlier =
++                stamp.is_some_and(|(_, received)| self.client.names_an_earlier_frame(received));
+             let land = {
+                 let mut state = link.lock();
+-                state.note_ack_held_back(frame_id, held_ms, back_ms, now());
++                if earlier {
++                    state.note_earlier_ack(frame_id);
++                } else {
++                    state.note_ack_held_back(frame_id, held_ms, back_ms, now());
++                }
+                 state.sounding.land_due
+             };
+             if land {
+diff --git a/crates/selkies/src/ws/link.rs b/crates/selkies/src/ws/link.rs
+index 32ca3cc6..83e8eb2d 100644
+--- a/crates/selkies/src/ws/link.rs
++++ b/crates/selkies/src/ws/link.rs
+@@ -350,6 +350,13 @@ impl DisplayLink {
+         self.note_ack_held_back(frame_id, held_ms, 0.0, now)
+     }
+ 
++    /// Fold in an ack of a frame of an earlier numbering: the client is alive, and no send
++    /// is answered.
++    pub fn note_earlier_ack(&mut self, frame_id: u16) {
++        self.acknowledged_frame_id = i64::from(frame_id);
++        self.unacked_since = None;
++    }
++
+     /// `note_ack` for an ack its way back held `back_ms` past the least it took, by the
+     /// page's own stamps (`ws::flight`): an upload filling its uplink. That comes off the
+     /// round trip as the page's own hold does: it is none of the stream's queue, which is
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index ad0e3666..24f0c0cb 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -3493,27 +3493,28 @@ impl WsService {
+         };
+         debug!(target: "ws", "Resetting frame IDs for display '{display_id}'.");
+         link.lock().reset_frame_ids(now());
++        let owner = {
++            let reg = self.reg.lock();
++            reg.owners
++                .get(display_id)
++                .and_then(|o| reg.clients.get(o).cloned())
++        };
++        if let Some(owner) = &owner {
++            owner.renumbered();
++        }
+         let message = format!("PIPELINE_RESETTING {display_id}");
+         if display_id == PRIMARY_DISPLAY {
+             self.tell_everyone(&message).await;
+-        } else {
+-            let owner = {
+-                let reg = self.reg.lock();
+-                reg.owners
+-                    .get(display_id)
+-                    .and_then(|o| reg.clients.get(o).cloned())
+-            };
+-            if let Some(owner) = owner {
+-                match owner
+-                    .send_live(Frame::text(message), "Pipeline reset")
+-                    .await
+-                {
+-                    Err(SendError::Stalled) => self.discard(&[owner.id]),
+-                    Err(_) => {
+-                        warn!(target: "ws", "Could not notify client for '{display_id}' of reset; connection closed.")
+-                    }
+-                    Ok(()) => {}
++        } else if let Some(owner) = owner {
++            match owner
++                .send_live(Frame::text(message), "Pipeline reset")
++                .await
++            {
++                Err(SendError::Stalled) => self.discard(&[owner.id]),
++                Err(_) => {
++                    warn!(target: "ws", "Could not notify client for '{display_id}' of reset; connection closed.")
+                 }
++                Ok(()) => {}
+             }
+         }
+     }
+diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
+index a3f966cc..d7602d21 100644
+--- a/crates/selkies/src/ws/server_tests.rs
++++ b/crates/selkies/src/ws/server_tests.rs
+@@ -341,6 +341,94 @@ async fn frames_fan_out_as_pixelflux_framed_them_and_acks_measure_the_owner() {
+     }
+ }
+ 
++/// A clock's ping goes to a page that answers them itself as text, past a proxy that would
++/// answer a protocol ping, and its answer is the clock's round trip but no word of the page's.
++#[tokio::test]
++async fn a_page_that_says_so_answers_the_clocks_pings_itself() {
++    let rig = Rig::new();
++    let mut owner = rig.written("a").await;
++    let pings = |page: &RigPage| {
++        let sent = page.page.sent.lock();
++        let protocol = sent.iter().filter(|f| matches!(f, Frame::Ping(_))).count();
++        (protocol, sent.len())
++    };
++    owner.clear().await;
++    owner.client().ping_behind();
++    settle().await;
++    assert_eq!(pings(&owner).0, 1, "a page that said nothing");
++    owner.say("_ping,1").await;
++    settle().await;
++    owner.clear().await;
++    let counter = owner.client().ping_behind();
++    owner.client().fire_ahead(Frame::Ping(Bytes::new()));
++    settle().await;
++    assert!(owner.has(&format!("_ping,{counter}")).await);
++    assert_eq!(pings(&owner).0, 1, "the heartbeat stays the socket's");
++    assert!(owner.client().uplink.lock().ping_outstanding(counter));
++    owner.say(&format!("_pong,{counter}")).await;
++    assert!(!owner.client().uplink.lock().ping_outstanding(counter));
++}
++
++/// The opening ping's answer is a proxy's until the page says it answers pings itself: that
++/// reading goes, and the page's own takes its place.
++#[tokio::test]
++async fn a_page_that_answers_pings_replaces_the_openings_round_trip() {
++    let rig = Rig::new();
++    let mut owner = rig.written("a").await;
++    let client = owner.client().clone();
++    client.ping_opening(|_| {});
++    let proxied = client.uplink.lock().next_ping - 1;
++    client.note_pong(&proxied.to_be_bytes());
++    assert!(client.opening_rtt_ms().is_some());
++    owner.say("_ping,1").await;
++    assert_eq!(client.opening_rtt_ms(), None);
++    client.note_pong(&proxied.to_be_bytes());
++    assert_eq!(
++        client.opening_rtt_ms(),
++        None,
++        "a late answer of the proxy's"
++    );
++    let own = client.uplink.lock().next_ping - 1;
++    assert!(own > proxied);
++    owner.say("_ping,1").await;
++    assert_eq!(
++        client.uplink.lock().next_ping - 1,
++        own,
++        "said again, it pings no more"
++    );
++    owner.say(&format!("_pong,{own}")).await;
++    assert!(client.opening_rtt_ms().is_some());
++}
++
++/// An encoder that restarts numbers its frames from the start again, and the page's acks of the
++/// frames before it are still on their way: none of them answers the new frame of its id.
++#[tokio::test]
++async fn an_ack_from_before_a_restart_is_no_round_trip_of_the_new_frames() {
++    let rig = Rig::new();
++    let mut owner = rig.written("a").await;
++    let capture = rig.primary_capture();
++    capture.deliver(1, 1, true);
++    settle().await;
++    let counted = |page: &RigPage| page.binaries().iter().map(Bytes::len).sum::<usize>();
++    let before = counted(&owner);
++    rig.service
++        .reset_frame_ids_and_notify(PRIMARY_DISPLAY)
++        .await;
++    capture.deliver(1, 1, true);
++    settle().await;
++    let link = rig.service.link(PRIMARY_DISPLAY).unwrap();
++    owner
++        .say(&format!("CLIENT_FRAME_ACK 1 0 1763700000123.4 {before}"))
++        .await;
++    assert_eq!(link.lock().rtt_floor_ms, None, "the frame 1 before");
++    let after = counted(&owner);
++    assert!(after > before, "the new frame 1 went out");
++    owner
++        .say(&format!("CLIENT_FRAME_ACK 1 0 1763700000173.4 {after}"))
++        .await;
++    assert!(link.lock().rtt_floor_ms.is_some(), "the new frame 1");
++}
++
+ #[tokio::test]
+ async fn still_updates_reach_the_pages_that_lay_them_over_their_video_ahead_of_their_frame() {
+     use pixelflux::sink::StillUpdate;
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index 7aecab04..0c8b2488 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -43,7 +43,8 @@
+  * deepened by (AUDIO_PATH_HOLD_MS).
+  * From the client: `0x02` microphone Opus, `0x06` webcam frames
+  * (startWebcamCapture), and `0x05` gzipped large text once the server echoed
+- * `_gz,1`. Text messages are control. The client sends `SETTINGS,{json}`,
++ * `_gz,1`. Text messages are control. `_ping,<n>` is answered `_pong,<n>` at
++ * once, which the client advertises as `_ping,1`. The client sends `SETTINGS,{json}`,
+  * `r,WxH,displayId`, `START_VIDEO`, `STOP_VIDEO`, `START_AUDIO`, `STOP_AUDIO`,
+  * `REQUEST_KEYFRAME`, `LOST_FRAME <id>` (a frame the decoder dropped, which
+  * the encoder then predicts past), `DECODE_PACE <fps>` (the rate the decoder
+@@ -7615,6 +7616,8 @@ self.onmessage = (e) => {
+           d = whole.buffer;
+         }
+       }
++      // Answered here, at once: the server reads this path by it.
++      else if (d.startsWith('_ping,')) { try { send('_pong,' + d.slice(6)); } catch (err) {} return; }
+       const at = statsOn ? performance.timeOrigin + performance.now() : 0;
+       if (audioPort && audioOn && primary && d instanceof ArrayBuffer &&
+           d.byteLength >= 2 && new Uint8Array(d, 0, 1)[0] === 0x01) {
+@@ -8530,6 +8533,10 @@ class WorkerWebSocket {
+     let received = 0;
+     const countReceived = (event: MessageEvent): void => {
+       if (event.data instanceof ArrayBuffer) received += event.data.byteLength;
++      else if (event.data.startsWith('_ping,')) {
++        event.stopImmediatePropagation();
++        try { direct.send('_pong,' + event.data.slice(6)); } catch (e) { /* a closing socket */ }
++      }
+     };
+     direct.addEventListener('message', countReceived);
+     directReceived = () => received;
+@@ -8718,6 +8725,9 @@ class WorkerWebSocket {
+     if (typeof DecompressionStream !== 'undefined') {
+       try { websocket!.send('_gz,1'); } catch (e) { /* handshake is best-effort */ }
+     }
++    // The server's `_ping,<n>` is answered where the socket is read, past proxies that answer
++    // a protocol ping themselves.
++    try { websocket!.send('_ping,1'); } catch (e) { /* handshake is best-effort */ }
+     // Padding frames (0x07) are dropped unread, so the server may probe this path with them.
+     try { websocket!.send('_pad,1'); } catch (e) { /* handshake is best-effort */ }
+     // Pieces (0x09) of a large message are joined back before anything reads them.
+-- 
+2.53.0
+
