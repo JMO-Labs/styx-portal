@@ -1,5 +1,6 @@
 """selkies 2.3 (Rust) launcher branch: turns the 2.2.1 argv/env that
 engine.build_selkies_cmd built into one for the prebuilt 2.3 binary."""
+import mmap
 import os
 import shutil
 import socket
@@ -14,7 +15,8 @@ import stream_override
 VERSION = "selkies 2.3.0"
 BIN = "engines/selkies-2.3.0/bin/selkies"
 WEB = "engines/selkies-web-2.3.0-styx1"      # upstream client + PR #694; drop once released
-_CACHE: dict = {}                            # (path, mtime_ns) -> bool
+SIZE_MONITOR = "PIXELFLUX_SIZE_HOST_MONITOR"  # engine env: a resize goes over the open stream
+_CACHE: dict = {}                            # (path, mtime_ns[, feature]) -> bool
 # No "pulse": libpulse opens $XDG_RUNTIME_DIR/pulse with O_NOFOLLOW (ELOOP on a
 # link); rs reaches it through PULSE_SERVER instead.
 RUNTIME_LINKS = ("bus", "pipewire-0", "pipewire-0-manager")
@@ -52,6 +54,19 @@ def effective_engine(cfg: dict, install: Path) -> str:
     """The one engine decision: "rs" only when selected AND the 2.3 binary is
     usable; else "py" (2.2.1). Launch, gateway, health and doctor all use it."""
     return "rs" if selected(cfg) == "rs" and rs_binary(install) else "py"
+
+
+def resizes_live(cfg: dict, install: Path) -> bool:
+    """Whether the engine in use can size the seat's monitor over its open stream."""
+    b = rs_binary(install) if selected(cfg) == "rs" else None
+    try:
+        key = b and (str(b), b.stat().st_mtime_ns, SIZE_MONITOR)
+        if key and key not in _CACHE:
+            with open(b, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                _CACHE[key] = m.find(SIZE_MONITOR.encode()) >= 0
+        return _CACHE.get(key, False)
+    except (OSError, ValueError):       # gone or empty: the refit path needs nothing of it
+        return False
 
 
 def launch(cfg: dict, cmd: list, env: dict, install: Path,
@@ -150,6 +165,7 @@ def rs_cmd(cmd: list, env: dict, install: Path,
     if seat is not None:
         shared = env["XDG_RUNTIME_DIR"]
         env["XDG_RUNTIME_DIR"] = private_runtime(shared)
+        env[SIZE_MONITOR] = "1"              # an engine without it ignores this
         env["PULSE_SERVER"] = (os.environ.get("PULSE_SERVER")
                                or f"unix:{shared}/pulse/native")
         cmd = [f"--wayland-host-display={shared}/{seat['socket']}"

@@ -37,6 +37,7 @@ import seat_monitor  # noqa: E402
 from seat_monitor import (CURSOR_METADATA_BIT, CURSOR_MODE, M, Monitor, _first_only, _mutter,  # noqa: E402, F401
                           _once_false, _seat_scale, caps, logical_geometry, parse_fps)
 from seat_scale import apply_scale, live_path, read_scale  # noqa: E402
+import refit  # noqa: E402
 import seat_systemd  # noqa: E402
 from seat_systemd import SD_NAME, SystemdStub, snap_scope_props  # noqa: E402, F401
 
@@ -380,6 +381,8 @@ def main(argv) -> int:
             GLib.timeout_add(25, watch_resize)
             GLib.timeout_add(250, watch_scale)
             GLib.timeout_add(500, watch_holder)
+            bus.add_signal_receiver(on_monitors, "MonitorsChanged",
+                                    "org.gnome.Mutter.DisplayConfig")
             return False
         st["tries"] += 1
         if st["tries"] >= LIVE_TRIES:
@@ -436,6 +439,18 @@ def main(argv) -> int:
             log("resize never became current", f"{mon.w}x{mon.h}")
             rq["pending"] = None
         return True
+
+    def on_monitors(*_a):
+        """The capture resized the monitor itself: scale first, then report it."""
+        if rq["pending"] is not None or not mon.adopt():
+            return
+        sc["mtime"] = None
+        watch_scale()
+        if ready:
+            _write_ready(ready, f"{mon.w}x{mon.h}")
+        if os.environ.get("STYX_SEAT_SIZE_FILE"):
+            refit.write_size(os.environ["STYX_SEAT_SIZE_FILE"], mon.w, mon.h)
+        log("resized by the capture", f"{mon.w}x{mon.h}")
 
     def watch_holder():
         """A reader state change stuck > STUCK_S (Mutter never renegotiated):

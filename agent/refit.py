@@ -17,12 +17,15 @@ def _shim(name: str) -> str:
 
 
 BUSY_CODE = 4003     # gateway refused: another tab holds the seat
-MIN_W, MIN_H, MAX_W, MAX_H = 642, 480, 4096, 2304   # HiDPI browsers send device px
+# HiDPI browsers send device px. The most a VA-API or NVENC AV1/HEVC encoder takes;
+# the page itself stays under H.264's 4096.
+MIN_W, MIN_H, MAX_W, MAX_H = 642, 480, 8192, 4352
 # Even for the encoder, multiple of 3 for Mutter: it offers 1.5x and 3x (the
 # seat's SCALES) only when both sides divide exactly, e.g. not at 4096x2304.
 GRID_PX = 6
 TOLERANCE_PX = 16
 MIN_INTERVAL_S = 3.0
+LIVE_CHECK_S = 2.5      # an engine that resizes live gets this long before the seat is refitted
 SETTLE_S = 0.25         # browser size must hold this long before a refit (client debounces 500 ms first)
 _RESIZE = re.compile(r"r,(\d{1,5})x(\d{1,5})(?:,.*)?")
 _SIZE = re.compile(r"(\d{1,5})x(\d{1,5})")
@@ -44,10 +47,31 @@ HOLD_HTML = ('<!doctype html><html><head><title>Resizing desktop</title></head>'
              '.catch(function(){setTimeout(styxWait,400)})}styxWait()</script></body></html>')
 
 
-def clamp(w: int, h: int) -> tuple[int, int]:
+def clamp(w: int, h: int, grid: int = GRID_PX) -> tuple[int, int]:
     w = min(max(w, MIN_W), MAX_W)
     h = min(max(h, MIN_H), MAX_H)
-    return w // GRID_PX * GRID_PX, h // GRID_PX * GRID_PX
+    return w // grid * grid, h // grid * grid
+
+
+def grid_for(scale: float) -> int:
+    """The coarsest step the seat's scale needs: 1.5x and 3x want multiples of 3."""
+    return GRID_PX if scale in (1.5, 3.0) else 2
+
+
+def live_resize(msg: str, grid: int) -> str:
+    """The page's `r,WxH[,display]` as an engine that resizes the monitor itself takes it."""
+    w, h = clamp(*parse_resize(msg), grid)
+    return ",".join([f"r,{w}x{h}", *msg.split(",")[2:]])
+
+
+def live_settings(settings: dict, grid: int) -> dict:
+    """A page's SETTINGS with the size it opens at put where the seat can run it."""
+    try:
+        w, h = int(settings["initialClientWidth"]), int(settings["initialClientHeight"])
+    except (KeyError, TypeError, ValueError):
+        return settings
+    w, h = clamp(w, h, grid)
+    return {**settings, "initialClientWidth": w, "initialClientHeight": h}
 
 
 def parse_resize(msg) -> tuple[int, int] | None:
@@ -57,21 +81,21 @@ def parse_resize(msg) -> tuple[int, int] | None:
     return (int(m[1]), int(m[2])) if m else None
 
 
-def decide(req, current, last_refit_ts: float, now: float):
+def decide(req, current, last_refit_ts: float, now: float, grid: int = GRID_PX):
     """Target size for a refit, None when close enough, or a float: seconds to
     wait because the last refit was < MIN_INTERVAL_S ago (caller re-arms)."""
-    if not differs(req, current):
+    if not differs(req, current, grid):
         return None
     wait = MIN_INTERVAL_S - (now - last_refit_ts)
     if wait > 0:
         return wait
-    return clamp(*req)
+    return clamp(*req, grid)
 
 
-def differs(req, current) -> bool:
+def differs(req, current, grid: int = GRID_PX) -> bool:
     """Whether the (clamped) browser size is off the live seat size by > 16 px."""
-    w, h = clamp(*req)
-    return (not current or current[0] % GRID_PX != 0 or current[1] % GRID_PX != 0
+    w, h = clamp(*req, grid)
+    return (not current or current[0] % grid != 0 or current[1] % grid != 0
             or abs(w - current[0]) > TOLERANCE_PX or abs(h - current[1]) > TOLERANCE_PX)
 
 

@@ -51,6 +51,7 @@ def build_gateway_cmd(cfg: dict, upstream_port: int,
         "STYX_GW_SEAT_DIR": seat_dir,
         "STYX_GW_ICON_DIR": str(install),
         "STYX_GW_ENGINE": engine_rs.effective_engine(cfg, install),
+        "STYX_GW_LIVE_RESIZE": "1" if seat_dir and engine_rs.resizes_live(cfg, install) else "",
     }
     cmd = [str(install / "venv/bin/python"), str(install / "gateway.py"),
            str(cfg["port"]), str(upstream_port)]

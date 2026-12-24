@@ -7,7 +7,7 @@ import refit  # noqa: E402
 
 def test_clamp_bounds_and_even():
     assert refit.clamp(320, 200) == (642, 480)
-    assert refit.clamp(7680, 4320) == (4092, 2304)
+    assert refit.clamp(9000, 5000) == (8190, 4350)
     assert refit.clamp(2553, 1295) == (2550, 1290)
 
 
@@ -122,3 +122,18 @@ def test_sizes_land_on_the_scale_grid():
     assert refit.clamp(3344, 2304) == (3342, 2304)
     assert refit.differs((4096, 2304), (4096, 2304))  # a seat left off-grid gets refit
     assert not refit.differs((4096, 2304), (4092, 2304))  # and then stays put
+
+
+def test_live_resize_keeps_the_pages_size_on_the_scales_step():
+    assert [refit.grid_for(s) for s in (1.0, 1.5, 2.0, 3.0)] == [2, 6, 2, 6]
+    assert refit.live_resize("r,2560x1288,primary", 2) == "r,2560x1288,primary"
+    assert refit.live_resize("r,2560x1288", 6) == "r,2556x1284"
+    assert refit.live_resize("r,100x100,primary", 2) == "r,642x480,primary"
+    assert refit.decide((2560, 1288), (2560, 1288), 0, 100, 2) is None    # as asked: no refit
+
+
+def test_live_settings_fit_the_size_a_page_opens_at():
+    got = refit.live_settings({"initialClientWidth": 2561, "initialClientHeight": "9000", "x": 1}, 2)
+    assert got == {"initialClientWidth": 2560, "initialClientHeight": 4352, "x": 1}
+    for odd in ({}, {"initialClientWidth": None, "initialClientHeight": 5}, {"initialClientWidth": "a"}):
+        assert refit.live_settings(odd, 2) == odd
