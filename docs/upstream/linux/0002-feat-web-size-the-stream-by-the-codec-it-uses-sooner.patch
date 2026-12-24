@@ -1,0 +1,181 @@
+From 09cae92c8c821327a7a71ff7278a3c94ee36f0e6 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 11:11:20 -0500
+Subject: [PATCH 2/5] feat(web): size the stream by the codec it uses, sooner
+ after a resize
+
+---
+ web/selkies-web-core/lib/stream-density.ts | 10 +++++
+ web/selkies-web-core/selkies-ws-core.ts    | 43 +++++++++++++++-------
+ 2 files changed, 39 insertions(+), 14 deletions(-)
+
+diff --git a/web/selkies-web-core/lib/stream-density.ts b/web/selkies-web-core/lib/stream-density.ts
+index 03002213..ebbc71d7 100644
+--- a/web/selkies-web-core/lib/stream-density.ts
++++ b/web/selkies-web-core/lib/stream-density.ts
+@@ -97,6 +97,16 @@ export function resolutionScalingDpi(width: number, height: number): number {
+ 
+ /** The largest stream width or height a page asks for: NVENC's H.264 limit of 4096, aligned to 16. */
+ export const STREAM_SIDE_CAP = 4080;
++/** The same for HEVC and AV1, whose hardware encoders take 8192. */
++export const STREAM_SIDE_CAP_WIDE = 8176;
++
++/**
++ * @param encoder The encoder in use, by its setting's name.
++ * @returns The largest stream side to ask it for.
++ */
++export function streamSideCap(encoder: string): number {
++  return /^(av1|h265)/.test(encoder) ? STREAM_SIDE_CAP_WIDE : STREAM_SIDE_CAP;
++}
+ 
+ /**
+  * `width` x `height` scaled by one factor so that neither side exceeds `cap`,
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index 9058c893..7aecab04 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -144,7 +144,7 @@ import {
+   digestedPayload
+ } from './lib/clipboard-sync.ts';
+ import { ClipboardWorkerBridge, sendClipboardChunked } from './lib/clipboard-worker-bridge.ts';
+-import { streamDensity as streamDensityOf, autoScalingDpi, resolutionScalingDpi, publishedScale, capStreamSize, capCssForStream, floorStreamSize, streamFillsBox, autoStreamBox, pinnedStreamBox, clearPinnedStreamFit, STREAM_FILL_TOLERANCE, STREAM_SIDE_CAP } from './lib/stream-density.ts';
++import { streamDensity as streamDensityOf, autoScalingDpi, resolutionScalingDpi, publishedScale, capStreamSize, capCssForStream, floorStreamSize, streamFillsBox, autoStreamBox, pinnedStreamBox, clearPinnedStreamFit, STREAM_FILL_TOLERANCE, streamSideCap } from './lib/stream-density.ts';
+ import type { AutoStreamBox } from './lib/stream-density.ts';
+ import {
+   createFileUploader
+@@ -4110,6 +4110,20 @@ function answerRefusedFormat(label: string, codec: string): void {
+     stepRefusalLadder(label, codec);
+ }
+ 
++/**
++ * Switches the encoder in use. Where the window is larger than either codec's largest
++ * stream side (`streamSideCap`), the size asked for follows the codec.
++ * @param next The encoder's setting name.
++ */
++function useEncoder(next: string): void {
++    const before = streamSideCap(currentEncoderMode);
++    currentEncoderMode = next;
++    const side = Math.max(window.innerWidth, window.innerHeight) * streamDensity();
++    if (streamSideCap(next) !== before && side > Math.min(streamSideCap(next), before)) {
++        setTimeout((): void => handleResizeUI_globalRef?.(), 0);
++    }
++}
++
+ /**
+  * The ladder step behind `answerRefusedCodec`, once full color is not the answer.
+  * @param label The refused codec string or encoder.
+@@ -4121,7 +4135,7 @@ function stepRefusalLadder(label: string, codec: string): void {
+     if (next) {
+         codecRefusalPending = next;
+         console.warn(`This browser has no decoder for ${label}; switching to the ${next} encoder.`);
+-        currentEncoderMode = next;
++        useEncoder(next);
+         clearObservedDecodeFacts();
+         syncDecodePaceForStream(currentDecodePaceStream());
+         storeFallbackEncoder(next, `no decoder for ${label}`);
+@@ -4326,7 +4340,7 @@ function getCurrentSettingsPayload(): Record<string, unknown> {
+         settingsToSend['manual_resolution'] = false;
+         
+         const [initW, initH] = floorRequest(
+-          capStreamSize(Math.floor(rect.width * dpr + 1e-9), Math.floor(rect.height * dpr + 1e-9))
++          capStreamSize(Math.floor(rect.width * dpr + 1e-9), Math.floor(rect.height * dpr + 1e-9), streamSideCap(currentEncoderMode))
+             .map(alignResolution),
+         );
+ 
+@@ -4384,9 +4398,10 @@ function sendResolutionToServer(width: number, height: number): void {
+ 
+   // A capped request no longer equals the CSS size times the density, so the
+   // realized size counts as a divergence for it.
+-  const capped = rawWidth > STREAM_SIDE_CAP || rawHeight > STREAM_SIDE_CAP;
++  const sideCap = streamSideCap(currentEncoderMode);
++  const capped = rawWidth > sideCap || rawHeight > sideCap;
+   if (capped) {
+-    [realWidth, realHeight] = capStreamSize(rawWidth, rawHeight).map(alignResolution);
++    [realWidth, realHeight] = capStreamSize(rawWidth, rawHeight, sideCap).map(alignResolution);
+   } else {
+     realWidth = alignResolution(rawWidth);
+     realHeight = alignResolution(rawHeight);
+@@ -5609,7 +5624,7 @@ const initializeInput = (): void => {
+     const dpr = streamDensity();
+     appliedStreamDensity = dpr;
+     if (inputInstance && inputInstance.setStreamDensity) inputInstance.setStreamDensity(dpr);
+-    const [autoWidth, autoHeight] = capCssForStream(windowResolution[0], windowResolution[1], dpr);
++    const [autoWidth, autoHeight] = capCssForStream(windowResolution[0], windowResolution[1], dpr, streamSideCap(currentEncoderMode));
+ 
+     if (alignResolution(autoWidth * dpr) <= 0 || alignResolution(autoHeight * dpr) <= 0) {
+       console.warn(`handleResizeUI: Calculated invalid dimensions (${autoWidth}x${autoHeight}). Skipping resize send.`);
+@@ -5626,7 +5641,7 @@ const initializeInput = (): void => {
+   // screen's scaling is in force before the stream is sized for it.
+   screenWatch?.stop();
+   screenWatch = watchScreen(followScreenScaling);
+-  originalWindowResizeHandler = debounce((): void => { screenWatch?.check(); maybeFollowDpr(); handleResizeUI(); }, 500);
++  originalWindowResizeHandler = debounce((): void => { screenWatch?.check(); maybeFollowDpr(); handleResizeUI(); }, 150);
+ 
+   /**
+    * Re-runs the automatic resize when devicePixelRatio changes. The stream
+@@ -5670,7 +5685,7 @@ const initializeInput = (): void => {
+     const initialWindowRes = inputInstance.getWindowResolution();
+     const canResize = window.enable_resize !== false || displayId === 'display2';
+     let [currentAutoWidth, currentAutoHeight] = canResize
+-      ? capCssForStream(initialWindowRes[0], initialWindowRes[1], dpr)
++      ? capCssForStream(initialWindowRes[0], initialWindowRes[1], dpr, streamSideCap(currentEncoderMode))
+       : initialWindowRes;
+     if (alignResolution(currentAutoWidth * dpr) <= 0 || alignResolution(currentAutoHeight * dpr) <= 0) {
+       console.warn(`initializeInput: Current auto-calculated dimensions are invalid (${currentAutoWidth}x${currentAutoHeight}). Defaulting canvas style to 1024x768 (logical) for initial setup. The resolution sent by onopen should prevail on the server.`);
+@@ -5997,7 +6012,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+           } else if (!isSharedMode) {
+             if (window.enable_resize !== false || displayId === 'display2') {
+               const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
+-              const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity());
++              const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity(), streamSideCap(currentEncoderMode));
+               sendResolutionToServer(autoWidth, autoHeight);
+               resetCanvasStyle(autoWidth, autoHeight);
+             }
+@@ -6116,7 +6131,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+       setBoolParam('manual_resolution', false);
+       if (window.enable_resize !== false || displayId === 'display2') {
+         const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
+-        const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity());
++        const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity(), streamSideCap(currentEncoderMode));
+         resetCanvasStyle(autoWidth, autoHeight);
+         if (isVideoEncoder(currentEncoderMode)) {
+           console.log("Clearing VNC stripe decoders due to resolution reset to window.");
+@@ -6588,7 +6603,7 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+       storeFallbackEncoder(fallback, `no decoder for ${settings.encoder}`);
+     }
+     if (currentEncoderMode !== newEncoderSetting) {
+-        currentEncoderMode = newEncoderSetting;
++        useEncoder(newEncoderSetting);
+         clearObservedDecodeFacts();
+         syncDecodePaceForStream(currentDecodePaceStream(), send);
+         updateVideoDivert();
+@@ -6770,7 +6785,7 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+       applyManualCanvasStyle(manual_width, manual_height, scaleLocallyManual);
+     } else if (window.enable_resize !== false || displayId === 'display2') {
+       const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
+-      const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity());
++      const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity(), streamSideCap(currentEncoderMode));
+       if (send && initialSettingsSent) {
+         sendResolutionToServer(autoWidth, autoHeight);
+       }
+@@ -8774,7 +8789,7 @@ class WorkerWebSocket {
+         };
+         settingsToSend['manual_resolution'] = false;
+         [settingsToSend['initialClientWidth'], settingsToSend['initialClientHeight']] =
+-          floorRequest(capStreamSize(Math.floor(rect.width * dpr + 1e-9), Math.floor(rect.height * dpr + 1e-9))
++          floorRequest(capStreamSize(Math.floor(rect.width * dpr + 1e-9), Math.floor(rect.height * dpr + 1e-9), streamSideCap(currentEncoderMode))
+             .map(alignResolution));
+       }
+ 
+@@ -9522,7 +9537,7 @@ class WorkerWebSocket {
+               if (typeof window['encoder'] === 'string' && window['encoder'] !== currentEncoderMode) {
+                   const newEnc = window['encoder'];
+                   console.log(`Server settings switch encoder ${currentEncoderMode} -> ${newEnc}.`);
+-                  currentEncoderMode = newEnc;
++                  useEncoder(newEnc);
+                   clearObservedDecodeFacts();
+                   updateVideoDivert();
+                   clearAllVncStripeDecoders();
+-- 
+2.53.0
+

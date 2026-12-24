@@ -1,21 +1,18 @@
-From 9247fc9d8466ed9a2b7a0ce93539f85a340832b2 Mon Sep 17 00:00:00 2001
+From 7c76e223d68442627c8ace835a28c7d816ed7c18 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
-Date: Thu, 24 Dec 2026 10:23:36 -0500
-Subject: [PATCH] feat(wayland): let a display size the host's virtual monitor
- over its open stream
+Date: Thu, 24 Dec 2026 11:11:20 -0500
+Subject: [PATCH 1/5] feat(wayland): let a display size the host's virtual
+ monitor over its open stream
 
-Where the host's owner sets PIXELFLUX_SIZE_HOST_MONITOR=1, a portal stream of a virtual
-monitor is consumed at the display's size. A resize then renegotiates the open stream
-instead of ending the session, and the mode the monitor runs answers the layout request.
 ---
  crates/pixelflux/src/wayland/host.rs | 76 ++++++++++++++++++++++++----
  1 file changed, 67 insertions(+), 9 deletions(-)
 
 diff --git a/crates/pixelflux/src/wayland/host.rs b/crates/pixelflux/src/wayland/host.rs
-index 78fabf4..34de0e5 100644
+index 18b13cc3..8cc6c449 100644
 --- a/crates/pixelflux/src/wayland/host.rs
 +++ b/crates/pixelflux/src/wayland/host.rs
-@@ -2522,17 +2522,27 @@ pub(crate) struct OutputGeom {
+@@ -2737,17 +2737,27 @@ pub(crate) struct OutputGeom {
      mode: (i32, i32),
  }
  
@@ -46,8 +43,8 @@ index 78fabf4..34de0e5 100644
          (true, _, _) => (want, true),
          (false, true, Some(m)) if m.0 > 0 && m.1 > 0 => (m, true),
          _ => (want, false),
-@@ -2984,8 +2994,13 @@ fn portal_capture_loop(
-             .flatten();
+@@ -3501,8 +3511,13 @@ fn portal_capture_loop(
+         let assigned = assign_streams(&live.session.streams, &geoms).stream_for_rank(rank);
          let host_virtual = assigned.and_then(|i| live.session.streams[i].source_type)
              == Some(crate::wayland::portal::SOURCE_VIRTUAL);
 -        let (expect, exact_size) =
@@ -59,10 +56,10 @@ index 78fabf4..34de0e5 100644
 +            w.size,
 +            geoms.get(rank).map(|g| g.mode),
 +        );
-         let cfg = StreamConfig {
-             zero_copy: w.zero_copy && !dma_formats.is_empty(),
-             dma_formats: dma_formats.clone(),
-@@ -3144,6 +3159,16 @@ fn apply_layout(
+         let offer = w
+             .zero_copy
+             .map_or_else(Vec::new, |reader| offered(&dma_formats, reader));
+@@ -3668,6 +3683,16 @@ fn apply_layout(
                  Err(e) => eprintln!("[HostCapture] Mutter refused the layout: {e}."),
              }
          }
@@ -79,7 +76,7 @@ index 78fabf4..34de0e5 100644
          eprintln!(
              "[HostCapture] host lacks zwlr_output_manager_v1; capture follows the host's own size."
          );
-@@ -3220,6 +3245,18 @@ fn apply_layout(
+@@ -3744,6 +3769,18 @@ fn apply_layout(
      false
  }
  
@@ -98,7 +95,7 @@ index 78fabf4..34de0e5 100644
  /// How many host outputs have announced their name: a monitor the host adds later (a
  /// grown display's) is arranged once it can be named.
  fn named_outputs(state: &CtrlState) -> usize {
-@@ -4383,23 +4420,44 @@ mod tests {
+@@ -4935,19 +4972,23 @@ mod tests {
      fn a_host_virtual_monitor_is_read_at_its_current_mode() {
          use super::consume_size;
          assert_eq!(
@@ -124,6 +121,9 @@ index 78fabf4..34de0e5 100644
 -            consume_size(false, true, (2560, 1304), None),
 +            consume_size(false, true, false, (2560, 1304), None),
              ((2560, 1304), false)
+         );
+     }
+@@ -4987,6 +5028,23 @@ mod tests {
          );
      }
  

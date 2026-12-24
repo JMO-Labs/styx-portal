@@ -1,0 +1,130 @@
+From 221a9092e7fb40d6739ba0d7668b8e554dfaf535 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 11:51:59 -0500
+Subject: [PATCH 3/5] fix(wayland): clean up a still screen captured from a
+ host compositor
+
+---
+ crates/pixelflux/src/lib.rs              | 30 +++++++++++++++++++++---
+ crates/pixelflux/src/pipeline.rs         |  2 +-
+ crates/pixelflux/src/wayland/frontend.rs |  2 ++
+ 3 files changed, 30 insertions(+), 4 deletions(-)
+
+diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
+index 81112703..c6e50e32 100644
+--- a/crates/pixelflux/src/lib.rs
++++ b/crates/pixelflux/src/lib.rs
+@@ -3250,6 +3250,12 @@ fn host_layout_resolution(want: (i32, i32), current: Option<(i32, i32)>) -> Opti
+ /// the fresh frame then waits behind.
+ const HOST_QUIET_PERIODS: f64 = 1.5;
+ 
++/// How long a quiet host's retained frame goes on being encoded after its last change, or after
++/// the bitrate moved. A still screen's cleanup counts still frames, and a host sends none once its
++/// screen holds still, so without these the page keeps the picture the motion left. The encoder
++/// sends nothing for them once the picture is clean, and a cleanup lasts `REFINE_S` at most.
++const HOST_REFINE: Duration = Duration::from_secs(pipeline::REFINE_S as u64 + 2);
++
+ /// Refused mode requests in a row for one display before the log says plainly what to do: a
+ /// host that keeps its own mode is asked again on every client resize, and each refusal
+ /// restarts the capture at the mode the host runs.
+@@ -4096,6 +4102,7 @@ fn start_capture_on_display(
+         last_change: None,
+         merge_hold: None,
+         host_merged: None,
++        host_refine_until: None,
+         callbacks_at: None,
+         owed_callbacks: Vec::new(),
+         commit_rhythm: Vec::new(),
+@@ -5585,7 +5592,8 @@ fn render_node_tick(
+         let cursor_moved = !host_cursor.damage.is_empty();
+         // Streaming mode wants a constant-rate stream (the client's decoder pipeline
+         // is built for it), so re-encode the retained frame every tick like the
+-        // compositor path does. Outside streaming mode, stay damage-driven, waking
++        // compositor path does. Outside streaming mode, stay damage-driven once a still
++        // screen had its time to be cleaned up (`HOST_REFINE`), waking
+         // only for a pending IDR (a viewer opening its keyframe gate), a screenshot
+         // request, or a bouncing watermark that must keep moving.
+         let streaming = node
+@@ -5620,13 +5628,26 @@ fn render_node_tick(
+                 );
+             }
+         }
++        if (have_new || merged || cursor_moved)
++            && let Some(cap) = node.capture.as_mut()
++        {
++            cap.host_refine_until = Some(now + HOST_REFINE);
++        }
++        // Frames of the retained content follow a quiet host: all along in streaming mode, else
++        // while the still screen may be cleaned up.
++        let repeats = streaming
++            || node
++                .capture
++                .as_ref()
++                .and_then(|c| c.host_refine_until)
++                .is_some_and(|until| now < until);
+         if !have_new
+             && !merged
+             && !cursor_moved
+             && !want_idr_for_host
+             && !take_screenshot
+             && !wm_animated
+-            && !(streaming && host_quiet)
++            && !(repeats && host_quiet)
+         {
+             // Nothing the cursor draws changed: its pending news, if any, is served.
+             host.cursor_drawn(host_idx, &host_cursor);
+@@ -5634,7 +5655,7 @@ fn render_node_tick(
+             if let Some(cap) = node.capture.as_mut()
+                 && let Some(period) = period
+             {
+-                let held = if streaming {
++                let held = if repeats {
+                     cap.pace
+                         .last_tick
+                         .map_or(now, |last| last + period.mul_f64(HOST_QUIET_PERIODS))
+@@ -8998,6 +9019,8 @@ fn run_wayland_thread(cfg: WaylandThreadConfig) {
+                 {
+                     if let Some(b) = bitrate_kbps {
+                         cap.settings.video_bitrate_kbps = b;
++                        // A cleanup that ended at a lower rate runs again.
++                        cap.host_refine_until = Some(Instant::now() + HOST_REFINE);
+                     }
+                     if let Some(v) = vbv_multiplier {
+                         cap.settings.video_vbv_multiplier = v;
+@@ -12744,6 +12767,7 @@ mod target_bind_fallback_tests {
+             last_change: None,
+             merge_hold: None,
+             host_merged: None,
++            host_refine_until: None,
+             callbacks_at: None,
+             owed_callbacks: Vec::new(),
+             commit_rhythm: Vec::new(),
+diff --git a/crates/pixelflux/src/pipeline.rs b/crates/pixelflux/src/pipeline.rs
+index 27b517c6..38197d61 100644
+--- a/crates/pixelflux/src/pipeline.rs
++++ b/crates/pixelflux/src/pipeline.rs
+@@ -104,7 +104,7 @@ const SAME_FRAME_QUALITY: u32 = 45;
+ /// quantizer or once the picture stops improving: at 2 Mbit/s at 1080p x265's rate control
+ /// refines a screen of text by 0.7 dB a second, still short of that quality after ten. A band
+ /// sweep runs this long at most too.
+-const REFINE_S: f64 = 30.0;
++pub const REFINE_S: f64 = 30.0;
+ 
+ /// Seconds the finest quantizer such a session has coded the still screen at stands before its
+ /// rate control counts as done with the picture, where the session says its quantizer and does
+diff --git a/crates/pixelflux/src/wayland/frontend.rs b/crates/pixelflux/src/wayland/frontend.rs
+index a8b65784..19d8827a 100644
+--- a/crates/pixelflux/src/wayland/frontend.rs
++++ b/crates/pixelflux/src/wayland/frontend.rs
+@@ -265,6 +265,8 @@ pub struct WlCapture {
+     /// copy its next frame into; the next frame rendered publishes it with that damage, the
+     /// hold's end among them.
+     pub host_merged: Option<(Vec<Rectangle<i32, smithay::utils::Physical>>, i64)>,
++    /// Until when a quiet host's retained frame goes on being encoded (`crate::HOST_REFINE`).
++    pub host_refine_until: Option<Instant>,
+     /// The window boundary whose frame callbacks went out (`answer_frame_callbacks`).
+     pub callbacks_at: Option<Instant>,
+     /// The clients a boundary's frame callbacks skipped for their commit still pending at it,
+-- 
+2.53.0
+
