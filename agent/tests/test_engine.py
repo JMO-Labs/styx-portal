@@ -252,13 +252,13 @@ def test_bitrate_is_viewer_adjustable_ceiling(tmp_path, monkeypatch):
     cmd = _seat_cmd(tmp_path, monkeypatch, {"video_bitrate_kbps": 20000})
     assert "--video-bitrate=20000,1000-20000" in cmd
     cmd = _seat_cmd(tmp_path, monkeypatch, {})
-    assert "--video-bitrate=30000,1000-30000" in cmd
+    assert "--video-bitrate=50000,1000-50000" in cmd
     cmd = _seat_cmd(tmp_path, monkeypatch, {"video_bitrate_kbps": 800})
     assert "--video-bitrate=800,800-800" in cmd
     cmd = _seat_cmd(tmp_path, monkeypatch, {"bitrate_kbps": 12000})   # admin form key
     assert "--video-bitrate=12000,1000-12000" in cmd
     cmd = _seat_cmd(tmp_path, monkeypatch, {"video_bitrate_kbps": "junk"})
-    assert "--video-bitrate=30000,1000-30000" in cmd
+    assert "--video-bitrate=50000,1000-50000" in cmd
 
 
 def test_gnome_seat_always_disables_client_cursor(tmp_path, monkeypatch):
