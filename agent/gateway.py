@@ -27,6 +27,7 @@ import refit
 from codecpref import inject_codecpref
 from gamemode import GameMode
 import seat_scale
+import takeover
 import yarl
 from aiohttp import web
 from multidict import CIMultiDict
@@ -136,6 +137,7 @@ def create_app(user: str, password: str,
     scale_file = os.path.join(seat_dir, "seat-scale") if seat_dir else ""
     size_owner = refit.SizeOwner()
     viewers = Viewers()     # per styx_vid: sockets, last size/dpi, timers
+    taker = takeover.Takeover(viewers, lambda: _write_state())
     subs = {}               # owner vid -> its sub-display sockets
 
     scale_restart = {"timer": None, "ts": 0.0}
@@ -270,7 +272,7 @@ def create_app(user: str, password: str,
         try:
             tmp = state_file + ".tmp"
             with open(tmp, "w") as f:
-                json.dump({**wrtc.state(), "active_connections": conns["n"] + wrtc.n,
+                json.dump({**wrtc.state(), "active_connections": max(conns["n"] + wrtc.n, bool(taker.held)),
                            "last_input_ts": last_input["ts"],
                            "stream_starving": live.starving,
                            "starving_since": live.since,
@@ -389,7 +391,9 @@ def create_app(user: str, password: str,
         return ws_server
 
     async def ws_proxy(request):
-        qs, vid = split_vid(request.rel_url.raw_query_string, f"ws{uuid.uuid4().hex}")
+        qs, take, label, asks = takeover.split_flags(request.rel_url.raw_query_string,
+                                               request.headers.get("User-Agent", ""))
+        qs, vid = split_vid(qs, f"ws{uuid.uuid4().hex}")
         qs, owner_vid = split_sub(qs)
         if request.headers.get("Upgrade", "").lower() != "websocket":
             # 2.0 client probes api/websockets over plain HTTP (409 = mode flip)
@@ -407,13 +411,12 @@ def create_app(user: str, password: str,
                 or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
                 or request.remote)
         hold = idle_timeout_s if idle_enabled and idle_timeout_s > 0 else BUSY_HOLD_S
-        if not shared and viewers.busy(vid, time.time(), hold):
-            # Refuse before upstream connects: selkies would kill the active one.
-            ws_server = web.WebSocketResponse()
-            await ws_server.prepare(request)
+        why = None if shared else await taker.refusal(vid, take, label, asks, hold)
+        if why:
             log(f"ws reject vid={vid[:8]} from={peer}: seat in use by another tab")
-            await ws_server.close(code=BUSY_CODE, message=b"superseded: in use on another device")
-            return ws_server
+            return await takeover.refuse(request, why)
+        if take:
+            log(f"ws take-over vid={vid[:8]} from={peer}")
         async with aiohttp.ClientSession() as session:
             try:
                 ws_client = await session.ws_connect(
@@ -530,6 +533,7 @@ def create_app(user: str, password: str,
                 # controller owns the size at once. Shared (`role=viewer`) sockets
                 # never send `r,` and never own.
                 rec = attach(vid, ws_server, shared)
+                rec.label = label
                 log(f"ws open vid={vid[:8]} role={'viewer' if shared else 'controller'} "
                     f"from={peer} (n={conns['n']})")
 
@@ -570,6 +574,7 @@ def create_app(user: str, password: str,
             return web.Response(status=502, text="stream backend unavailable")
         except asyncio.TimeoutError:
             return web.Response(status=504, text="stream backend timed out")
+        html = takeover.inject(html)
         html = inject_title(html, socket.gethostname())
         icon = favicon.read(Path(icon_dir)) if icon_dir else None
         if icon:
@@ -700,7 +705,7 @@ def create_app(user: str, password: str,
         hold_s=idle_timeout_s if idle_enabled and idle_timeout_s > 0 else BUSY_HOLD_S,
         viewers=viewers, seat=bool(seat_dir), live_port=live_port,
         write_state=_write_state, touch=lambda ts: last_input.update(ts=ts),
-        kill_path=state_file and state_file + KILL_SUFFIX, attach=attach, detach=detach, submit_size=submit_size, submit_dpi=submit_dpi, log=log)
+        kill_path=state_file and state_file + KILL_SUFFIX, attach=attach, detach=detach, submit_size=submit_size, submit_dpi=submit_dpi, taker=taker, log=log)
     gm = wrtc.gamemode = GameMode(viewers, size_owner, submit_size, bool(seat_dir), log)
     _write_state()   # reset any stale count from a previous gateway run
 

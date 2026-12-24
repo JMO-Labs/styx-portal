@@ -43,6 +43,7 @@ class Viewer:
     gone: object = None           # grace timer once the last socket closed
     shared: bool = False          # selkies `role=viewer`: read-only, never owns the size
     last_input: float = 0.0       # last real input from this tab (0 = none yet)
+    label: str = ""               # device name, shown to another device that finds the seat busy
 
 
 class Viewers:
@@ -75,10 +76,12 @@ class Viewers:
             for h in (rec.timer, rec.gone):
                 h and h.cancel()
 
-    def busy(self, vid, now: float, hold_s: float) -> bool:
-        """Another controller tab is connected and had input within hold_s."""
-        return any(not r.shared and r.vid != vid and now - r.last_input < hold_s
-                   for r in self.live())
+    def busy(self, vid, now: float, hold_s: float) -> str:
+        """The device of another controller tab that is connected and had input within hold_s,
+        the latest one; empty when there is none."""
+        recs = [r for r in self.live()
+                if not r.shared and r.vid != vid and now - r.last_input < hold_s]
+        return max(recs, key=lambda r: r.last_input).label or "another device" if recs else ""
 
     def live(self):
         return [r for r in self.by_vid.values() if r.socks]

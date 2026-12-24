@@ -16,6 +16,7 @@ from pathlib import Path
 
 import aiohttp
 import refit
+import takeover
 from aiohttp import web
 from gateway_ws import pump, same_origin
 from viewers import split_sub, split_vid
@@ -44,7 +45,7 @@ class Session:
 class WebRTCGateway:
     def __init__(self, *, transport: str, idle_s: int, idle_enabled: bool, max_session_s: int,
                  hold_s: float, viewers, seat: bool, live_port, write_state, touch, kill_path,
-                 attach, detach, submit_size, submit_dpi, log=print, webrtc_off: bool = False):
+                 attach, detach, submit_size, submit_dpi, taker, log=print, webrtc_off: bool = False):
         self.transport = transport if transport == "webrtc" else "websockets"
         self.idle_s = idle_s if idle_enabled and idle_s > 0 else 0
         self.max_s, self.hold_s = max_session_s, hold_s
@@ -59,6 +60,7 @@ class WebRTCGateway:
         self.attach, self.detach, self.submit_size, self.log = attach, detach, submit_size, log
         self.submit_dpi = submit_dpi
         self.gamemode = None
+        self.taker = taker             # takeover.Takeover, shared with the WebSocket path
         self.webrtc_off = webrtc_off   # TURN budget reached: no WebRTC at all
 
     @property
@@ -89,9 +91,6 @@ class WebRTCGateway:
                 for sub in [k for k, o in self.sub_owner.items() if o == sid]:
                     self.sub_owner.pop(sub, None)
                     self.sub_track.pop(sub, None)
-
-    def busy(self, sid: str, now: float) -> bool:
-        return self.viewers.busy(sid, now, self.hold_s)
 
     def credit(self, s: Session, relay: int, now: float | None = None) -> None:
         """`relay` is cumulative per sid (monotonic page-side): count positive
@@ -181,18 +180,22 @@ class WebRTCGateway:
             # mode back once instead of retrying (a 403 made it reload in a loop).
             self.log("webrtc refused: TURN budget reached, WebSockets only")
             return web.Response(status=409, text="WebRTC is paused (TURN budget reached)")
-        qs, sid = split_vid(request.rel_url.raw_query_string, f"wr{uuid.uuid4().hex}")
+        qs, take, label, asks = takeover.split_flags(request.rel_url.raw_query_string,
+                                               request.headers.get("User-Agent", ""))
+        qs, sid = split_vid(qs, f"wr{uuid.uuid4().hex}")
         qs, owner = split_sub(qs)
         if owner is not None:
             return await self._sub_signaling(request, qs, owner, sid)
+        shared = "role=viewer" in qs.split("&")
         now = time.time()
         self._purge(now)
         s = self.sessions.get(sid)
         refuse = None
         if s is not None and s.dead:
             refuse = (FINAL_CODE, b"session ended")
-        elif self.busy(sid, now):
-            refuse = (refit.BUSY_CODE, b"superseded: in use on another device")
+        elif not shared and (why := await self.taker.refusal(
+                sid, take, label, asks, self.hold_s)):
+            refuse = (refit.BUSY_CODE, why)
             self.log(f"webrtc reject sid={sid[:8]}: seat in use by another tab")
         if refuse:      # before upstream connects: selkies would kill the active one
             ws = web.WebSocketResponse()
@@ -210,7 +213,8 @@ class WebRTCGateway:
             await down.prepare(request)
             s = self.sessions.setdefault(sid, Session(sid, now))
             s.socks.add(down)
-            rec = self.attach(sid, down)
+            rec = self.attach(sid, down, shared)
+            rec.label = label
             self.touch(now)
             self.write_state()
             self.log(f"webrtc open sid={sid[:8]} (n={self.n})")
