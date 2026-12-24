@@ -1,0 +1,55 @@
+From 980df018a7ff256f345f8b0963ab15ff3346fd2e Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 02:32:12 -0500
+Subject: [PATCH 63/63] test(webrtc): expect the start rate as a remembered
+ rate's floor
+
+---
+ crates/selkies/src/webrtc/tests.rs | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/crates/selkies/src/webrtc/tests.rs b/crates/selkies/src/webrtc/tests.rs
+index a9102f7..be78f93 100644
+--- a/crates/selkies/src/webrtc/tests.rs
++++ b/crates/selkies/src/webrtc/tests.rs
+@@ -1488,8 +1488,13 @@ fn start_rate_hold_and_remembered_rate() {
+         .collect();
+     assert_eq!(told, [None, None, None, Some(2300)]);
+     let (lo, hi) = (100.0, 100_000.0);
+-    assert_eq!(start_kbps(Some(&json!(2500)), lo, hi), 2500.0);
+-    assert_eq!(start_kbps(Some(&json!(40)), lo, hi), lo);
++    assert_eq!(start_kbps(Some(&json!(5500)), lo, hi), 5500.0);
++    assert_eq!(
++        start_kbps(Some(&json!(2500)), lo, hi),
++        START_KBPS,
++        "a collapsed session does not starve the next"
++    );
++    assert_eq!(start_kbps(Some(&json!(2500)), lo, 3000.0), 3000.0);
+     assert_eq!(start_kbps(Some(&json!(5_000_000)), lo, hi), hi);
+     for bad in [
+         json!(null),
+@@ -1552,8 +1557,8 @@ async fn seeded_in(
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+ async fn start_rate_seeds_the_only_controller() {
+     assert_eq!(
+-        seeded(Some(json!(2000)), 0, 8000.0, true).await,
+-        ["bitrate 2000"]
++        seeded(Some(json!(5000)), 0, 8000.0, true).await,
++        ["bitrate 5000"]
+     );
+     assert!(
+         seeded(Some(json!(2000)), 1, 8000.0, true).await.is_empty(),
+@@ -1705,8 +1710,8 @@ async fn start_rate_seeds_a_crf_peak_above_its_start() {
+         "above the start, and above the CBR bitrate"
+     );
+     assert_eq!(
+-        seeded_in("crf", 30000.0, Some(json!(2000)), 0, 8000.0, true).await,
+-        ["bitrate 2000"]
++        seeded_in("crf", 30000.0, Some(json!(5000)), 0, 8000.0, true).await,
++        ["bitrate 5000"]
+     );
+     assert!(
+         seeded_in("crf", START_KBPS, None, 0, 8000.0, true)
+-- 
+2.53.0
+
