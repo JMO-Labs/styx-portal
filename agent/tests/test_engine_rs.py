@@ -57,6 +57,13 @@ def test_rs_adds_fixed_flags(tmp_path, monkeypatch):
     assert cmd.count("--raw-pointer-motion=false") == 1
 
 
+def test_a_viewer_can_only_watch(tmp_path, monkeypatch):
+    cfg, _ = _setup(tmp_path, monkeypatch)
+    cmd, _ = engine.build_selkies_cmd(cfg, 18444)
+    assert "--enable-shared=true|locked" in cmd and "--enable-collab=false|locked" in cmd
+    assert all(f"--enable-player{n}=false|locked" in cmd for n in (2, 3, 4))
+
+
 def test_rs_web_root_when_carrier_present(tmp_path, monkeypatch):
     cfg, install = _setup(tmp_path, monkeypatch)
     web = install / "engines/selkies-web-2.3.0-styx1"

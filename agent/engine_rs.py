@@ -150,6 +150,9 @@ def rs_cmd(cmd: list, env: dict, install: Path,
     cmd = _dedupe_encoders(cmd)
     cmd[0:2 if cmd[0].endswith("/python") else 1] = [str(binary)]
     cmd += ["--enable-sharing=false",        # Styx's gateway owns who may drive the seat
+            "--enable-shared=true|locked",   # another device may watch (read-only)
+            "--enable-collab=false|locked",  # ...and has no other way in: no input, no gamepad
+            *(f"--enable-player{n}=false|locked" for n in (2, 3, 4)),
             "--raw-pointer-motion=false"]    # keep the client's OS pointer curve
     web = web_root(install)
     if web:
