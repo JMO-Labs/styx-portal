@@ -1,0 +1,130 @@
+From 3179a72382c0dca446bbf01cd069e4981fd4aa97 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 08:47:37 -0500
+Subject: [PATCH 66/66] fix(rtp): let the pace follow a target cut since its
+ brake
+
+---
+ crates/selkies-rtc/src/rtp/pacer.rs | 43 +++++++++++++++++++++++++----
+ 1 file changed, 38 insertions(+), 5 deletions(-)
+
+diff --git a/crates/selkies-rtc/src/rtp/pacer.rs b/crates/selkies-rtc/src/rtp/pacer.rs
+index 974e514..ae3f59b 100644
+--- a/crates/selkies-rtc/src/rtp/pacer.rs
++++ b/crates/selkies-rtc/src/rtp/pacer.rs
+@@ -71,7 +71,8 @@
+ //!   brake per `BRAKE_HOLD_S`; recovery is +25%/s toward `PACE_FACTOR` x the steered target
+ //!   (the target itself under a hold), or the configured target without one, and only a brake
+ //!   resets its clock. A path that reads clear for `BRAKE_CLEAR_S` returns a pace
+-//!   under `BRAKE_DEEP` of the target to it at once.
++//!   under `BRAKE_DEEP` of the target to it at once, and any pace under a target cut since the
++//!   brake.
+ 
+ use std::collections::VecDeque;
+ 
+@@ -165,7 +166,8 @@ pub const BRAKE_HOLD_S: f64 = 1.0;
+ /// a pace braked far under the target returns to it: past the feedback sent before the brake.
+ pub const BRAKE_CLEAR_S: f64 = 0.25;
+ /// Only a pace under this share of the target returns so: a stall sizes a brake that deep. A
+-/// shallower one was sized by a path somewhat narrower than the target, whose buffer it spares.
++/// shallower one was sized by a path somewhat narrower than the target, whose buffer it spares
++/// until the target is cut to that path itself.
+ pub const BRAKE_DEEP: f64 = 0.5;
+ /// A brake only trusts an estimate this fresh.
+ pub const GOODPUT_MAX_AGE_S: f64 = 2.0;
+@@ -329,6 +331,8 @@ pub struct Pacer {
+     link_room: bool,
+     pace_bps: u64,
+     ever_overflowed: bool,
++    /// Whether the steered target has been cut since the last brake.
++    cut_since_brake: bool,
+     last_pace_update_at: f64,
+     last: f64,
+     stopped: bool,
+@@ -389,6 +393,7 @@ impl Pacer {
+             link_room: false,
+             pace_bps: MIN_PACE_BPS,
+             ever_overflowed: false,
++            cut_since_brake: false,
+             last_pace_update_at: 0.0,
+             last: now,
+             stopped: false,
+@@ -440,6 +445,7 @@ impl Pacer {
+         if bps == self.steered_bps {
+             return;
+         }
++        self.cut_since_brake |= bps.is_some_and(|bps| bps < self.target_bps());
+         self.steered_bps = bps;
+         if bps.is_none() {
+             self.ever_overflowed = false;
+@@ -549,8 +555,8 @@ impl Pacer {
+         self.apply_pace(now);
+     }
+ 
+-    /// Return a pace braked under `BRAKE_DEEP` of the target to it once the path has read clear for
+-    /// `BRAKE_CLEAR_S`: the encoder runs at the target, so a pace under it overflows the video queue again and again
++    /// Return a pace braked under `BRAKE_DEEP` of the target, or under a target cut since the
++    /// brake, to the target once the path has read clear for `BRAKE_CLEAR_S`: the encoder runs at the target, so a pace under it overflows the video queue again and again
+     /// for as long as the recovery takes, on a path that has the room.
+     fn release_brake(&mut self, now: f64) {
+         if self.path_queued {
+@@ -559,9 +565,14 @@ impl Pacer {
+         }
+         let since = *self.clear_since.get_or_insert(now);
+         let target = self.target_bps();
++        let share = if self.cut_since_brake {
++            1.0
++        } else {
++            BRAKE_DEEP
++        };
+         if self.ever_overflowed
+             && self.path_bps.is_none()
+-            && (self.pace_bps as f64) < BRAKE_DEEP * target as f64
++            && (self.pace_bps as f64) < share * target as f64
+             && now - since >= BRAKE_CLEAR_S
+         {
+             self.pace_bps = target;
+@@ -734,6 +745,7 @@ impl Pacer {
+             // A brake within a hold keeps its pace when the hold ends.
+             self.pace_before_hold = None;
+             self.ever_overflowed = true;
++            self.cut_since_brake = false;
+             self.brake_hold_until = now + BRAKE_HOLD_S;
+             self.clear_since = None;
+             self.last_pace_update_at = now;
+@@ -1361,6 +1373,7 @@ impl Pacer {
+     #[cfg(test)]
+     pub(crate) fn force_braked(&mut self, pace_bps: u64, now: f64) {
+         self.ever_overflowed = true;
++        self.cut_since_brake = false;
+         self.pace_bps = pace_bps;
+         self.apply_pace(now);
+     }
+@@ -2669,4 +2682,24 @@ mod tests {
+             "a shallow brake recovers by itself"
+         );
+     }
++
++    /// A target cut since the brake is sized by the path itself, so a pace left under it by the
++    /// brake follows it up as it climbs.
++    #[test]
++    fn a_brake_from_before_a_cut_does_not_hold_the_climb() {
++        let mut p = Pacer::new(50_000_000, 0.0);
++        p.set_steered_bps(Some(9_000_000), 5.0);
++        p.set_goodput_bps(Some(1_900_000), 10.0);
++        p.overflow_now(10.0);
++        let braked = p.pace_bps();
++        assert_eq!(braked, 3_150_000);
++        p.set_steered_bps(Some(4_000_000), 10.1);
++        p.set_path_queue(0.0, None, 10.2);
++        assert_eq!(p.pace_bps(), braked, "clear, but not for long enough");
++        p.set_path_queue(0.0, None, 10.5);
++        assert_eq!(p.pace_bps(), 4_000_000);
++        p.set_steered_bps(Some(6_000_000), 11.0);
++        p.set_path_queue(0.0, None, 11.1);
++        assert_eq!(p.pace_bps(), 6_000_000, "and climbs with it");
++    }
+ }
+-- 
+2.53.0
+
