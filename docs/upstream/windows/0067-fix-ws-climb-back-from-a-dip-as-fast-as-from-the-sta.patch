@@ -1,0 +1,53 @@
+From 91b9b6bf7345b133b4247a763084862c1cf6333b Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 08:47:37 -0500
+Subject: [PATCH 67/68] fix(ws): climb back from a dip as fast as from the
+ start
+
+---
+ crates/selkies/src/ws/steer.rs | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
+index f0d2c45..53f0b75 100644
+--- a/crates/selkies/src/ws/steer.rs
++++ b/crates/selkies/src/ws/steer.rs
+@@ -74,7 +74,8 @@ pub struct SteerTick {
+ /// the climb probes the path's own rate rather than overshooting it; a path delivering clear past the capacity forgets
+ /// it, and the climb goes on to the most a backoff of the last `KNOWN_S` measured, which it
+ /// nears the same way. A capacity under `NARROWED` of that is a dip's, and bounds no climb
+-/// unless the path reads as low for more than `DIP_S`; a tick that offered under `APP_LIMITED`, or measured no offer, stops its step at the
++/// unless the path reads as low for more than `DIP_S`: the climb back from one is by
++/// `START_STEP` a second up to `NARROWED` of it; a tick that offered under `APP_LIMITED`, or measured no offer, stops its step at the
+ /// capacity (or the current target where none is known), and so does a tick the transport's
+ /// pacer dropped video in (`pacer_dropped`): the path was not asked to carry what the pacer
+ /// dropped, so a clean reading of the rest shows no room for more. A still screen the
+@@ -383,13 +384,15 @@ impl CongestionSteer {
+             self.dip_since = None;
+         }
+         // A dip's own capacity is no bound once the dip is over.
++        let dipped = known.is_some_and(|known| current < known * Self::NARROWED);
++        let step = if dipped { Self::START_STEP } else { Self::STEP };
+         let bound = match (self.capacity_kbps, known) {
+             (Some(capacity), Some(known)) if capacity < known * Self::NARROWED => Some(known),
+             (capacity, known) => capacity.or(known),
+         };
+         let mut raised = match bound {
+             Some(capacity) if current < capacity * Self::NEAR => {
+-                (current * Self::STEP.powf(dt)).min(capacity)
++                (current * step.powf(dt)).min(capacity)
+             }
+             Some(_) => current * Self::STEP_NEAR.powf(dt),
+             None if !self.congested => current * Self::START_STEP.powf(dt),
+@@ -2558,7 +2561,7 @@ pub(crate) mod tests {
+                 .all(|t| *t <= 9_300.0 * CongestionSteer::STEP_NEAR.powi(6)),
+             "no overshoot of a path that came back as it was: {targets:?}"
+         );
+-        assert!(targets[5] >= 8_000.0, "nor a slow climb to it: {targets:?}");
++        assert!(targets[4] >= 8_000.0, "nor a slow climb to it: {targets:?}");
+         let targets = climb(&mut steer.clone(), 18, cut, 14.0, 50_000.0);
+         assert!(
+             *targets.last().unwrap() > 20_000.0,
+-- 
+2.53.0
+

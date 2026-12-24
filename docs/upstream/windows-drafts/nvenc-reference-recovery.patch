@@ -1,0 +1,1052 @@
+From 7ed1d0a08479254014c83013001fa57d32b4017e Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 03:33:43 -0500
+Subject: [PATCH 1/3] fix(ws): climb out of a dip to what the path carried
+ before it
+
+A dip of a second or two overwrote the capacity the path had shown, and
+once the path delivered past the dip's rate the target climbed by half a
+second: to 24 Mbit/s on a path of 10, whose queue then dropped a fifth
+of the stream. The climb now nears the most a backoff of the last minute
+measured as it nears any capacity, and probes gently past it.
+---
+ crates/selkies/src/ws/steer.rs | 73 +++++++++++++++++++++++++++++++++-
+ 1 file changed, 71 insertions(+), 2 deletions(-)
+
+diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
+index 5fe2316..8943020 100644
+--- a/crates/selkies/src/ws/steer.rs
++++ b/crates/selkies/src/ws/steer.rs
+@@ -72,7 +72,8 @@ pub struct SteerTick {
+ /// or a slower moment cut to the configured one in seconds, but no further than the last
+ /// capacity while it stands under `NEAR` of it, and by `STEP_NEAR` a second from there, where
+ /// the climb probes the path's own rate rather than overshooting it; a path delivering clear past the capacity forgets
+-/// it; a tick that offered under `APP_LIMITED`, or measured no offer, stops its step at the
++/// it, and the climb goes on to the most a backoff of the last `KNOWN_S` measured, which it
++/// nears the same way: a dip's own capacity says nothing of the path once the dip is over; a tick that offered under `APP_LIMITED`, or measured no offer, stops its step at the
+ /// capacity (or the current target where none is known), and so does a tick the transport's
+ /// pacer dropped video in (`pacer_dropped`): the path was not asked to carry what the pacer
+ /// dropped, so a clean reading of the rest shows no room for more. A still screen the
+@@ -120,6 +121,9 @@ pub struct CongestionSteer {
+     pub strikes: u32,
+     pub hold_until: f64,
+     pub capacity_kbps: Option<f64>,
++    /// The most a queue backoff measured the path delivering, and when: what a climb out of a
++    /// dip nears with care (`KNOWN_S`).
++    known_kbps: Option<(f64, f64)>,
+     cruise_kbps: Option<f64>,
+     drain_until: f64,
+     tick_at: Option<f64>,
+@@ -175,6 +179,7 @@ impl CongestionSteer {
+     pub const DRAIN_FLOOR: f64 = 0.5;
+     pub const SETTLE_S: f64 = 0.5;
+     pub const NARROWED: f64 = 0.6;
++    pub const KNOWN_S: f64 = 60.0;
+     pub const APP_LIMITED: f64 = 0.5;
+     pub const APP_LIMITED_DELIVERED: f64 = 0.8;
+     pub const PROBE_STEP: f64 = 1.3;
+@@ -265,6 +270,7 @@ impl CongestionSteer {
+             self.restore_kbps = None;
+             self.cruise_kbps = None;
+             self.capacity_kbps = None;
++            self.known_kbps = None;
+             self.hold_until = now;
+             self.drain_until = now;
+             self.strikes = 0;
+@@ -359,7 +365,14 @@ impl CongestionSteer {
+         {
+             self.capacity_kbps = None;
+         }
+-        let mut raised = match self.capacity_kbps {
++        if self
++            .known_kbps
++            .is_some_and(|(known, at)| delivered * Self::NEAR > known || now - at > Self::KNOWN_S)
++        {
++            self.known_kbps = None;
++        }
++        let known = self.known_kbps.map(|(known, _)| known);
++        let mut raised = match self.capacity_kbps.or(known) {
+             Some(capacity) if current < capacity * Self::NEAR => {
+                 (current * Self::STEP.powf(dt)).min(capacity)
+             }
+@@ -483,6 +496,10 @@ impl CongestionSteer {
+             return current * Self::BACKOFF;
+         }
+         self.capacity_kbps = Some(delivered_kbps);
++        self.known_kbps = self
++            .known_kbps
++            .filter(|(known, at)| *known > delivered_kbps && now - at <= Self::KNOWN_S)
++            .or(Some((delivered_kbps, now)));
+         let backlog = (queue_s - Self::BACKLOG_S).max(0.0);
+         let fraction = Self::DRAIN_FLOOR.max(Self::HEADROOM - backlog / Self::DRAIN_S);
+         self.drain_until = now + (queue_s / (1.0 - fraction)).min(Self::DRAIN_MAX_S);
+@@ -2435,6 +2452,58 @@ pub(crate) mod tests {
+         assert!(!steer.restore_due(0.8));
+     }
+ 
++    /// Clean ticks a second apart from `t` over a path of `path` kbps, the target after each.
++    fn climb(steer: &mut CongestionSteer, mut current: f64, t: f64, path: f64) -> Vec<f64> {
++        (0..12)
++            .map(|i| {
++                let delivered = current.min(path) * 1000.0;
++                current = at(
++                    steer,
++                    [current, 50_000.0, delivered, 0.0, t + f64::from(i)],
++                    Some(0.0),
++                    Some(delivered),
++                    false,
++                );
++                current
++            })
++            .collect()
++    }
++
++    #[test]
++    fn a_climb_out_of_a_dip_nears_what_the_path_carried_before_it() {
++        let backoff = |steer: &mut CongestionSteer, current: f64, delivered: f64, now: f64| {
++            at(
++                steer,
++                [current, 50_000.0, delivered, 0.0, now],
++                Some(0.3),
++                Some(current * 1000.0),
++                false,
++            )
++        };
++        let mut steer = CongestionSteer::default();
++        backoff(&mut steer, 9_500.0, 9_000_000.0, 0.0);
++        let cut = backoff(&mut steer, 7_500.0, 2_000_000.0, 10.0);
++        assert!(cut < 2_000.0);
++        let targets = climb(&mut steer.clone(), cut, 14.0, 9_300.0);
++        assert!(
++            targets
++                .iter()
++                .all(|t| *t <= 9_300.0 * CongestionSteer::STEP_NEAR.powi(6)),
++            "no overshoot of a path that came back as it was: {targets:?}"
++        );
++        assert!(targets[8] >= 8_000.0, "nor a slow climb to it: {targets:?}");
++        let targets = climb(&mut steer.clone(), cut, 14.0, 50_000.0);
++        assert!(
++            *targets.last().unwrap() > 12_000.0,
++            "a path that grew is found: {targets:?}"
++        );
++        let targets = climb(&mut steer, cut, 100.0, 50_000.0);
++        assert!(
++            targets[9] > 20_000.0,
++            "an old reading is dropped: {targets:?}"
++        );
++    }
++
+     #[test]
+     fn a_slower_path_restores_nothing() {
+         let mut steer = CongestionSteer::default();
+-- 
+2.53.0
+
+
+From 88e286991cdea8dfd37bf225bab77bba10ddacb5 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 02:32:12 -0500
+Subject: [PATCH 2/3] test(webrtc): expect the start rate as a remembered
+ rate's floor
+
+---
+ crates/selkies/src/webrtc/tests.rs | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/crates/selkies/src/webrtc/tests.rs b/crates/selkies/src/webrtc/tests.rs
+index a9102f7..be78f93 100644
+--- a/crates/selkies/src/webrtc/tests.rs
++++ b/crates/selkies/src/webrtc/tests.rs
+@@ -1488,8 +1488,13 @@ fn start_rate_hold_and_remembered_rate() {
+         .collect();
+     assert_eq!(told, [None, None, None, Some(2300)]);
+     let (lo, hi) = (100.0, 100_000.0);
+-    assert_eq!(start_kbps(Some(&json!(2500)), lo, hi), 2500.0);
+-    assert_eq!(start_kbps(Some(&json!(40)), lo, hi), lo);
++    assert_eq!(start_kbps(Some(&json!(5500)), lo, hi), 5500.0);
++    assert_eq!(
++        start_kbps(Some(&json!(2500)), lo, hi),
++        START_KBPS,
++        "a collapsed session does not starve the next"
++    );
++    assert_eq!(start_kbps(Some(&json!(2500)), lo, 3000.0), 3000.0);
+     assert_eq!(start_kbps(Some(&json!(5_000_000)), lo, hi), hi);
+     for bad in [
+         json!(null),
+@@ -1552,8 +1557,8 @@ async fn seeded_in(
+ #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+ async fn start_rate_seeds_the_only_controller() {
+     assert_eq!(
+-        seeded(Some(json!(2000)), 0, 8000.0, true).await,
+-        ["bitrate 2000"]
++        seeded(Some(json!(5000)), 0, 8000.0, true).await,
++        ["bitrate 5000"]
+     );
+     assert!(
+         seeded(Some(json!(2000)), 1, 8000.0, true).await.is_empty(),
+@@ -1705,8 +1710,8 @@ async fn start_rate_seeds_a_crf_peak_above_its_start() {
+         "above the start, and above the CBR bitrate"
+     );
+     assert_eq!(
+-        seeded_in("crf", 30000.0, Some(json!(2000)), 0, 8000.0, true).await,
+-        ["bitrate 2000"]
++        seeded_in("crf", 30000.0, Some(json!(5000)), 0, 8000.0, true).await,
++        ["bitrate 5000"]
+     );
+     assert!(
+         seeded_in("crf", START_KBPS, None, 0, 8000.0, true)
+-- 
+2.53.0
+
+
+From 9b147e1f9136acfd128a51f911aa0ad64b09fc34 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Wed, 23 Dec 2026 21:39:47 -0500
+Subject: [PATCH 3/3] feat(windows): predict past a lost frame on NVENC
+
+---
+ crates/pixelflux/src/encoders/nvenc.rs     | 117 ++++----
+ crates/pixelflux/src/encoders/reference.rs |  27 ++
+ crates/pixelflux/src/windows/mod.rs        | 156 +++++++---
+ crates/pixelflux/src/windows/nvenc_refs.rs | 313 +++++++++++++++++++++
+ crates/pixelflux/src/windows/software.rs   |   7 +-
+ 5 files changed, 530 insertions(+), 90 deletions(-)
+ create mode 100644 crates/pixelflux/src/windows/nvenc_refs.rs
+
+diff --git a/crates/pixelflux/src/encoders/nvenc.rs b/crates/pixelflux/src/encoders/nvenc.rs
+index 074eb5a..774d827 100644
+--- a/crates/pixelflux/src/encoders/nvenc.rs
++++ b/crates/pixelflux/src/encoders/nvenc.rs
+@@ -744,6 +744,66 @@ fn anchor_count(
+     if fits(count) { count } else { 0 }
+ }
+ 
++/// The window over a session's `dpb` references, `anchors` of them long-term, its consumer
++/// saying what its clients hold where it `acknowledged` it does.
++fn reference_window(codec: Codec, dpb: u32, anchors: usize, acknowledged: bool) -> ReferenceWindow {
++    if anchors == 0 {
++        return ReferenceWindow::new(dpb);
++    }
++    let mut w = ReferenceWindow::with_anchors(window_frames(codec, dpb, true), anchors);
++    if acknowledged {
++        w.set_acknowledged();
++    }
++    if codec == Codec::Av1 {
++        w.lend_free_anchors();
++    }
++    w
++}
++
++/// What a D3D11 session of the Windows capture keeps to predict past a lost frame: its
++/// references, its anchors among them, and the window over them. None where the device cannot
++/// leave a reference out.
++///
++/// # Safety
++///
++/// `session` is an open session of `funcs`.
++#[cfg(target_os = "windows")]
++pub(crate) unsafe fn plan_references(
++    funcs: &NV_ENCODE_API_FUNCTION_LIST,
++    session: *mut c_void,
++    codec_guid: GUID,
++    settings: &CaptureSettings,
++    (width, height): (u32, u32),
++) -> Option<(u32, usize, ReferenceWindow)> {
++    let codec = settings.codec;
++    let cap = |cap| unsafe { query_cap(funcs, session, codec_guid, cap) };
++    if cap(NV_ENC_CAPS::NV_ENC_CAPS_SUPPORT_REF_PIC_INVALIDATION) != Some(1) {
++        return None;
++    }
++    let fps = FrameRate::of(settings.target_fps).ceil();
++    let level = nvenc_level(codec, width, height, fps, 0, true);
++    let held = crate::encoders::reference_frames(settings);
++    let dpb = match codec {
++        Codec::Av1 => AV1_REFERENCES,
++        Codec::H265 => h265_dpb_frames(level, width, height).min(held),
++        _ => h264_dpb_frames(level, width, height).min(held),
++    };
++    let acknowledged = settings.acknowledge_references;
++    let anchors = anchor_count(
++        codec,
++        nvenc_cur_ver().0,
++        true,
++        cap(NV_ENC_CAPS::NV_ENC_CAPS_NUM_MAX_LTR_FRAMES),
++        dpb,
++        acknowledged,
++    );
++    Some((
++        dpb,
++        anchors,
++        reference_window(codec, dpb, anchors, acknowledged),
++    ))
++}
++
+ /// The in-place resize headroom for one axis: the requested size lifted to `floor` but never past
+ /// the driver's reported maximum, so initializing with headroom cannot itself exceed what the GPU
+ /// supports.
+@@ -2933,19 +2993,7 @@ impl NvencEncoder {
+                 dpb,
+                 engines,
+                 references: invalidation.then(|| {
+-                    if anchors > 0 {
+-                        let mut w =
+-                            ReferenceWindow::with_anchors(window_frames(codec, dpb, true), anchors);
+-                        if settings.acknowledge_references {
+-                            w.set_acknowledged();
+-                        }
+-                        if codec == Codec::Av1 {
+-                            w.lend_free_anchors();
+-                        }
+-                        w
+-                    } else {
+-                        ReferenceWindow::new(dpb)
+-                    }
++                    reference_window(codec, dpb, anchors, settings.acknowledge_references)
+                 }),
+                 last_reference: Reference::Untracked,
+                 frame_num: WideFrameNum::default(),
+@@ -4059,41 +4107,14 @@ impl NvencEncoder {
+         self.current_buffer_idx = (self.current_buffer_idx + 1) % self.bitstream_buffers.len();
+ 
+         let asked_idr = force_idr;
+-        if asked_idr && let Some(references) = &mut self.references {
+-            references.owe_key(crate::report::KeyFrameCause::Requested);
+-        }
+-        let mut force_idr =
+-            force_idr || self.references.as_ref().is_some_and(|r| !r.has_reference());
+-        let mut forgot = None;
+-        if !force_idr
+-            && let Some(references) = &mut self.references
+-            && references.plan_anchor(false).is_some()
+-        {
+-            match references.settle() {
+-                Some(Invalidation::Forget(pts)) => {
+-                    force_idr = (self.nvenc_funcs.nvEncInvalidateRefFrames.unwrap())(
+-                        self.encoder_session,
+-                        pts,
+-                    ) != NVENCSTATUS::NV_ENC_SUCCESS;
+-                    forgot = Some(pts);
+-                }
+-                Some(Invalidation::KeyFrame) => force_idr = true,
+-                _ => {}
+-            }
+-        }
+-        if !force_idr && let Some(references) = &mut self.references {
+-            match references.forget_stale() {
+-                Some(Invalidation::Forget(pts)) => {
+-                    force_idr = (self.nvenc_funcs.nvEncInvalidateRefFrames.unwrap())(
+-                        self.encoder_session,
+-                        pts,
+-                    ) != NVENCSTATUS::NV_ENC_SUCCESS;
+-                    forgot = Some(forgot.map_or(pts, |f: u64| f.min(pts)));
+-                }
+-                Some(Invalidation::KeyFrame) => force_idr = true,
+-                _ => {}
+-            }
+-        }
++        let (funcs, session) = (&self.nvenc_funcs, self.encoder_session);
++        let (force_idr, forgot) = match &mut self.references {
++            Some(references) => references.ready(force_idr, |pts| {
++                (funcs.nvEncInvalidateRefFrames.unwrap())(session, pts)
++                    == NVENCSTATUS::NV_ENC_SUCCESS
++            }),
++            None => (force_idr, None),
++        };
+         if force_idr {
+             // A key frame of the device's own codes the picture at the stream's quality, or with
+             // a band at the coarsest outside it: the bands before are gone.
+diff --git a/crates/pixelflux/src/encoders/reference.rs b/crates/pixelflux/src/encoders/reference.rs
+index 035219d..4eaf6c5 100644
+--- a/crates/pixelflux/src/encoders/reference.rs
++++ b/crates/pixelflux/src/encoders/reference.rs
+@@ -451,6 +451,33 @@ impl ReferenceWindow {
+         Some(self.forget_from(first))
+     }
+ 
++    /// Ready the references for the next frame: the frames it must not predict from (`settle`
++    /// ahead of an anchor, `forget_stale`) are told to the encoder through `forget`, false where
++    /// it refuses. Answers whether the frame is coded as a key frame, asked for by `key` or for
++    /// want of a reference, and the oldest timestamp forgotten.
++    pub fn ready(&mut self, key: bool, mut forget: impl FnMut(u64) -> bool) -> (bool, Option<u64>) {
++        if key {
++            self.owe_key(KeyFrameCause::Requested);
++        }
++        let mut key = key || !self.has_reference();
++        let mut forgot: Option<u64> = None;
++        let mut take = |action: Option<Invalidation>| match action {
++            Some(Invalidation::Forget(pts)) => {
++                forgot = Some(forgot.map_or(pts, |f| f.min(pts)));
++                !forget(pts)
++            }
++            Some(Invalidation::KeyFrame) => true,
++            _ => false,
++        };
++        if !key && self.plan_anchor(false).is_some() {
++            key = take(self.settle());
++        }
++        if !key {
++            key = take(self.forget_stale());
++        }
++        (key, forgot)
++    }
++
+     /// Before an H.264 frame: where the newest frame held is a recent one further back than the
+     /// buffer holds recent frames, forget the frames after the newest anchor every consumer was
+     /// sent (acknowledged: the pinned one, a newer one they were all sent, or the one at the
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index 0338f3d..ab665a7 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -102,11 +102,13 @@ mod dda;
+ pub mod desktop;
+ mod geometry;
+ mod hdr;
++mod nvenc_refs;
+ pub(crate) mod priority;
+ mod scale;
+ mod software;
+ 
+ use geometry::{Geometry, Size};
++use nvenc_refs::References;
+ use software::SoftwareEncoder;
+ 
+ /// How long the capture loop sleeps when the frame pool holds no frame: the screen has not
+@@ -301,6 +303,28 @@ struct NvencDirectX {
+     /// Each pool texture NVENC has registered: its interface pointer, the texture (held so
+     /// the registration cannot outlive it), and the registered handle.
+     registered: HashMap<*mut c_void, (ID3D11Texture2D, NV_ENC_REGISTERED_PTR)>,
++    /// What the session predicts from, where it was opened to leave a lost frame out.
++    references: Option<References>,
++}
++
++/// How much of what the driver offers an NVENC session asks for, each a fallback of the one
++/// before where the driver refuses it.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd)]
++enum Posture {
++    /// The preset's own settings.
++    Preset,
++    /// What [`tune`] sets, predicting from the one picture before.
++    Tuned,
++    /// `Tuned`, with the references that let it predict past a lost frame ([`References`]).
++    Resilient,
++}
++
++/// One coded picture, as the bitstream carries it.
++struct Coded {
++    bytes: Vec<u8>,
++    /// The wire's frame kind, flagged where the picture is an anchor every consumer decodes.
++    wire_type: u8,
++    reference: Reference,
+ }
+ 
+ /// Close an NVENC session whose open sequence has not yet been moved into [`NvencDirectX`].
+@@ -320,9 +344,14 @@ impl Drop for SessionGuard<'_> {
+ 
+ /// Rate control in two passes, the first at quarter resolution, and the codec settings the CUDA
+ /// sessions share: BT.709 limited range declared in the stream, no reordering for a decoder to
+-/// wait on, and H.264's slices. The level and the reference count stay the preset's, and an IDR
+-/// comes at the settings' `gop`.
+-fn tune(config: &mut NV_ENC_CONFIG, settings: &CaptureSettings, gop: u32) {
++/// wait on, and H.264's slices. The level stays the preset's, as the reference count does unless
++/// `kept` names one and how many of it are anchors, and an IDR comes at the settings' `gop`.
++fn tune(
++    config: &mut NV_ENC_CONFIG,
++    settings: &CaptureSettings,
++    gop: u32,
++    kept: Option<(u32, usize)>,
++) {
+     config.rcParams.multiPass = NV_ENC_MULTI_PASS::NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
+     let (level, references) = unsafe {
+         let codec = &config.encodeCodecConfig;
+@@ -335,6 +364,7 @@ fn tune(config: &mut NV_ENC_CONFIG, settings: &CaptureSettings, gop: u32) {
+             _ => (codec.h264Config.level, codec.h264Config.maxNumRefFrames),
+         }
+     };
++    let (references, anchors) = kept.unwrap_or((references, 0));
+     NvencEncoder::configure_codec(
+         config,
+         settings.codec,
+@@ -342,7 +372,7 @@ fn tune(config: &mut NV_ENC_CONFIG, settings: &CaptureSettings, gop: u32) {
+         8,
+         level,
+         references,
+-        0,
++        anchors,
+         &NvencTuning::default(),
+     );
+     match settings.codec {
+@@ -371,8 +401,7 @@ impl NvencDirectX {
+     /// receives; CBR runs at the settings' bitrate with the shared VBV policy
+     /// ([`crate::encoders::vbv_bits`]).
+     ///
+-    /// A `tuned` session adds what [`tune`] sets; one without it is the preset's own, for a
+-    /// driver that refuses the tuned one.
++    /// `posture` says how much past the preset the session asks for.
+     unsafe fn open(
+         lib: Library,
+         funcs: Box<NV_ENCODE_API_FUNCTION_LIST>,
+@@ -380,7 +409,7 @@ impl NvencDirectX {
+         width: u32,
+         height: u32,
+         settings: &CaptureSettings,
+-        tuned: bool,
++        posture: Posture,
+     ) -> Result<Self, String> {
+         let mut session_params = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS {
+             version: NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER,
+@@ -470,8 +499,17 @@ impl NvencDirectX {
+         config.rcParams.set_strictGOPTarget(1);
+         config.rcParams.set_enableLookahead(0);
+         config.rcParams.lookaheadDepth = 0;
+-        if tuned {
+-            tune(&mut config, settings, gop);
++        let references = if posture == Posture::Resilient {
++            Some(
++                References::plan(&funcs, session, codec_guid, settings, (width, height))
++                    .ok_or("the device cannot leave a reference out")?,
++            )
++        } else {
++            None
++        };
++        if posture >= Posture::Tuned {
++            let kept = references.as_ref().map(References::kept);
++            tune(&mut config, settings, gop, kept);
+         }
+ 
+         let mut init_params = NV_ENC_INITIALIZE_PARAMS {
+@@ -516,6 +554,7 @@ impl NvencDirectX {
+             init_params,
+             config,
+             registered: HashMap::new(),
++            references,
+         };
+         let mut opened = opened;
+         opened.init_params.encodeConfig = &mut opened.config;
+@@ -523,13 +562,13 @@ impl NvencDirectX {
+     }
+ 
+     /// Encode one frame out of `texture`, registering it with NVENC the first time it
+-    /// appears, and return the bitstream bytes with the picture type the encoder says it
+-    /// produced. The texture is mapped for the encode and unmapped after, on every path.
++    /// appears, and return what the encoder says it produced as frame `frame_id`. The texture is mapped for the encode and unmapped after, on every path.
+     unsafe fn encode(
+         &mut self,
+         texture: &ID3D11Texture2D,
++        frame_id: u16,
+         force_idr: bool,
+-    ) -> Result<(Vec<u8>, NV_ENC_PIC_TYPE), String> {
++    ) -> Result<Coded, String> {
+         let key = texture.as_raw();
+         let registered = match self.registered.get(&key) {
+             Some((_, registered)) => *registered,
+@@ -567,7 +606,7 @@ impl NvencDirectX {
+             return Err(format!("nvEncMapInputResource: {status:?}"));
+         }
+         let input = map.mappedResource;
+-        let encoded = self.encode_mapped(input, force_idr);
++        let encoded = self.encode_mapped(input, frame_id, force_idr);
+         // The mapping is released whether the encode worked or not, so no registration is
+         // left mapped over the session's teardown.
+         let _ = (self.funcs.nvEncUnmapInputResource.unwrap())(self.session, input);
+@@ -578,8 +617,9 @@ impl NvencDirectX {
+     unsafe fn encode_mapped(
+         &mut self,
+         input: NV_ENC_INPUT_PTR,
++        frame_id: u16,
+         force_idr: bool,
+-    ) -> Result<(Vec<u8>, NV_ENC_PIC_TYPE), String> {
++    ) -> Result<Coded, String> {
+         let mut pic = NV_ENC_PIC_PARAMS {
+             version: NV_ENC_PIC_PARAMS_VER,
+             inputBuffer: input,
+@@ -590,7 +630,12 @@ impl NvencDirectX {
+             pictureStruct: NV_ENC_PIC_STRUCT::NV_ENC_PIC_STRUCT_FRAME,
+             ..Default::default()
+         };
+-        if force_idr {
++        let mut key = force_idr;
++        let mut anchor = None;
++        if let Some(references) = &mut self.references {
++            (key, anchor) = references.ready(&self.funcs, self.session, force_idr, &mut pic);
++        }
++        if key {
+             pic.encodePicFlags = NV_ENC_PIC_FLAGS::NV_ENC_PIC_FLAG_FORCEIDR as u32;
+         }
+         let status = (self.funcs.nvEncEncodePicture.unwrap())(self.session, &mut pic);
+@@ -616,11 +661,40 @@ impl NvencDirectX {
+         if status != NVENCSTATUS::NV_ENC_SUCCESS {
+             return Err(format!("nvEncUnlockBitstream: {status:?}"));
+         }
+-        Ok((bytes, picture_type))
++        // What the bitstream carries decides the wire's frame kind and the reference it names:
++        // the encoder inserts IDRs at the GOP boundary on its own, so the frame is read back from
++        // the lock rather than assumed from the request.
++        let wire_type = match picture_type {
++            NV_ENC_PIC_TYPE::NV_ENC_PIC_TYPE_IDR => FRAME_KEY,
++            NV_ENC_PIC_TYPE::NV_ENC_PIC_TYPE_I => FRAME_INTRA,
++            _ => FRAME_DELTA,
++        };
++        Ok(match &mut self.references {
++            Some(references) => references.coded(bytes, frame_id, wire_type, anchor),
++            // With no B-frames, a predicted picture codes from the picture before it, which is
++            // the frame this one follows in the stream.
++            None => Coded {
++                bytes,
++                wire_type,
++                reference: if wire_type == FRAME_DELTA {
++                    Reference::Frame(frame_id.wrapping_sub(1))
++                } else {
++                    Reference::None
++                },
++            },
++        })
+     }
+ }
+ 
+ impl NvencDirectX {
++    /// Apply what the consumers say of a frame ([`References::take_report`]).
++    fn take_report(&mut self, report: ReferenceReport) -> bool {
++        let (funcs, session) = (&self.funcs, self.session);
++        self.references
++            .as_mut()
++            .is_some_and(|r| unsafe { r.take_report(funcs, session, report) })
++    }
++
+     /// Retune FPS, CBR bitrate, and VBV size without resetting the encoder's reference stream.
+     /// Output dimensions are unchanged, and no IDR is requested, so the next delta remains
+     /// valid. The configuration is committed only after NVENC accepts the whole reconfigure.
+@@ -726,9 +800,14 @@ impl CaptureEncoder {
+                         Some(scaler) => scaler.scale(texture)?,
+                         None => texture,
+                     };
+-                    unsafe { session.encode(texture, force_idr) }
++                    let frame_id = (*context.frame_id + 1) as u16;
++                    unsafe { session.encode(texture, frame_id, force_idr) }
+                 })();
+-                let (bytes, picture_type) = match attempted {
++                let Coded {
++                    bytes,
++                    wire_type,
++                    reference,
++                } = match attempted {
+                     Ok(encoded) => encoded,
+                     Err(error) => {
+                         eprintln!(
+@@ -748,21 +827,6 @@ impl CaptureEncoder {
+                     }
+                 };
+                 *context.frame_id += 1;
+-                // What the bitstream carries decides the wire's frame kind and the reference it
+-                // names: the encoder inserts IDRs at the GOP boundary on its own, so the frame is
+-                // read back from the lock rather than assumed from the request.
+-                let wire_type = match picture_type {
+-                    NV_ENC_PIC_TYPE::NV_ENC_PIC_TYPE_IDR => FRAME_KEY,
+-                    NV_ENC_PIC_TYPE::NV_ENC_PIC_TYPE_I => FRAME_INTRA,
+-                    _ => FRAME_DELTA,
+-                };
+-                // With no B-frames, a predicted picture codes from the picture before it, which is
+-                // the frame this one follows in the stream.
+-                let reference = if wire_type == FRAME_DELTA {
+-                    Reference::Frame((*context.frame_id - 1) as u16)
+-                } else {
+-                    Reference::None
+-                };
+                 let mut data = Vec::with_capacity(bytes.len() + 12);
+                 if !context.settings.omit_stripe_headers {
+                     push_video_header(
+@@ -798,14 +862,17 @@ impl CaptureEncoder {
+         }
+     }
+ 
+-    /// Apply what the consumers say of a frame; false where the next frame has to be a key frame.
+-    /// The hardware session predicts from the one picture before, so any loss is that.
++    /// Apply what the consumers say of a frame; false where the next frame has to be a key frame,
++    /// as after any loss in a hardware session predicting from the one picture before.
+     fn take_report(&mut self, report: ReferenceReport) -> bool {
+         match self {
+             Self::Software(software) => {
+                 software.take_report(report);
+                 true
+             }
++            Self::Nvenc { session, .. } if session.references.is_some() => {
++                session.take_report(report)
++            }
+             Self::Nvenc { .. } | Self::Transition => {
+                 matches!(report, ReferenceReport::Held(_) | ReferenceReport::Sent(_))
+             }
+@@ -911,7 +978,7 @@ fn open_encoder(
+     // full-color requests take the software path, where the shared pipeline selects
+     // the encoder the build links.
+     if nvenc_requested(settings, nvidia) {
+-        let open = |tuned| {
++        let open = |posture| {
+             load_nvenc_functions().and_then(|(lib, funcs)| unsafe {
+                 NvencDirectX::open(
+                     lib,
+@@ -920,14 +987,21 @@ fn open_encoder(
+                     geometry.output.width,
+                     geometry.output.height,
+                     settings,
+-                    tuned,
++                    posture,
+                 )
+             })
+         };
+-        let attempted = open(true).or_else(|error| {
+-            eprintln!("[Windows] NVENC refused the tuned session ({error}); using its preset");
+-            open(false)
+-        });
++        let attempted = open(Posture::Resilient)
++            .or_else(|error| {
++                eprintln!(
++                    "[Windows] NVENC refused to keep references ({error}); a lost frame costs a key frame"
++                );
++                open(Posture::Tuned)
++            })
++            .or_else(|error| {
++                eprintln!("[Windows] NVENC refused the tuned session ({error}); using its preset");
++                open(Posture::Preset)
++            });
+         match attempted {
+             Ok(session) => {
+                 let scaler = if geometry.output == geometry.source {
+diff --git a/crates/pixelflux/src/windows/nvenc_refs.rs b/crates/pixelflux/src/windows/nvenc_refs.rs
+new file mode 100644
+index 0000000..93e57a1
+--- /dev/null
++++ b/crates/pixelflux/src/windows/nvenc_refs.rs
+@@ -0,0 +1,313 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! What a Windows NVENC session predicts from, so that a frame a consumer lost, or its sender
++//! left out on a path that fell behind, is predicted past rather than answered with a key frame.
++//! The policy is the shared [`ReferenceWindow`]; this is its hold on a D3D11 session.
++
++use std::ffi::c_void;
++
++use nvcodec_sys::*;
++
++use super::Coded;
++use crate::CaptureSettings;
++use crate::encoders::codec::{Codec, FRAME_ANCHOR, FRAME_DELTA, FRAME_KEY, annexb_nals};
++use crate::encoders::nvenc::plan_references;
++use crate::encoders::reference::{Invalidation, ReferenceReport, ReferenceWindow};
++use crate::encoders::sps::{WideFrameNum, h264_frame_num_range};
++
++/// The references of one session, and what its H.264 stream needs for a gap to decode.
++pub(super) struct References {
++    codec: Codec,
++    /// The references the session keeps, `anchors` of them long-term.
++    dpb: u32,
++    anchors: usize,
++    window: ReferenceWindow,
++    /// H.264's `frame_num` a byte wider, so a gap seldom covers the frame where it wraps.
++    frame_num: WideFrameNum,
++}
++
++/// Tell the driver to predict from no frame at `pts` or after; false where it refuses.
++unsafe fn forget(funcs: &NV_ENCODE_API_FUNCTION_LIST, session: *mut c_void, pts: u64) -> bool {
++    unsafe {
++        funcs
++            .nvEncInvalidateRefFrames
++            .is_some_and(|f| f(session, pts) == NVENCSTATUS::NV_ENC_SUCCESS)
++    }
++}
++
++impl References {
++    /// What `session` can keep at `size`; None where the device cannot leave a reference out.
++    pub(super) unsafe fn plan(
++        funcs: &NV_ENCODE_API_FUNCTION_LIST,
++        session: *mut c_void,
++        codec_guid: GUID,
++        settings: &CaptureSettings,
++        size: (u32, u32),
++    ) -> Option<Self> {
++        let (dpb, anchors, window) =
++            unsafe { plan_references(funcs, session, codec_guid, settings, size) }?;
++        Some(Self {
++            codec: settings.codec,
++            dpb,
++            anchors,
++            window,
++            frame_num: WideFrameNum::default(),
++        })
++    }
++
++    /// The reference count the session declares, and how many of it are anchors.
++    pub(super) fn kept(&self) -> (u32, usize) {
++        (self.dpb, self.anchors)
++    }
++
++    /// Apply what the consumers say of a frame; false where the next has to be a key frame.
++    pub(super) unsafe fn take_report(
++        &mut self,
++        funcs: &NV_ENCODE_API_FUNCTION_LIST,
++        session: *mut c_void,
++        report: ReferenceReport,
++    ) -> bool {
++        match report {
++            ReferenceReport::Lost(id) | ReferenceReport::Withheld(id) => {
++                match self.window.invalidate(id) {
++                    Invalidation::Forget(pts) => unsafe { forget(funcs, session, pts) },
++                    Invalidation::KeyFrame | Invalidation::Ignored => true,
++                }
++            }
++            ReferenceReport::Held(id) => {
++                self.window.acknowledge(id, true);
++                true
++            }
++            ReferenceReport::Sent(id) => {
++                self.window.acknowledge(id, false);
++                true
++            }
++        }
++    }
++
++    /// Ready the session for the next picture and write into `pic` what it predicts from and
++    /// whether it is kept as an anchor. Answers whether it is a key frame, and its anchor.
++    pub(super) unsafe fn ready(
++        &mut self,
++        funcs: &NV_ENCODE_API_FUNCTION_LIST,
++        session: *mut c_void,
++        force_idr: bool,
++        pic: &mut NV_ENC_PIC_PARAMS,
++    ) -> (bool, Option<u8>) {
++        let (key, _) = self
++            .window
++            .ready(force_idr, |pts| unsafe { forget(funcs, session, pts) });
++        let anchor = self.window.plan_anchor(key);
++        let named = if key {
++            None
++        } else {
++            self.window.predicting_anchor()
++        };
++        pic.inputTimeStamp = self.window.next_pts();
++        macro_rules! long_term {
++            ($p:expr) => {{
++                let p = $p;
++                if let Some(slot) = named {
++                    p.set_ltrUseFrames(1);
++                    p.ltrUseFrameBitmap = 1 << slot;
++                }
++                if let Some(slot) = anchor {
++                    p.set_ltrMarkFrame(1);
++                    p.ltrMarkFrameIdx = u32::from(slot);
++                }
++            }};
++        }
++        unsafe {
++            match self.codec {
++                Codec::Av1 => long_term!(&mut pic.codecPicParams.av1PicParams),
++                Codec::H265 => long_term!(&mut pic.codecPicParams.hevcPicParams),
++                _ => long_term!(&mut pic.codecPicParams.h264PicParams),
++            }
++        }
++        (key, anchor)
++    }
++
++    /// Record the picture just coded as frame `frame_id` and answer it as it goes out: the frame
++    /// it predicts from, whether every consumer decodes it, and H.264's wider `frame_num`.
++    pub(super) fn coded(
++        &mut self,
++        bytes: Vec<u8>,
++        frame_id: u16,
++        kind: u8,
++        anchor: Option<u8>,
++    ) -> Coded {
++        let shared = self.window.acknowledging() && self.window.predicts_from_shared();
++        let reference = self
++            .window
++            .record_marked(frame_id, kind != FRAME_DELTA, anchor);
++        let mut wire_type = kind;
++        if anchor.is_some() && kind == FRAME_DELTA && shared {
++            wire_type |= FRAME_ANCHOR;
++        }
++        if self.codec != Codec::H264 {
++            return Coded {
++                bytes,
++                wire_type,
++                reference,
++            };
++        }
++        let mut wide = Vec::with_capacity(bytes.len() + 16);
++        let mut widened = true;
++        for nal in annexb_nals(&bytes) {
++            widened &= self.frame_num.push_unit(&[0, 0, 0, 1], nal, &mut wide);
++        }
++        if !widened {
++            // Its slices no longer match the set they went out under: the next is a key frame.
++            self.window.reset();
++        }
++        if kind == FRAME_KEY {
++            self.window
++                .set_frame_num_range(h264_frame_num_range(&wide).unwrap_or(0));
++        }
++        Coded {
++            bytes: wide,
++            wire_type,
++            reference,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::software::test_texture;
++    use super::super::*;
++    use crate::encoders::codec::VIDEO_HEADER_LEN;
++    use crate::webcam::decode::{Decoder, VideoDecoder};
++
++    const SIZE: Size = Size {
++        width: 1280,
++        height: 720,
++    };
++    /// How many frames behind the encoder a consumer says it holds one.
++    const HELD_LAG: i32 = 4;
++
++    /// A grey gradient sliding sideways, so every frame moves and its luma is known.
++    fn picture(at: i32) -> Vec<u8> {
++        (0..SIZE.height as i32)
++            .flat_map(|y| (0..SIZE.width as i32).map(move |x| (x + 3 * at, y)))
++            .flat_map(|(x, y)| {
++                let v = (((x / 4) ^ (y / 8)) & 0x7f) as u8 + 64;
++                [v, v, v, 255]
++            })
++            .collect()
++    }
++
++    /// The mean distance of the decoded luma from the limited-range luma of `pixels`.
++    fn luma_error(decoder: &VideoDecoder, pixels: &[u8]) -> f64 {
++        let view = decoder.frame().expect("decoded picture");
++        let mut sum = 0.0;
++        for y in 0..view.height {
++            for x in 0..view.width {
++                let grey = f64::from(pixels[(y * view.width + x) * 4]);
++                let luma = 16.0 + grey * 219.0 / 255.0;
++                sum += (f64::from(view.y[y * view.y_stride + x]) - luma).abs();
++            }
++        }
++        sum / (view.width * view.height) as f64
++    }
++
++    /// Runs of frames a consumer never gets are predicted past without a key frame, and what
++    /// follows decodes to the picture coded. Needs no desktop: the pictures are made here.
++    #[test]
++    #[ignore = "requires an NVIDIA GPU"]
++    fn nvenc_predicts_past_runs_left_out() {
++        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.expect("DXGI factory");
++        let (adapter, name, nvidia) = pick_adapter(&factory).expect("adapter");
++        assert!(nvidia, "{name} is not NVIDIA");
++        let device = create_device_with_driver(adapter.as_ref(), D3D_DRIVER_TYPE_UNKNOWN)
++            .expect("D3D11 device");
++        for codec in [Codec::H264, Codec::H265, Codec::Av1] {
++            let settings = CaptureSettings {
++                codec,
++                width: SIZE.width as i32,
++                height: SIZE.height as i32,
++                target_fps: 60.0,
++                video_cbr_mode: true,
++                video_bitrate_kbps: 20_000,
++                acknowledge_references: true,
++                ..Default::default()
++            };
++            let mut encoder =
++                open_encoder(&device, SIZE.width, SIZE.height, &settings, true).expect("encoder");
++            let kept = match &encoder {
++                CaptureEncoder::Nvenc { session, .. } => {
++                    session.references.as_ref().expect("references").kept()
++                }
++                _ => panic!("{codec:?} fell back to software"),
++            };
++            let controls = Controls::new();
++            let say = |r| controls.reference_reports.lock().unwrap().push(r);
++            let mut decoder = VideoDecoder::new(codec).expect("decoder");
++            let mut frame_id = 0;
++            let mut left_out = Vec::new();
++            for at in 0..400 {
++                let run = [(100, 1), (150, 5), (220, 30)]
++                    .into_iter()
++                    .find(|&(from, len)| (from..=from + len).contains(&at));
++                let dropped = run.is_some_and(|(from, len)| at < from + len);
++                let after = run.is_some() && !dropped;
++                if after {
++                    say(ReferenceReport::Withheld(left_out[0]));
++                }
++                controls.apply_reports(&mut encoder);
++                let force_idr = at == 0 || controls.force_idr.swap(false, Ordering::AcqRel);
++                let pixels = picture(at);
++                let texture = test_texture(&device, SIZE.width, SIZE.height, &pixels);
++                let mut context = EncodeContext {
++                    device: &device,
++                    settings: &settings,
++                    frame_id: &mut frame_id,
++                };
++                let stripes = encoder
++                    .encode(&mut context, SIZE, &texture, force_idr, 0)
++                    .expect("encode");
++                assert!(
++                    matches!(encoder, CaptureEncoder::Nvenc { .. }),
++                    "{codec:?} left NVENC at {at}"
++                );
++                let frame = &stripes[0];
++                let key = frame.data[1] & 0x0f == FRAME_KEY;
++                assert_eq!(key, at == 0, "{codec:?} frame {at} key frame");
++                if dropped {
++                    left_out.push(frame.frame_id as u16);
++                    continue;
++                }
++                if let Reference::Frame(id) = frame.reference {
++                    assert!(!left_out.contains(&id), "{codec:?} {at} predicts from {id}");
++                }
++                assert!(
++                    decoder
++                        .decode(&frame.data[VIDEO_HEADER_LEN..])
++                        .unwrap_or_else(|e| panic!("{codec:?} frame {at}: {e:?}")),
++                    "{codec:?} frame {at} gave no picture"
++                );
++                let error = luma_error(&decoder, &pixels);
++                assert!(error < 6.0, "{codec:?} frame {at} is off by {error:.1}");
++                if after {
++                    println!(
++                        "{codec:?} keeps {kept:?}: after {} left out, {} bytes from {:?}, off by {error:.2}",
++                        left_out.len(),
++                        frame.data.len(),
++                        frame.reference
++                    );
++                    left_out.clear();
++                }
++                say(ReferenceReport::Sent(frame.frame_id as u16));
++                // Held a little later, and only of a frame that went out.
++                let held = frame.frame_id - HELD_LAG;
++                if held > 0 && run.is_none() && !(220..260).contains(&at) {
++                    say(ReferenceReport::Held(held as u16));
++                }
++            }
++        }
++    }
++}
+diff --git a/crates/pixelflux/src/windows/software.rs b/crates/pixelflux/src/windows/software.rs
+index e3ee678..72e6ac1 100644
+--- a/crates/pixelflux/src/windows/software.rs
++++ b/crates/pixelflux/src/windows/software.rs
+@@ -232,7 +232,12 @@ impl SoftwareEncoder {
+ 
+ /// A test texture filled with its caller's BGRA pixels.
+ #[cfg(test)]
+-fn test_texture(device: &ID3D11Device, width: u32, height: u32, pixels: &[u8]) -> ID3D11Texture2D {
++pub(super) fn test_texture(
++    device: &ID3D11Device,
++    width: u32,
++    height: u32,
++    pixels: &[u8],
++) -> ID3D11Texture2D {
+     use windows::Win32::Graphics::Direct3D11::{D3D11_SUBRESOURCE_DATA, D3D11_USAGE_DEFAULT};
+ 
+     let desc = D3D11_TEXTURE2D_DESC {
+-- 
+2.53.0
+

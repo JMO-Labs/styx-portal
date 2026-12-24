@@ -1,0 +1,143 @@
+From e366c4b962f62c7321b7958060a795eb4f567e60 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 06:12:07 -0500
+Subject: [PATCH 64/68] fix(ws): leave a landing in a dip once the dip is over
+
+---
+ crates/selkies/src/ws/steer.rs | 76 +++++++++++++++++++++++++---------
+ 1 file changed, 57 insertions(+), 19 deletions(-)
+
+diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
+index 07b0d2c..699370b 100644
+--- a/crates/selkies/src/ws/steer.rs
++++ b/crates/selkies/src/ws/steer.rs
+@@ -104,11 +104,12 @@ pub struct SteerTick {
+ /// meters with a burst allowance, a tick sent past its rate still reads clean and delivered,
+ /// which is how a capacity taken from a queue tick stands 10 to 60% over the path. The climb
+ /// stops at the cap, until content has filled it for `CAP_WAIT_S` (doubling to
+-/// `CAP_WAIT_MAX_S` while landings do not show the path grown by `CAP_GREW`): then the
+-/// content probes past it (`cap_probing`, for the transport to watch its acks by),
+-/// `STEP_NEAR` a second for `CAP_GENTLE_S`, the longest a burst allowance hides so small an
+-/// overshoot, and `PROBE_STEP` a second from there, since a path that queued nothing
+-/// through that has grown. A queue backoff ends the landing.
++/// `CAP_WAIT_MAX_S` while landings show the path neither grown by `CAP_GREW` nor under
++/// `NARROWED` of the last): then the content probes past it (`cap_probing`, for the transport
++/// to watch its acks by), by `STEP` a second up to what the path carried within `KNOWN_S`, as
++/// after a dip, or else `STEP_NEAR` a second for `CAP_GENTLE_S`, the longest a burst allowance
++/// hides so small an overshoot, and `PROBE_STEP` a second from there, since a path that queued
++/// nothing through that has grown. A queue backoff ends the landing.
+ ///
+ /// What a stream offering under `APP_LIMITED` of its target delivers in one tick is a few frames
+ /// and no measure of the path, so there a queue shorter than `BACKLOG_S` backs off only once the
+@@ -121,8 +122,8 @@ pub struct CongestionSteer {
+     pub strikes: u32,
+     pub hold_until: f64,
+     pub capacity_kbps: Option<f64>,
+-    /// The most a queue backoff measured the path delivering, and when: what a climb out of a
+-    /// dip nears with care (`KNOWN_S`).
++    /// The most a queue backoff or a landing measured the path delivering, and when: what a
++    /// climb out of a dip nears with care (`KNOWN_S`).
+     known_kbps: Option<(f64, f64)>,
+     cruise_kbps: Option<f64>,
+     drain_until: f64,
+@@ -397,12 +398,13 @@ impl CongestionSteer {
+                 self.cap_probing = past.is_some_and(|past| past >= 0.0) && current < ceiling;
+                 match past {
+                     Some(past) if self.cap_probing => {
+-                        let step = if past < Self::CAP_GENTLE_S {
+-                            Self::STEP_NEAR
+-                        } else {
+-                            Self::PROBE_STEP
++                        raised = match known {
++                            Some(known) if current < known * Self::NEAR => {
++                                (current * Self::STEP.powf(dt)).min(known)
++                            }
++                            _ if past < Self::CAP_GENTLE_S => current * Self::STEP_NEAR.powf(dt),
++                            _ => current * Self::PROBE_STEP.powf(dt),
+                         };
+-                        raised = current * step.powf(dt);
+                     }
+                     Some(_) => raised = raised.min(cap.max(current)),
+                     None => {
+@@ -420,10 +422,11 @@ impl CongestionSteer {
+     /// standing: the capacity is `kbps`, with no drain or hold to wait out, and `cap_kbps`,
+     /// the rate the reading showed, holds the climb until content probes past it.
+     pub fn land(&mut self, kbps: f64, cap_kbps: f64, now: f64) {
+-        let grew = self
++        let moved = self
+             .landed_cap
+-            .is_none_or(|old| cap_kbps > Self::CAP_GREW * old);
+-        self.cap_wait_s = if grew || self.cap_wait_s <= 0.0 {
++            .is_none_or(|old| cap_kbps > Self::CAP_GREW * old || cap_kbps < Self::NARROWED * old);
++        self.know(kbps, now);
++        self.cap_wait_s = if moved || self.cap_wait_s <= 0.0 {
+             Self::CAP_WAIT_S
+         } else {
+             (self.cap_wait_s * 2.0).min(Self::CAP_WAIT_MAX_S)
+@@ -433,6 +436,14 @@ impl CongestionSteer {
+         self.settle(kbps, now);
+     }
+ 
++    /// Remember `kbps` as what the path carried, unless the last `KNOWN_S` showed it more.
++    fn know(&mut self, kbps: f64, now: f64) {
++        self.known_kbps = self
++            .known_kbps
++            .filter(|(known, at)| *known > kbps && now - at <= Self::KNOWN_S)
++            .or(Some((kbps, now)));
++    }
++
+     /// Back the target off under a reading too short to land on, keeping the cap: the
+     /// transport reads the path through the drain and lands again.
+     pub fn land_provisional(&mut self, kbps: f64, now: f64) {
+@@ -496,10 +507,7 @@ impl CongestionSteer {
+             return current * Self::BACKOFF;
+         }
+         self.capacity_kbps = Some(delivered_kbps);
+-        self.known_kbps = self
+-            .known_kbps
+-            .filter(|(known, at)| *known > delivered_kbps && now - at <= Self::KNOWN_S)
+-            .or(Some((delivered_kbps, now)));
++        self.know(delivered_kbps, now);
+         let backlog = (queue_s - Self::BACKLOG_S).max(0.0);
+         let fraction = Self::DRAIN_FLOOR.max(Self::HEADROOM - backlog / Self::DRAIN_S);
+         self.drain_until = now + (queue_s / (1.0 - fraction)).min(Self::DRAIN_MAX_S);
+@@ -1109,6 +1117,36 @@ pub(crate) mod tests {
+         assert_eq!(steer.cap_wait_s, CongestionSteer::CAP_WAIT_S);
+     }
+ 
++    /// A landing in a dip is no repeat of the one before it: content probes past it after the
++    /// first wait, and climbs back to what the path carried before the dip.
++    #[test]
++    fn a_landing_in_a_dip_is_left_soon_after_it() {
++        let mut steer = CongestionSteer::default();
++        for at in 0..3 {
++            steer.land(9_000.0, 9_200.0, f64::from(at) * 5.0);
++        }
++        steer.land(1_800.0, 1_850.0, 15.0);
++        steer.land(1_700.0, 1_750.0, 16.0);
++        let mut current = 1_700.0;
++        let mut back_at = None;
++        for i in 1..=60 {
++            let now = 16.0 + f64::from(i) * 0.5;
++            current = tick(
++                &mut steer,
++                current,
++                current.min(9_300.0) * 1_000.0,
++                0.0,
++                now,
++                Some(0.0),
++                Some(current * 1_000.0),
++            );
++            if current >= 8_000.0 && back_at.is_none() {
++                back_at = Some(now - 16.0);
++            }
++        }
++        assert!(back_at.is_some_and(|s| s <= 12.0), "{back_at:?}");
++    }
++
+     /// A queue backoff ends a landing: the capacity is the tick's again, and a clean tick's
+     /// delivery lifts the target as before.
+     #[test]
+-- 
+2.53.0
+

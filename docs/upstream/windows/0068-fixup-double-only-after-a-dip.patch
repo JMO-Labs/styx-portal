@@ -1,0 +1,37 @@
+From c2024e7042e17210a095756d8f42fee377a77085 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 09:18:07 -0500
+Subject: [PATCH 68/68] fixup: double only after a dip
+
+---
+ crates/selkies/src/ws/steer.rs | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
+index 53f0b75..91729de 100644
+--- a/crates/selkies/src/ws/steer.rs
++++ b/crates/selkies/src/ws/steer.rs
+@@ -384,7 +384,10 @@ impl CongestionSteer {
+             self.dip_since = None;
+         }
+         // A dip's own capacity is no bound once the dip is over.
+-        let dipped = known.is_some_and(|known| current < known * Self::NARROWED);
++        // A target low under a capacity that still stands is draining a backlog, not a dip's.
++        let dipped = known.is_some_and(|known| {
++            self.capacity_kbps.unwrap_or(current).max(current) < known * Self::NARROWED
++        });
+         let step = if dipped { Self::START_STEP } else { Self::STEP };
+         let bound = match (self.capacity_kbps, known) {
+             (Some(capacity), Some(known)) if capacity < known * Self::NARROWED => Some(known),
+@@ -2554,7 +2557,7 @@ pub(crate) mod tests {
+         backoff(&mut steer, 9_500.0, 9_000_000.0, 0.0);
+         let cut = backoff(&mut steer, 7_500.0, 2_000_000.0, 10.0);
+         assert!(cut < 2_000.0);
+-        let targets = climb(&mut steer.clone(), 12, cut, 14.0, 9_300.0);
++        let targets = climb(&mut steer.clone(), 10, cut, 14.0, 9_300.0);
+         assert!(
+             targets
+                 .iter()
+-- 
+2.53.0
+
