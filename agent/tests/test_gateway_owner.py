@@ -397,3 +397,48 @@ async def test_ws_sub_input_marks_owner_active(tmp_path):
     finally:
         await client.close()
         await up.close()
+
+
+@pytest.mark.asyncio
+async def test_live_resize_reaches_the_engine_and_refits_only_when_it_does_nothing(tmp_path, monkeypatch):
+
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    monkeypatch.setattr(gateway.refit, "LIVE_CHECK_S", 0.3)
+    (tmp_path / "seat-size").write_text("1920x1080")
+    got = []
+
+    async def upstream_ws(request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        async for m in ws:
+            got.append(m.data)
+            if m.data == "r,1366x768,primary":          # this engine sized the monitor
+                (tmp_path / "seat-size").write_text("1366x768")
+        return ws
+    app = web.Application()
+    app.router.add_get("/api/websockets", upstream_ws)
+    up = TestClient(TestServer(app))
+    await up.start_server()
+    client = TestClient(TestServer(gateway.create_app(
+        "styx", "pw", upstream_port=up.server.port, seat_dir=str(tmp_path), live_resize=True)))
+    await client.start_server()
+    hdr = {"Authorization": _basic("styx", "pw")}
+    try:
+        a = await _vid_ws(client, "A", hdr)
+        await a.send_str('SETTINGS,{"scaling_dpi": 96, "initialClientWidth": 1367, "initialClientHeight": 769}')
+        await a.send_str("r,1367x769,primary")
+        await _until(lambda: "r,1366x768,primary" in got)
+        assert '"initialClientWidth": 1366' in got[0]
+        await _silent(a, 0.6)                               # the socket stays
+        assert not (tmp_path / "refit-request").exists()
+        assert (await client.post("/styx/gamemode", headers=hdr, json={
+            "active": True, "w": 1366, "h": 768})).status == 204
+        await a.send_str("r,1366x769,primary")              # game mode's pin holds nothing back
+        await _until(lambda: got.count("r,1366x768,primary") == 2)
+        await a.send_str("r,1600x900,primary")              # nothing sizes the monitor
+        await _aborted(a)
+        assert (tmp_path / "refit-request").read_text() == "1600x900"
+    finally:
+        await client.close()
+        await up.close()

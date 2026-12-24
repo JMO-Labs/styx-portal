@@ -169,3 +169,16 @@ def test_portal_offers_only_the_metadata_cursor_it_serves():
     then nobody drew the cursor (2026-12-05 game-mode spike)."""
     p = object.__new__(seat_portal.Portal)
     assert p.GetAll(seat_portal.SC_IFACE)["AvailableCursorModes"] == 4
+
+
+def test_monitor_adopts_the_size_its_capture_gave_it():
+    m = object.__new__(seat_portal.Monitor)
+    m.w, m.h, m.connector, reading, sizes = 1920, 1080, None, [True], {"Meta-0": (1920, 1080)}
+    m.reading, m._current_sizes = lambda: reading[0], lambda: sizes
+    assert not m.adopt()                    # not known yet which monitor is ours
+    assert m.is_current() and m.connector == "Meta-0"
+    sizes.update({"Meta-0": (2560, 1288), "Meta-1": (1280, 720)})
+    assert m.adopt() and (m.w, m.h) == (2560, 1288)     # ours, not the second screen
+    assert not m.adopt()                    # already there
+    sizes["Meta-0"], reading[0] = (800, 600), False
+    assert not m.adopt() and (m.w, m.h) == (2560, 1288)     # our own holder resizes

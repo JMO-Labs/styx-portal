@@ -65,6 +65,7 @@ class Monitor:
         self.fps = fps
         self.reading = reading     # True while a portal capture reads this monitor
         self.w, self.h, self.playing, self.node = w, h, False, 0
+        self.connector = None      # Mutter's name for this monitor, a second screen has another
         self.holder = Holder(Gst.parse_launch, Gst.State.PLAYING, Gst.State.NULL, log)
         # The seat's one input session: RemoteDesktop plus the ScreenCast session
         # paired with it, alive as long as the seat. Every portal session borrows
@@ -132,11 +133,26 @@ class Monitor:
         self.hold()
         log("resize: reconnected consumer at", f"{w}x{h}")
 
-    def is_current(self) -> bool:
+    def _current_sizes(self):
         dc = _mutter("DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "DisplayConfig")
         _serial, monitors, _logical, _props = dc.GetCurrentState()
-        return any(mode[6].get("is-current") and (int(mode[1]), int(mode[2])) == (self.w, self.h)
-                   for _spec, modes, _mprops in monitors for mode in modes)
+        return {str(spec[0]): (int(mode[1]), int(mode[2])) for spec, modes, _mprops in monitors
+                for mode in modes if mode[6].get("is-current")}
+
+    def is_current(self) -> bool:
+        sizes = self._current_sizes()
+        if self.connector is None and len(sizes) == 1:
+            self.connector = next(iter(sizes))      # alone at startup: this one is ours
+        return (self.w, self.h) in sizes.values()
+
+    def adopt(self) -> bool:
+        """Take the size the capture gave the monitor over its own stream (an engine
+        that resizes live), so a later hold keeps it. True when it changed."""
+        size = self._current_sizes().get(self.connector)
+        if not self.reading() or size in (None, (self.w, self.h)):
+            return False
+        self.w, self.h = size
+        return True
 
     def stop(self):
         self.holder.release()

@@ -298,3 +298,17 @@ def test_live_probe_has_timeout(monkeypatch):
         def close(self): pass
     monkeypatch.setattr(engine_rs.socket, "socket", S)
     assert engine_rs._live(Path("/x")) is False and seen and seen[0] <= 1
+
+
+def test_live_resize_only_with_an_engine_that_sizes_the_monitor(tmp_path, monkeypatch):
+    cfg = _setup(tmp_path, monkeypatch)
+    cfg = cfg[0] if isinstance(cfg, tuple) else cfg
+    install = Path(cfg["install_dir"])
+    assert not engine_rs.resizes_live(cfg, install)
+    b = install / engine_rs.BIN
+    b.write_text(b.read_text() + f"# {engine_rs.SIZE_MONITOR}\n")
+    engine_rs._CACHE.clear()
+    assert engine_rs.resizes_live(cfg, install)
+    cfg["stream_settings"] = {"engine": "py"}
+    assert not engine_rs.resizes_live(cfg, install)
+    assert not engine_rs.resizes_live({}, tmp_path / "nowhere")

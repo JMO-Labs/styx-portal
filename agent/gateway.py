@@ -109,7 +109,7 @@ def create_app(user: str, password: str,
                seat_dir: str = "", icon_dir: str = "",
                transport: str = "", max_session_s: int = 0,
                webrtc_off: bool = False,
-               engine: str = "") -> web.Application:
+               engine: str = "", live_resize: bool = False) -> web.Application:
     # The supervisor can promote a warm standby selkies on a refit: the live
     # port is then in <seat_dir>/selkies-port, re-read per request.
     port_file = os.path.join(seat_dir, "selkies-port") if seat_dir else ""
@@ -171,6 +171,10 @@ def create_app(user: str, password: str,
         live = seat_scale.live_path(scale_file)
         return seat_scale.dpi_for_scale(seat_scale.read_scale(live if os.path.exists(live) else scale_file))
 
+    def grid() -> int:
+        """Size step the seat takes: finer where the engine resizes the monitor itself."""
+        return refit.grid_for(seat_scale.read_scale(scale_file)) if live_resize else refit.GRID_PX
+
     def publish_scale(rec):
         """Owner's HiDPI choice -> <install>/seat-scale (the seat helper applies it)."""
         if scale_file and rec.dpi is not None:
@@ -194,7 +198,7 @@ def create_app(user: str, password: str,
         if rec.size is None or size_owner.owner != rec.vid:
             return                  # a stale timer of a previous owner
         target = refit.decide(rec.size, refit.read_size(size_file),
-                              last_refit["ts"], time.time())
+                              last_refit["ts"], time.time(), grid())
         if target is None or not any(not w.closed for w in rec.socks):
             return
         if isinstance(target, float):      # too soon: keep the size, retry later
@@ -219,7 +223,10 @@ def create_app(user: str, password: str,
             old.timer and old.timer.cancel()
         publish_scale(rec)
         rec.timer and rec.timer.cancel()
-        fire_refit(rec)
+        if live_resize:         # its page's SETTINGS sizes the monitor; the refit is the fallback
+            rec.timer = asyncio.get_running_loop().call_later(refit.LIVE_CHECK_S, fire_refit, rec)
+        else:
+            fire_refit(rec)
 
     def expire(vid):
         """Grace over for a viewer with no socket: forget it; hand the size to the newest."""
@@ -260,7 +267,8 @@ def create_app(user: str, password: str,
         rec.size = req
         if size_owner.claim(rec.vid):
             rec.timer and rec.timer.cancel()
-            rec.timer = asyncio.get_running_loop().call_later(refit.SETTLE_S, fire_refit, rec)
+            rec.timer = asyncio.get_running_loop().call_later(
+                refit.LIVE_CHECK_S if live_resize else refit.SETTLE_S, fire_refit, rec)
 
     def submit_dpi(rec, dpi):
         rec.dpi = dpi
@@ -517,13 +525,17 @@ def create_app(user: str, password: str,
                             return False
                         if size_owner.owner == vid:
                             publish_scale(rec)
+                        if live_resize:
+                            settings = refit.live_settings(settings, grid())
                         return "SETTINGS," + json.dumps({**settings, "scaling_dpi": seat_dpi()})
                     req = refit.parse_resize(data)
                     if not req:
                         return False
-                    if gm.pin:
+                    if gm.pin and not live_resize:
                         return True         # game mode: seat size pinned
                     submit_size(rec, req)
+                    if live_resize and size_owner.owner == vid:
+                        return refit.live_resize(data, grid())
                     return True
 
                 # selkies keeps one controller and kills the previous one, so a
@@ -738,7 +750,8 @@ def main() -> None:
                            idle_lead_s=idle_lead_s, idle_enabled=idle_enabled,
                            seat_dir=seat_dir, icon_dir=icon_dir,
                            transport=transport, max_session_s=max_session_s,
-                           webrtc_off=webrtc_off, engine=engine),
+                           webrtc_off=webrtc_off, engine=engine,
+                           live_resize=os.environ.get("STYX_GW_LIVE_RESIZE", "") == "1"),
                 host="0.0.0.0", port=listen_port)
 
 

@@ -251,7 +251,7 @@ class GnomeSeat:
     def ready(self, timeout: float = 20) -> bool:
         if self._heal:
             self._heal = False
-            return self._start_helper(*self.size)
+            return self._start_helper(*self._last_size())
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if not self.alive():
@@ -273,7 +273,7 @@ class GnomeSeat:
         """Start the helper; a shell that answers while its helper never reports
         the monitor, start after start, is broken by Xwayland too (AMD 780M on
         Mutter 50.1 with eager Xwayland): fall back rather than loop forever."""
-        if self._start_helper(*self.size):
+        if self._start_helper(*self._last_size()):
             self._helper_fails = 0
             return True
         if self._x11:
@@ -315,10 +315,15 @@ class GnomeSeat:
                     "XDG_DESKTOP_PORTAL_DIR": str(self.portal_dir),
                     "XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "XDG_SESSION_TYPE": "wayland",
                     "STYX_PORTAL_READY": str(self.ready_file),
-                    "STYX_SEAT_SCALE_FILE": str(self.install_dir / "seat-scale")})
+                    "STYX_SEAT_SCALE_FILE": str(self.install_dir / "seat-scale"),
+                    "STYX_SEAT_SIZE_FILE": str(self.size_file)})
         return subprocess.Popen([SYS_PYTHON, str(self.install_dir / "seat_portal.py"),
                                  f"{w}x{h}", "--max-fps", str(self.fps)], env=env, stdout=self.log, stderr=self.log,
                                 start_new_session=True)
+
+    def _last_size(self) -> tuple[int, int]:
+        """The size the seat last ran at: a live resize records it past `self.size`."""
+        return refit.read_size(self.size_file) or self.size
 
     def _start_helper(self, w: int, h: int) -> bool:
         """(Re)start the helper at w x h; True once it reports that size live."""
@@ -368,7 +373,7 @@ class GnomeSeat:
     def refit(self, w: int, h: int) -> bool:
         """New monitor size = new helper. On failure fall back to the old size so
         the seat is never left monitorless. Caller stops selkies first."""
-        old = self.size
+        old = self._last_size()
         if self._start_helper(w, h):
             return True
         if old:
@@ -382,10 +387,10 @@ class GnomeSeat:
         if not self.size:
             return False
         old, self.fps = self.fps, fps
-        if self._start_helper(*self.size):
+        if self._start_helper(*self._last_size()):
             return True
         self.fps = old
-        self._start_helper(*self.size)
+        self._start_helper(*self._last_size())
         return False
 
     def _stop_helper(self) -> None:

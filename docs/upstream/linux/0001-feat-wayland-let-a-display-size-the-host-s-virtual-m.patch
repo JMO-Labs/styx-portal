@@ -1,0 +1,152 @@
+From 9247fc9d8466ed9a2b7a0ce93539f85a340832b2 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 10:23:36 -0500
+Subject: [PATCH] feat(wayland): let a display size the host's virtual monitor
+ over its open stream
+
+Where the host's owner sets PIXELFLUX_SIZE_HOST_MONITOR=1, a portal stream of a virtual
+monitor is consumed at the display's size. A resize then renegotiates the open stream
+instead of ending the session, and the mode the monitor runs answers the layout request.
+---
+ crates/pixelflux/src/wayland/host.rs | 76 ++++++++++++++++++++++++----
+ 1 file changed, 67 insertions(+), 9 deletions(-)
+
+diff --git a/crates/pixelflux/src/wayland/host.rs b/crates/pixelflux/src/wayland/host.rs
+index 78fabf4..34de0e5 100644
+--- a/crates/pixelflux/src/wayland/host.rs
++++ b/crates/pixelflux/src/wayland/host.rs
+@@ -2522,17 +2522,27 @@ pub(crate) struct OutputGeom {
+     mode: (i32, i32),
+ }
+ 
++/// Whether the host's owner leaves its virtual monitor's size to the display that captures it
++/// (`PIXELFLUX_SIZE_HOST_MONITOR=1`): a resize then travels over the open stream instead of
++/// ending it, since a second reader asking for another size would stall both.
++fn sizes_host_monitor() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("PIXELFLUX_SIZE_HOST_MONITOR").is_ok_and(|v| v == "1"))
++}
++
+ /// The size a portal stream is read at, and whether exactly: a grown display's stream at the
+ /// display's size; a stream of a host virtual monitor at the output's current mode, since a
+-/// virtual monitor takes the size its readers ask for and the host's owner sizes it; any
+-/// other stream offers the display's size within what the producer allows.
++/// virtual monitor takes the size its readers ask for and the host's owner sizes it, or at the
++/// display's size where the owner leaves it to the display (`owned`); any other stream offers
++/// the display's size within what the producer allows.
+ fn consume_size(
+     grown: bool,
+     host_virtual: bool,
++    owned: bool,
+     want: (i32, i32),
+     mode: Option<(i32, i32)>,
+ ) -> ((i32, i32), bool) {
+-    match (grown, host_virtual, mode) {
++    match (grown || (host_virtual && owned), host_virtual, mode) {
+         (true, _, _) => (want, true),
+         (false, true, Some(m)) if m.0 > 0 && m.1 > 0 => (m, true),
+         _ => (want, false),
+@@ -2984,8 +2994,13 @@ fn portal_capture_loop(
+             .flatten();
+         let host_virtual = assigned.and_then(|i| live.session.streams[i].source_type)
+             == Some(crate::wayland::portal::SOURCE_VIRTUAL);
+-        let (expect, exact_size) =
+-            consume_size(grown, host_virtual, w.size, geoms.get(rank).map(|g| g.mode));
++        let (expect, exact_size) = consume_size(
++            grown,
++            host_virtual,
++            sizes_host_monitor(),
++            w.size,
++            geoms.get(rank).map(|g| g.mode),
++        );
+         let cfg = StreamConfig {
+             zero_copy: w.zero_copy && !dma_formats.is_empty(),
+             dma_formats: dma_formats.clone(),
+@@ -3144,6 +3159,16 @@ fn apply_layout(
+                 Err(e) => eprintln!("[HostCapture] Mutter refused the layout: {e}."),
+             }
+         }
++        if sizes_host_monitor() {
++            // The capture's own stream sizes the monitor, and its new mode is the answer.
++            let deadline = Instant::now() + LAYOUT_DEADLINE;
++            while !sized_as_asked(&state.order, &state.sizes.lock().unwrap(), slots) {
++                if Instant::now() >= deadline || !pump_ctrl(conn, queue, state) {
++                    return false;
++                }
++            }
++            return true;
++        }
+         eprintln!(
+             "[HostCapture] host lacks zwlr_output_manager_v1; capture follows the host's own size."
+         );
+@@ -3220,6 +3245,18 @@ fn apply_layout(
+     false
+ }
+ 
++/// Whether every active slot's output runs the mode it wants; one with no output has none to
++/// wait for.
++fn sized_as_asked(order: &[usize], sizes: &[(i32, i32)], slots: &[LayoutSlot]) -> bool {
++    slots.iter().enumerate().all(|(rank, slot)| {
++        !slot.active
++            || order
++                .get(rank)
++                .and_then(|&i| sizes.get(i))
++                .is_none_or(|&size| size == slot.want)
++    })
++}
++
+ /// How many host outputs have announced their name: a monitor the host adds later (a
+ /// grown display's) is arranged once it can be named.
+ fn named_outputs(state: &CtrlState) -> usize {
+@@ -4383,23 +4420,44 @@ mod tests {
+     fn a_host_virtual_monitor_is_read_at_its_current_mode() {
+         use super::consume_size;
+         assert_eq!(
+-            consume_size(false, true, (2560, 1304), Some((2556, 1302))),
++            consume_size(false, true, false, (2560, 1304), Some((2556, 1302))),
+             ((2556, 1302), true)
+         );
+         assert_eq!(
+-            consume_size(true, true, (2544, 1318), Some((1, 1))),
++            consume_size(false, true, true, (2560, 1304), Some((2556, 1302))),
++            ((2560, 1304), true)
++        );
++        assert_eq!(
++            consume_size(true, true, false, (2544, 1318), Some((1, 1))),
+             ((2544, 1318), true)
+         );
+         assert_eq!(
+-            consume_size(false, false, (2560, 1304), Some((2556, 1302))),
++            consume_size(false, false, true, (2560, 1304), Some((2556, 1302))),
+             ((2560, 1304), false)
+         );
+         assert_eq!(
+-            consume_size(false, true, (2560, 1304), None),
++            consume_size(false, true, false, (2560, 1304), None),
+             ((2560, 1304), false)
+         );
+     }
+ 
++    /// A resize that travels over the stream is settled once the output runs the size asked for:
++    /// neither the mode it leaves nor an output the host has not announced decides it.
++    #[test]
++    fn a_layout_is_sized_once_every_active_output_runs_the_size_it_wants() {
++        use super::{LayoutSlot, sized_as_asked};
++        let slot = |want, active| LayoutSlot {
++            want,
++            active,
++            ..LayoutSlot::default()
++        };
++        let sizes = [(1920, 1080), (2556, 1284)];
++        assert!(sized_as_asked(&[1], &sizes, &[slot((2556, 1284), true)]));
++        assert!(!sized_as_asked(&[0], &sizes, &[slot((2556, 1284), true)]));
++        assert!(sized_as_asked(&[0], &sizes, &[slot((2556, 1284), false)]));
++        assert!(sized_as_asked(&[], &sizes, &[slot((2556, 1284), true)]));
++    }
++
+     /// An arranged host moves its outputs after the portal announced their streams: the
+     /// pointer aims by where the output is now, the announced position only as a fallback.
+     #[test]
+-- 
+2.53.0
+
