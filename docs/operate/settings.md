@@ -93,7 +93,7 @@ These need a restart of the backend (or a redeploy). They are documented where t
 
 | Variable | Default | See |
 |---|---|---|
-| `WORKSTATION_HEARTBEAT_S` | `30` | [Enroll workstations](workstations-enroll.md#configuration) |
+| `WORKSTATION_HEARTBEAT_S` | `10` | [Enroll workstations](workstations-enroll.md#configuration) |
 | `WORKSTATION_DEFAULT_PORT` | `8443` | same |
 | `ENROLL_TOKEN_TTL_HOURS` | `1` | same |
 | `SERVER_LAN_URL`, `SERVER_CA_PIN` | auto | same |

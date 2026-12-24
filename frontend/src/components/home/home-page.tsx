@@ -25,7 +25,7 @@ const FILTER_AT = 8;
 export function HomePage({ onNewContainer, onOpenSettings }: { onNewContainer: () => void; onOpenSettings?: () => void }) {
   const isAdmin = useAuth().user?.role === "admin";
   const instQ = useInstances();
-  const wsQ = useQuery({ queryKey: ["my-workstations"], queryFn: api.myWorkstations, refetchInterval: 15000 });
+  const wsQ = useQuery({ queryKey: ["my-workstations"], queryFn: api.myWorkstations, refetchInterval: 10000 });
   const instances = useMemo(() => instQ.data ?? [], [instQ.data]);
   const workstations = useMemo(() => wsQ.data ?? [], [wsQ.data]);
   const { data: templates } = useTemplates();
@@ -76,6 +76,10 @@ export function HomePage({ onNewContainer, onOpenSettings }: { onNewContainer: (
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  /** An open details sheet follows its desktop's latest state, not the one it was opened with. */
+  const live = (d: Detail | null): Detail | null =>
+    d?.kind === "desktop" ? { ...d, ws: workstations.find((w) => w.id === d.ws.id) ?? d.ws } : d;
 
   function factsFor(r: RecentItem): Fact[] {
     if (r.kind === "desktop") {
@@ -133,7 +137,7 @@ export function HomePage({ onNewContainer, onOpenSettings }: { onNewContainer: (
             ? <Empty doc="desktops">No containers yet. A container is a Linux desktop that runs on this server; use New container to start one.</Empty>
             : <ContainerRows instances={instances.filter((i) => match(i.name))} icons={icons} onOpen={openInstance} onDetails={(i) => setDetail({ kind: "container", id: i.id, name: i.name })} />}
       </HomeSection>
-      <DetailsSheet detail={detail} onClose={() => setDetail(null)} />
+      <DetailsSheet detail={live(detail)} onClose={() => setDetail(null)} />
       {dialog}
     </div>
   );

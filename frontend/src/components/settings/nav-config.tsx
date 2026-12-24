@@ -79,7 +79,7 @@ export const CATEGORIES: SettingsCategory[] = [
     id: "infrastructure", label: "Infrastructure", icon: Boxes, adminOnly: true,
     sections: [
       { id: "workstations", label: "Workstations", icon: MonitorSmartphone,
-        description: "Enroll and manage physical Linux machines.",
+        description: "Enroll and manage physical Linux and Windows machines.",
         tooltip: "Stream physical workstations via the Styx agent", keywords: ["agent", "enroll"], Component: WorkstationsPanel },
       { id: "services", label: "Apps", icon: Globe,
         description: "Proxy internal apps (Jellyfin, *arr, Nextcloud) through this host.",

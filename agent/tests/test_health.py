@@ -115,3 +115,11 @@ def test_resource_use_reads_proc(tmp_path, monkeypatch):
     (tmp_path / "stat").write_text("cpu 130 0 0 860 110 0 0 0 0 0\n")
     assert health.resource_use(tmp_path) == {"cpu_pct": 30.0, "mem_used_pct": 75.0}
     assert health.resource_use(tmp_path / "none") == {"cpu_pct": None, "mem_used_pct": None}
+
+
+def test_gpu_use_is_the_busiest_card_that_answers(tmp_path):
+    assert health.gpu_use(tmp_path) is None
+    for card, text in (("card0", "7\n"), ("card1", "42\n"), ("card2", "")):
+        (tmp_path / card / "device").mkdir(parents=True)
+        (tmp_path / card / "device" / "gpu_busy_percent").write_text(text)
+    assert health.gpu_use(tmp_path) == 42

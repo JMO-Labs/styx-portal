@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-AGENT_VERSION = "1.2.0"
+AGENT_VERSION = "1.3.0"
 HOME = Path.home()
 INSTALL_DIR = HOME / ".local/share/styx-agent"
 CONFIG_PATH = HOME / ".config/styx-agent/config.json"
@@ -41,7 +41,7 @@ import seat_gnome  # noqa: E402
 import seat_labwc  # noqa: E402
 from portal_api import api, check_pin  # noqa: E402
 from health import (  # noqa: E402
-    active_connections, host_tuning_checks, idle_seconds, resource_use, transport, turn_bytes,
+    active_connections, gpu_use, host_tuning_checks, idle_seconds, resource_use, transport, turn_bytes,
     rollback, seat_advisories, stream_starving_seconds)
 from health import gw_state_path  # noqa: E402, F401
 from seat_gnome import Escalation, pick_seat_shell  # noqa: E402
@@ -76,6 +76,7 @@ def health_payload(cfg: dict, selkies_alive: bool, gateway_alive: bool,
         "seat_x11": seat_x11,
         "update": agent_update.report(),
         **resource_use(),
+        "gpu_pct": gpu_use(),
     }
 
 
@@ -86,6 +87,7 @@ def _write_state(d: dict) -> None:
 
 def run(cfg: dict) -> int:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
+    resource_use()   # the reading the first heartbeat's CPU use is taken against
     seat_scopes.protect_agent()
     # Server-built binaries the distro lacks (nwg-drawer/nwg-dock) are pulled
     # into INSTALL_DIR/bin at enroll. Put it on PATH so both pick_launcher

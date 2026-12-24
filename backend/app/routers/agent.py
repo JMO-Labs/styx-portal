@@ -139,10 +139,13 @@ async def heartbeat(body: WorkstationHeartbeatRequest,
                 and ws.agent_version != ws.update_target else None))
 
 
+_USAGE = ("cpu_pct", "mem_used_pct", "gpu_pct")
+
+
 def _with_usage(os_info: dict, health: dict) -> dict:
-    """`os_info` with the heartbeat's CPU and memory use; one not reported is dropped, not stale."""
-    out = {k: v for k, v in (os_info or {}).items() if k not in ("cpu_pct", "mem_used_pct")}
-    for k in ("cpu_pct", "mem_used_pct"):
+    """`os_info` with the heartbeat's CPU, memory and GPU use; one not reported is dropped, not stale."""
+    out = {k: v for k, v in (os_info or {}).items() if k not in _USAGE}
+    for k in _USAGE:
         v = health.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100:
             out[k] = round(v, 1)

@@ -6,7 +6,7 @@ const role = { current: "user" };
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { id: "u", role: role.current } }) }));
 vi.mock("@/api/client", () => ({
   api: {
-    myWorkstations: () => Promise.resolve([{ id: "w1", name: "mini", status: "online", in_use: false, in_use_self: false, in_use_by: null, icon_etag: "e", os_info: {} }]),
+    myWorkstations: () => Promise.resolve([{ id: "w1", name: "mini", status: "online", in_use: false, in_use_self: false, in_use_by: null, icon_etag: "e", os_info: { cpu_pct: 12.3, mem_used_pct: 63 } }]),
     listServiceTiles: () => Promise.resolve([{ id: "s1", slug: "sonarr", name: "Sonarr", icon_kind: "image", icon_etag: "e", mount_mode: "path", frame_ok: true, enabled: true, up: true, needs_setup: true }]),
     serviceFocus: () => Promise.resolve({ slug: null }),
     workstationThumbUrl: (id: string) => `/t/${id}`,
@@ -43,6 +43,14 @@ describe("HomePage", () => {
     await screen.findByText("mini");
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(names).toEqual(["Recent", "Desktops", "Apps", "Containers"]); // nothing opened yet: Recent is a plain section
+  });
+
+  test("a desktop's row says what is in use, and leaves out what is not reported", async () => {
+    renderHome();
+    const row = (await screen.findByText("mini")).closest("li")!;
+    expect(within(row).getByText("CPU 12%")).toBeTruthy();
+    expect(within(row).getByText("Mem 63%")).toBeTruthy();
+    expect(within(row).queryByText(/^GPU /)).toBeNull();
   });
 
   test("New container button sits in the Containers heading row", async () => {

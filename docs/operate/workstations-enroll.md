@@ -98,7 +98,7 @@ All settings are environment variables or `.env` file entries on the **server**.
 | `ENROLL_TOKEN_TTL_HOURS` | `1` | Lifetime of enrollment tokens (hours). Tokens are single-use and expire after this duration. |
 | `WORKSTATION_OFFLINE_AFTER_S` | `90` | Heartbeat timeout (seconds). If a workstation doesn't heartbeat for 90+ seconds, it is marked offline. |
 | `WORKSTATION_DEFAULT_PORT` | `8443` | Default Selkies port on workstations. Enrollment uses this; if busy, enrollment fails (E07). |
-| `WORKSTATION_HEARTBEAT_S` | `30` | Agent heartbeat interval (seconds). Heartbeat reports status, config changes, and health. |
+| `WORKSTATION_HEARTBEAT_S` | `10` | Agent heartbeat interval (seconds). Heartbeat reports status, config changes, and health. |
 
 ---
 

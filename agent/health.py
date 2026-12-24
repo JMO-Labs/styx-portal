@@ -171,6 +171,17 @@ def rollback(install_dir: Path) -> int:
 _cpu_last: tuple[int, int] | None = None   # (idle, total) jiffies at the last heartbeat
 
 
+def gpu_use(drm: Path = Path("/sys/class/drm")) -> int | None:
+    """The busiest graphics card's use in percent; None where no driver reports it (amdgpu does)."""
+    use = []
+    for f in drm.glob("card*/device/gpu_busy_percent"):
+        try:
+            use.append(int(f.read_text()))
+        except (OSError, ValueError):   # a sleeping card refuses the read
+            pass
+    return max(use, default=None)
+
+
 def resource_use(proc: Path = Path("/proc")) -> dict:
     """CPU use since the last call and memory use, in percent; None where not known."""
     global _cpu_last

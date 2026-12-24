@@ -192,8 +192,8 @@ async def test_heartbeat_keeps_the_latest_resource_use(client, session):
         await session.refresh(ws)
         return ws.os_info
 
-    assert await beat({"cpu_pct": 12.34, "mem_used_pct": 63}) == {
-        "pretty_name": "Windows 11", "cpu_pct": 12.3, "mem_used_pct": 63}
+    assert await beat({"cpu_pct": 12.34, "mem_used_pct": 63, "gpu_pct": 7}) == {
+        "pretty_name": "Windows 11", "cpu_pct": 12.3, "mem_used_pct": 63, "gpu_pct": 7}
     # out of range, the wrong type, or no longer reported: nothing stale is left behind
     for bad in ({"cpu_pct": 101, "mem_used_pct": -1}, {"cpu_pct": "9", "mem_used_pct": True}, {}):
         assert await beat(bad) == {"pretty_name": "Windows 11"}

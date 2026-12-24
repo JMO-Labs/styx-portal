@@ -78,6 +78,18 @@ pub fn cpu_pct(last: (u64, u64), now: (u64, u64)) -> Option<f64> {
     Some(((total - idle) as f64 * 1000.0 / total as f64).round() / 10.0)
 }
 
+/// The engine a `GPU Engine` counter instance reads (`pid_4_luid_0x0_0x1_phys_0_eng_3_engtype_3D`),
+/// without the process: an engine's use is the sum of its processes'.
+pub fn gpu_engine(instance: &str) -> &str {
+    instance.find("luid_").map_or(instance, |i| &instance[i..])
+}
+
+/// A graphics card is as busy as its busiest engine, as Task Manager has it.
+pub fn busiest(engines: impl IntoIterator<Item = f64>) -> Option<f64> {
+    let max = engines.into_iter().reduce(f64::max)?;
+    Some((max.clamp(0.0, 100.0) * 10.0).round() / 10.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +99,20 @@ mod tests {
         assert_eq!(product_name("Windows 10 Pro", 26100), "Windows 11 Pro");
         assert_eq!(product_name("Windows 10 Pro", 19045), "Windows 10 Pro");
         assert_eq!(product_name("Windows 11 Pro", 26100), "Windows 11 Pro");
+    }
+
+    #[test]
+    fn a_gpu_is_as_busy_as_its_busiest_engine() {
+        let engine = "luid_0x0_0x1_phys_0_eng_3_engtype_3D";
+        assert_eq!(gpu_engine(&format!("pid_4_{engine}")), engine);
+        assert_eq!(gpu_engine("odd"), "odd");
+        assert_eq!(busiest([12.34, 3.0]), Some(12.3));
+        assert_eq!(
+            busiest([104.0]),
+            Some(100.0),
+            "rounding over a short window"
+        );
+        assert_eq!(busiest([]), None);
     }
 
     #[test]

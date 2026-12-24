@@ -2,18 +2,7 @@ import { api, type Workstation } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Thumbnail } from "@/components/common/thumbnail";
 import { AgentUpdateChip } from "@/components/system/agent-update-chip";
-
-const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null);
-
-/** Only real numbers: an offline workstation, or an agent that reports no use, shows an em dash. */
-function Meter({ label, pct }: { label: string; pct: number | null }) {
-  return (
-    <div className="wsmeter">
-      <div><span>{label}</span><b>{pct === null ? "—" : `${pct}%`}</b></div>
-      <span className="track"><i style={{ width: `${pct ?? 0}%` }} /></span>
-    </div>
-  );
-}
+import { UsageMeters } from "@/components/system/usage-meters";
 
 function statusLine(ws: Workstation) {
   const v = ws.agent_version ? `, agent ${ws.agent_version}` : "";
@@ -49,9 +38,8 @@ export function WorkstationRow({ ws, onManage, onUpdate, onManual, onHold }: Pro
           </small>
         )}
       </div>
-      <Meter label="Processor" pct={live ? num(ws.os_info.cpu_pct) : null} />
-      <Meter label="Memory" pct={live ? num(ws.os_info.mem_used_pct) : null} />
-      <div className="flex gap-2">
+      <UsageMeters ws={ws} className="wsmeters" />
+      <div className="flex flex-wrap justify-end gap-2">
         {ws.agent_outdated && !["requested", "updating"].includes(ws.update_state ?? "") && (
           <Button onClick={onUpdate} size="sm">Update agent</Button>
         )}

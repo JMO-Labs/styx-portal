@@ -1,0 +1,6 @@
+/* A labelled bar for a share in percent. */
+.track { display: block; height: 6px; border-radius: 6px; background: var(--muted); overflow: hidden; }
+.track i { display: block; height: 100%; border-radius: 6px; background: var(--primary); transition: width 300ms ease-out; }
+.wsmeter div { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; font-size: 13.5px; color: var(--muted-foreground); }
+.wsmeter b { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--foreground); }
+@media (prefers-reduced-motion: reduce) { .track i { transition: none; } }
