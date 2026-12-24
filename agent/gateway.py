@@ -22,6 +22,7 @@ from pathlib import Path
 
 import aiohttp
 import favicon
+import liveness
 import refit
 from codecpref import inject_codecpref
 from gamemode import GameMode
@@ -31,6 +32,7 @@ from aiohttp import web
 from multidict import CIMultiDict
 from gateway_webrtc import KILL_SUFFIX, WebRTCGateway
 from gateway_ws import same_origin
+from liveness import Liveness
 from viewers import StallClock, Viewers, split_sub, split_vid  # noqa: F401
 from gateway_html import (  # noqa: F401  (re-exported for tests)
     CURSOR_HIDE_CSS,
@@ -46,15 +48,6 @@ from gateway_html import (  # noqa: F401  (re-exported for tests)
     is_bare_motion,
 )
 
-
-# How long a session that already streamed may go frameless, with the user
-# still driving it, before the stream counts as wedged again. Covers the
-# wlroots swapchain-exhaustion failure (screencopy holds every output buffer ->
-# the compositor renders nothing and the engine emits no frames while still
-# reporting "capture started") and any other mid-session stall. Must clear a
-# normal input->frame round trip on a loaded host. ponytail: bump if a slow
-# link ever trips it mid-session.
-STALL_REARM_S = 2.0
 
 # A viewer that lost its last socket keeps ownership this long: a refit closes
 # every socket at once and the owner returns with the same styx_vid.
@@ -131,15 +124,11 @@ def create_app(user: str, password: str,
     # Track last client->server input timestamp (seconds since epoch).
     # Reset on each connection; throttle disk writes.
     last_input = {"ts": time.time(), "flushed": 0.0}
-    # Stream-start liveness: a client can connect (its ws is proxied fine) yet
-    # receive no video — upstream selkies left in STOP_VIDEO after the previous
-    # tab closed, so the new tab's START_VIDEO never restarts capture ("Waiting
-    # for stream" black screen). `got_frame` flips true on the first video
-    # (binary) frame of a viewing session; until then the viewer is "starving"
-    # and the supervisor restarts the engine. Cleared per session, so a healthy
-    # but static screen (which stops sending frames) is never mistaken for stuck.
-    # `last_frame` additionally times mid-session stalls: see mark_input.
-    stream = {"got_frame": False, "starve_start": 0.0, "last_frame": 0.0}
+    # A client can connect (its ws is proxied fine) yet receive no video: upstream selkies left in
+    # STOP_VIDEO after the previous tab closed ("Waiting for stream" black screen), or a wedged
+    # compositor. The supervisor restarts the engine on it.
+    live = Liveness()
+    probes = set()
     # GNOME seat refit (refit.py): rebuild at the browser size once resizing settles.
     size_file = os.path.join(seat_dir, "seat-size") if seat_dir else ""
     refit_file = os.path.join(seat_dir, "refit-request") if seat_dir else ""
@@ -283,47 +272,46 @@ def create_app(user: str, password: str,
             with open(tmp, "w") as f:
                 json.dump({**wrtc.state(), "active_connections": conns["n"] + wrtc.n,
                            "last_input_ts": last_input["ts"],
-                           "stream_starving": conns["n"] > 0
-                           and not stream["got_frame"],
-                           "starving_since": stream["starve_start"],
+                           "stream_starving": live.starving,
+                           "starving_since": live.since,
                            "ts": time.time()}, f)
             os.replace(tmp, state_file)
         except OSError:
             pass  # occupancy is advisory; never break the stream over it
 
     def mark_frame():
-        """First video frame of this session -> viewer no longer starving.
-        Every frame also stamps `last_frame`, the mid-session stall clock."""
-        stream["last_frame"] = time.time()
-        if not stream["got_frame"]:
-            stream["got_frame"] = True
-            _write_state()   # publish promptly; disarms the supervisor watchdog
+        """A video frame passed: one that ends a wait disarms the supervisor's watchdog promptly."""
+        if live.frame():
+            _write_state()
 
-    def mark_input(data, rec=None):
+    def mark_input(data, rec=None, sock=None):
         """Mark real client input activity; throttle state-file writes. Keepalive
         chatter (pong) is ignored so the idle clock actually advances. `rec`
         carries the per-tab clock (idle close, busy hold); the global one only
-        feeds the occupancy state file."""
+        feeds the occupancy state file. Returns whether the viewer now waits for a frame
+        (`Liveness.input`), which the caller then has the engine asked for."""
+        if live.message(sock, data):
+            _write_state()
         if not is_activity(data):
-            return
+            return False
         now = time.time()
         last_input["ts"] = now
         if rec is not None:
             rec.last_input = now
-        # Frames stopped while the user is still driving the seat -> the stream
-        # is wedged, not idle. Re-arm the starvation flag so the supervisor
-        # restarts the engine. Input is the discriminator: a healthy static
-        # screen sends no frames either, but nobody is asking it to.
-        if (stream["got_frame"] and now - stream["last_frame"] > STALL_REARM_S
-                and not is_bare_motion(data)):
-            stream["got_frame"] = False
-            stream["starve_start"] = now
+        if not is_bare_motion(data) and live.input(sock):
             last_input["flushed"] = now
             _write_state()
-            return
+            return True
         if now - last_input["flushed"] >= 5:   # throttle disk writes
             last_input["flushed"] = now
             _write_state()
+        return False
+
+    async def probe(sock):
+        """Tell a still screen from a wedged stream: the first answers a key frame request."""
+        await asyncio.sleep(liveness.PROBE_AFTER_S)
+        if live.starving and sock in live.sockets and not sock.closed:
+            await sock.send_str(liveness.PROBE)
 
     @web.middleware
     async def auth_mw(request, handler):
@@ -437,10 +425,7 @@ def create_app(user: str, password: str,
             conns["n"] += 1
             now = opened = time.time()
             last_input["ts"] = now  # fresh session: reset idle counter
-            if conns["n"] == 1:     # first viewer: arm the stream-start watchdog
-                stream["got_frame"] = False
-                stream["starve_start"] = now
-                stream["last_frame"] = now
+            live.opened(ws_client)
             _write_state()
             rec = None
             try:
@@ -500,7 +485,10 @@ def create_app(user: str, password: str,
                     if gap is not None:
                         log(f"ws stall vid={vid[:8]} from={peer}: client silent {gap:.1f}s")
                     quiet = time.time() - opened < CONNECT_QUIET_S
-                    mark_input(data, None if quiet else rec)
+                    if mark_input(data, None if quiet else rec, ws_client):
+                        task = asyncio.create_task(probe(ws_client))
+                        probes.add(task)            # the loop keeps no strong reference
+                        task.add_done_callback(probes.discard)
                     if not seat_dir or not isinstance(data, str):
                         return False
                     if data.startswith("s,"):           # side-panel scaling: s,<dpi>[,display]
@@ -551,6 +539,7 @@ def create_app(user: str, password: str,
                                      return_exceptions=True)
             finally:
                 conns["n"] -= 1
+                live.closed(ws_client)
                 if rec:
                     log(f"ws close vid={vid[:8]} code={ws_server.close_code} "
                         f"after {int(time.time() - opened)}s (n={conns['n']})")
