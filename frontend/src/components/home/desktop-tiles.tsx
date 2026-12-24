@@ -2,6 +2,7 @@ import type { Workstation } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { cn, timeAgo } from "@/lib/utils";
 import { WorkstationIcon } from "@/components/system/workstation-icon";
+import { UsageLine } from "@/components/system/usage-meters";
 import { RowMenu } from "./row-menu";
 
 export function wsStatus(ws: Workstation): string {
@@ -33,16 +34,19 @@ export function DesktopTiles({ workstations, onConnect, onDetails }: Props) {
         const online = ws.status === "online";
         const status = wsStatus(ws);
         return (
-          <li key={ws.id} className="grid min-h-[52px] grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 border-b border-border last:border-b-0 sm:grid-cols-[minmax(0,1fr)_150px_minmax(0,180px)_auto]">
+          <li key={ws.id} className="grid min-h-[52px] grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 border-b border-border last:border-b-0 sm:grid-cols-[minmax(0,1fr)_150px_auto] lg:grid-cols-[minmax(0,1fr)_150px_minmax(0,180px)_auto]">
             <span className="flex min-w-0 items-center gap-3">
               <WorkstationIcon ws={ws} className={cn("size-5 shrink-0 text-muted-foreground", !online && "opacity-50")} />
-              <strong className={cn("truncate font-medium", !online && "text-muted-foreground")}>{ws.name}</strong>
+              <span className="min-w-0 py-2">
+                <strong className={cn("block truncate font-medium", !online && "text-muted-foreground")}>{ws.name}</strong>
+                <UsageLine ws={ws} />
+              </span>
             </span>
             <span className="flex items-center gap-2 text-sm max-sm:hidden">
               <span className={cn("size-[7px] shrink-0 rounded-full", DOT[status] ?? "bg-warning")} aria-hidden />
               <span className={cn("truncate", !online && "text-muted-foreground")}>{status}</span>
             </span>
-            <span className="readout truncate text-right max-sm:hidden" title={fact(ws)}>{fact(ws)}</span>
+            <span className="readout truncate text-right max-lg:hidden" title={fact(ws)}>{fact(ws)}</span>
             <span className="flex items-center justify-end gap-1">
               <span className="sr-only sm:hidden">{status}</span>
               {online && (

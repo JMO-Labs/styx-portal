@@ -16,17 +16,18 @@ const row = (w: Workstation, onHold = vi.fn()) => {
 };
 
 describe("WorkstationRow resource use", () => {
-  const os_info = { cpu_pct: 12.3, mem_used_pct: 63 };
+  const os_info = { cpu_pct: 12.3, mem_used_pct: 63, gpu_pct: 0 };
 
   test("shows what a live agent reports, and nothing stale once it is offline", () => {
     row(ws({ os_info }));
     expect(screen.getByText("Processor").nextSibling?.textContent).toBe("12%");
     expect(screen.getByText("Memory").nextSibling?.textContent).toBe("63%");
+    expect(screen.getByText("Graphics").nextSibling?.textContent).toBe("0%");
   });
 
   test("an offline workstation shows dashes", () => {
     row(ws({ os_info, status: "offline" }));
-    expect(screen.getAllByText("—")).toHaveLength(2);
+    expect(screen.getAllByText("—")).toHaveLength(3);
   });
 });
 

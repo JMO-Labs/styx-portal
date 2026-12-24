@@ -1,6 +1,7 @@
 import { api, type Workstation } from "@/api/client";
 import { Thumbnail } from "@/components/common/thumbnail";
 import { WorkstationIcon } from "@/components/system/workstation-icon";
+import { UsageMeters, usageOf } from "@/components/system/usage-meters";
 import { WorkstationSpecs } from "@/components/system/workstation-specs";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +49,7 @@ export function WorkstationPreview({ ws }: { ws: Workstation }) {
       </div>
       <Thumbnail src={api.workstationThumbUrl(ws.id)} icon={null} isLive={ws.status === "online"} />
       <p className="text-xs text-muted-foreground">{led.label} · seen {fmtSeen(ws.last_heartbeat)}</p>
+      {usageOf(ws).some((u) => u.pct !== null) && <UsageMeters ws={ws} className="grid grid-cols-3 gap-5 py-1" />}
       <WorkstationSpecs ws={ws} />
     </div>
   );

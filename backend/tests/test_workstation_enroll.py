@@ -106,7 +106,7 @@ async def test_register_happy_path(admin_client, client, session):
     assert body["subdomain"] == "my-desk-local"
     assert body["selkies_user"] == "styx"
     assert len(body["agent_token"]) > 30
-    assert body["heartbeat_interval_s"] == 30
+    assert body["heartbeat_interval_s"] == 10
     ws = (await session.exec(select(Workstation))).first()
     assert ws.status == "pending"
     assert ws.agent_token_hash == hashlib.sha256(body["agent_token"].encode()).hexdigest()

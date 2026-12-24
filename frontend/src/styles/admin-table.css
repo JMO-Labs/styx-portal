@@ -1,3 +1,4 @@
+@import "./meter.css";
 /* Glance admin tables: dense rows, toolbar, small segmented control, workstation rows. */
 table.dense { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.dense th { text-align: left; font-weight: 500; color: var(--muted-foreground); font-size: 12.5px; padding: 0 10px 8px; }
@@ -17,14 +18,11 @@ table.dense tr:hover .acts button, table.dense .acts button:focus-visible { opac
 .seg-s button[aria-pressed="true"] { background: var(--card); color: var(--foreground); }
 .sdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--muted-foreground); }
 .sdot.ok { background: var(--success); } .sdot.use { background: var(--primary); } .sdot.bad { background: var(--destructive); }
-.track { display: block; height: 6px; border-radius: 6px; background: var(--muted); overflow: hidden; }
-.track i { display: block; height: 100%; border-radius: 6px; background: var(--primary); }
-.wsrow { display: grid; grid-template-columns: 120px 1fr 1fr 1fr auto; gap: 20px; align-items: center; padding: 14px 0; border-top: 1px solid var(--border); }
+.wsrow { display: grid; grid-template-columns: 120px minmax(0, 1fr) minmax(0, 1.6fr) 230px; gap: 20px; align-items: center; padding: 14px 0; border-top: 1px solid var(--border); }
+.wsmeters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .wsrow strong { font-weight: 600; display: block; } .wsrow small { color: var(--muted-foreground); font-size: 13px; }
-.wsmeter div { display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 13.5px; color: var(--muted-foreground); }
-.wsmeter b { color: var(--foreground); font-weight: 600; }
 @media (max-width: 900px) {
-  .wsrow { grid-template-columns: 90px 1fr auto; } .wsrow > :nth-child(3), .wsrow > :nth-child(4) { display: none; }
+  .wsrow { grid-template-columns: 90px minmax(0, 1fr) fit-content(230px); } .wsrow > .wsmeters { grid-column: 1 / -1; order: 1; }
   table.dense.full:not(.users-table) :is(th, td):is(:nth-child(4), :nth-child(5)) { display: none; }
   /* users: checkbox is column 1, so Sign-in card and Last sign-in are 5 and 6 */
   table.users-table :is(th, td):is(:nth-child(5), :nth-child(6)) { display: none; }
@@ -54,3 +52,10 @@ table.dense tr:hover .acts button, table.dense .acts button:focus-visible { opac
   .toolbar select, .toolbar button:not(.btn-primary) { min-height: 40px; }
 }
 @media (max-width: 639px) { .toolbar input { flex-basis: 100%; max-width: none; } }
+
+/* Phones: a workstation's actions take their own line, under its meters. */
+@media (max-width: 640px) {
+  .wsrow { grid-template-columns: 90px minmax(0, 1fr); gap: 12px 16px; }
+  .wsrow > :last-child { grid-column: 1 / -1; order: 2; justify-content: flex-start; }
+  .wsmeters { gap: 12px; }
+}

@@ -1,4 +1,5 @@
 //! `WinPlatform`: the `styx_core::platform::Platform` implementation for Windows.
+use crate::gpu::GpuUse;
 use crate::privacy::Privacy;
 use crate::takeover::{self, Hold};
 use crate::{files, fmt, host, launch, parsec_modes};
@@ -22,6 +23,8 @@ pub struct WinPlatform {
     grace_s: AtomicU64,
     /// The system's times at the last heartbeat (`host::cpu_times`).
     cpu: Mutex<Option<(u64, u64)>>,
+    /// The graphics card's counters, opened by the first heartbeat; `Some(None)` where it has none.
+    gpu: Mutex<Option<Option<GpuUse>>>,
 }
 
 impl Default for WinPlatform {
@@ -35,7 +38,8 @@ impl Default for WinPlatform {
             hold: Hold::default(),
             framerate: AtomicU32::new(60),
             grace_s: AtomicU64::new(DEFAULT_GRACE_S),
-            cpu: Mutex::default(),
+            cpu: Mutex::new(host::cpu_times()),
+            gpu: Mutex::default(),
         }
     }
 }
@@ -161,6 +165,9 @@ impl Platform for WinPlatform {
             .and_then(|(last, now)| fmt::cpu_pct(last, now));
         m.insert("cpu_pct".into(), cpu.into());
         m.insert("mem_used_pct".into(), host::mem_used_pct().into());
+        let mut gpu = self.gpu.lock().unwrap();
+        let used = gpu.get_or_insert_with(GpuUse::open).as_mut();
+        m.insert("gpu_pct".into(), used.and_then(GpuUse::pct).into());
         m
     }
     fn stream_active(&self, active: bool) {
