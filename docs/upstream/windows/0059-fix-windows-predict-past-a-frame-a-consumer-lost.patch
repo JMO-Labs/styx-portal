@@ -1,0 +1,263 @@
+From f3ad6a182bc36debabe227f7211ec4038ef9ca9a Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Wed, 23 Dec 2026 21:37:45 -0500
+Subject: [PATCH] fix(windows): predict past a frame a consumer lost
+
+What the consumers say of a frame reaches the capture thread, which applies it
+ahead of its next encode as the Linux loop does. The software session then codes
+the frame after a run left out as a delta frame from the last one sent. The
+hardware session, which tracks no references, codes a key frame.
+
+A screen that holds still brings no frame to carry the repair, so the picture
+goes out again as a key frame where none follows a loss within 100 ms.
+---
+ crates/pixelflux/src/lib.rs              | 24 +++---
+ crates/pixelflux/src/windows/mod.rs      | 97 ++++++++++++++++++++----
+ crates/pixelflux/src/windows/software.rs |  7 ++
+ 3 files changed, 101 insertions(+), 27 deletions(-)
+
+diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
+index b4edada..1944430 100644
+--- a/crates/pixelflux/src/lib.rs
++++ b/crates/pixelflux/src/lib.rs
+@@ -10764,23 +10764,21 @@ impl ScreenCapture {
+         }
+     }
+ 
+-    /// The Windows H.264 session predicts from one preceding picture, so a lost or withheld
+-    /// reference is repaired with an IDR. Other reports concern the reference-anchor pools
+-    /// this session does not keep.
++    /// Queue the report for the capture thread, which applies it ahead of its next encode. The
++    /// VNC capture takes no reports and codes a key frame after a loss.
+     #[cfg(target_os = "windows")]
+     fn hand_report(&self, report: encoders::reference::ReferenceReport) {
+         use encoders::reference::ReferenceReport;
+-        if !matches!(
+-            report,
+-            ReferenceReport::Lost(_) | ReferenceReport::Withheld(_)
+-        ) {
+-            return;
+-        }
++        let st = self.inner.lock().unwrap();
++        if let Some(c) = &st.win_controls {
++            c.reference_reports.lock().unwrap().push(report);
++        } else if let Some(c) = &st.vnc_controls
++            && matches!(
++                report,
++                ReferenceReport::Lost(_) | ReferenceReport::Withheld(_)
++            )
+         {
+-            let st = self.inner.lock().unwrap();
+-            if let Some(c) = st.live_knobs() {
+-                c.force_idr.store(true, Ordering::Release);
+-            }
++            c.force_idr.store(true, Ordering::Release);
+         }
+     }
+ 
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index f45ee15..0338f3d 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -93,7 +93,7 @@ use crate::CaptureSettings;
+ use crate::encoders::codec::{Codec, FRAME_DELTA, FRAME_INTRA, FRAME_KEY, push_video_header};
+ use crate::encoders::frame_rate::FrameRate;
+ use crate::encoders::nvenc::{NvencEncoder, NvencTuning};
+-use crate::encoders::reference::Reference;
++use crate::encoders::reference::{Reference, ReferenceReport};
+ use crate::encoders::software::{EncodedStripe, FrameTiming};
+ 
+ pub(crate) mod computer_use;
+@@ -148,6 +148,9 @@ fn gop_frames(settings: &CaptureSettings) -> u32 {
+ pub struct Controls {
+     pub stop: AtomicBool,
+     pub force_idr: AtomicBool,
++    /// What the consumers said of the frames, in order, for the capture thread to apply ahead of
++    /// its next encode.
++    pub reference_reports: Mutex<Vec<ReferenceReport>>,
+     /// The capture, encoder, and current frame-geometry report for this session.
+     pub report: Arc<crate::report::StreamReport>,
+     /// The native monitor's width and height before fitting, used to return pointer coordinates
+@@ -183,6 +186,7 @@ impl Controls {
+             report: crate::report::StreamReport::new("wgc"),
+             stop: AtomicBool::new(false),
+             force_idr: AtomicBool::new(false),
++            reference_reports: Mutex::new(Vec::new()),
+             source_width: AtomicI32::new(0),
+             source_height: AtomicI32::new(0),
+             output_width: AtomicI32::new(0),
+@@ -197,6 +201,21 @@ impl Controls {
+         }
+     }
+ 
++    /// Hand the queued reports to `encoder`; true where one of them was of a lost frame.
++    fn apply_reports(&self, encoder: &mut CaptureEncoder) -> bool {
++        let mut lost = false;
++        for report in std::mem::take(&mut *self.reference_reports.lock().unwrap()) {
++            lost |= matches!(
++                report,
++                ReferenceReport::Lost(_) | ReferenceReport::Withheld(_)
++            );
++            if !encoder.take_report(report) {
++                self.force_idr.store(true, Ordering::Release);
++            }
++        }
++        lost
++    }
++
+     /// Publish the native source and fitted output selected by the capture and encoder setup.
+     fn record_geometry(&self, geometry: &Geometry) {
+         crate::report::source_dimensions(
+@@ -779,6 +798,20 @@ impl CaptureEncoder {
+         }
+     }
+ 
++    /// Apply what the consumers say of a frame; false where the next frame has to be a key frame.
++    /// The hardware session predicts from the one picture before, so any loss is that.
++    fn take_report(&mut self, report: ReferenceReport) -> bool {
++        match self {
++            Self::Software(software) => {
++                software.take_report(report);
++                true
++            }
++            Self::Nvenc { .. } | Self::Transition => {
++                matches!(report, ReferenceReport::Held(_) | ReferenceReport::Sent(_))
++            }
++        }
++    }
++
+     /// Apply target rate changes without rebuilding the encoder. On Windows H.264 is CBR, so the
+     /// shared bitrate and VBV settings determine both the actual instant rate and the clean-up cost.
+     fn update_rate(&mut self, settings: &CaptureSettings) -> Result<(), String> {
+@@ -1126,6 +1159,10 @@ thread_local! {
+ /// How often a duplication showing another size than it was asked for looks for its display.
+ const WANTED_RECHECK: Duration = Duration::from_millis(500);
+ 
++/// How long after a loss a new picture may take to carry the repair. A screen that holds still
++/// brings none, and the picture last sent goes out again as a key frame.
++const LOSS_REPAIR_WAIT: Duration = Duration::from_millis(100);
++
+ /// Whether `size` is the one this thread's capture was asked for, or it was asked for none.
+ fn wanted_size(size: Size) -> bool {
+     WANTED.get().is_none_or(|(w, h, _, _)| {
+@@ -1663,6 +1700,8 @@ where
+     let mut pace = crate::pace::FramePace::windowed();
+     let mut live = settings.clone();
+     let mut dda_pending = false;
++    // When a consumer lost a frame no later one has gone out after.
++    let mut lost_at: Option<std::time::Instant> = None;
+     let mut rechecked = std::time::Instant::now();
+     loop {
+         let session = match &source {
+@@ -1673,6 +1712,13 @@ where
+         if controls.stop.load(Ordering::Relaxed) {
+             break;
+         }
++        if controls.apply_reports(&mut encoder) {
++            lost_at = Some(std::time::Instant::now());
++        }
++        if lost_at.is_some_and(|at| at.elapsed() >= LOSS_REPAIR_WAIT) {
++            lost_at = None;
++            controls.force_idr.store(true, Ordering::Release);
++        }
+         let mut wgc_frame: Option<Direct3D11CaptureFrame> = None;
+         let mut native = Size { width, height };
+         match &mut source {
+@@ -1858,6 +1904,9 @@ where
+             _ => continue,
+         };
+         dda_pending = false;
++        if controls.apply_reports(&mut encoder) {
++            lost_at = Some(std::time::Instant::now());
++        }
+         let force_idr = first || controls.force_idr.swap(false, Ordering::AcqRel);
+         let mut context = EncodeContext {
+             device: &device,
+@@ -1894,6 +1943,7 @@ where
+             );
+         }
+         first = false;
++        lost_at = None;
+         frames_coded += 1;
+         crate::screen_change::global().note_change(settings.display_id, None);
+         on_frame(stripes);
+@@ -2081,19 +2131,38 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn a_lost_reference_requests_a_keyframe() {
+-        for withheld in [false, true] {
+-            let capture = crate::ScreenCapture::new();
+-            let controls = Arc::new(Controls::new());
+-            capture.inner.lock().unwrap().win_controls = Some(controls.clone());
+-            capture
+-                .invalidate_reference(17, withheld)
+-                .expect("invalidate a Windows reference");
+-            assert!(
+-                controls.force_idr.load(Ordering::Acquire),
+-                "a lost reference cannot be left in NVENC's prediction chain"
+-            );
+-        }
++    fn reports_reach_the_capture_thread_in_order() {
++        let capture = crate::ScreenCapture::new();
++        let controls = Arc::new(Controls::new());
++        capture.inner.lock().unwrap().win_controls = Some(controls.clone());
++        capture.acknowledge_reference(16, true).expect("held");
++        capture.invalidate_reference(17, true).expect("withheld");
++        assert_eq!(
++            *controls.reference_reports.lock().unwrap(),
++            [ReferenceReport::Held(16), ReferenceReport::Withheld(17)]
++        );
++        assert!(!controls.force_idr.load(Ordering::Acquire));
++    }
++
++    #[test]
++    fn a_loss_the_encoder_cannot_predict_past_requests_a_keyframe() {
++        let controls = Controls::new();
++        let mut encoder = CaptureEncoder::Transition;
++        controls
++            .reference_reports
++            .lock()
++            .unwrap()
++            .push(ReferenceReport::Held(16));
++        assert!(!controls.apply_reports(&mut encoder));
++        assert!(!controls.force_idr.load(Ordering::Acquire));
++        controls
++            .reference_reports
++            .lock()
++            .unwrap()
++            .push(ReferenceReport::Withheld(17));
++        assert!(controls.apply_reports(&mut encoder));
++        assert!(controls.force_idr.load(Ordering::Acquire));
++        assert!(controls.reference_reports.lock().unwrap().is_empty());
+     }
+ 
+     #[test]
+diff --git a/crates/pixelflux/src/windows/software.rs b/crates/pixelflux/src/windows/software.rs
+index bb10926..e3ee678 100644
+--- a/crates/pixelflux/src/windows/software.rs
++++ b/crates/pixelflux/src/windows/software.rs
+@@ -20,6 +20,7 @@ use super::geometry::{self, Geometry, Size};
+ use crate::CaptureSettings;
+ #[cfg(test)]
+ use crate::encoders::codec::Codec;
++use crate::encoders::reference::ReferenceReport;
+ use crate::encoders::software::EncodedStripe;
+ use crate::pipeline::X11Pipeline;
+ use fast_image_resize::{
+@@ -132,6 +133,12 @@ impl SoftwareEncoder {
+         self.pipeline.renumber_from(next_frame);
+     }
+ 
++    /// Apply what the consumers say of a frame: the frames after a lost one predict past it
++    /// where the encoder can, and the next one is a key frame where it cannot.
++    pub(super) fn take_report(&mut self, report: ReferenceReport) {
++        self.pipeline.take_report(report);
++    }
++
+     /// Apply a live CBR/VBV/FPS change with the shared pipeline's own reconfiguration.
+     pub(super) fn update_rate(&mut self, settings: &CaptureSettings) {
+         self.pipeline.update_rate(
+-- 
+2.53.0
+
