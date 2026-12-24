@@ -25,7 +25,7 @@ o.addEventListener('keydown',function(e){e.stopPropagation();if(e.key==='Tab'){v
 function close(e){if(handle(e.code,e.reason))e.stopImmediatePropagation()}
 function handle(c,r){r=String(r||'');var x;
 if(c===4003&&r.indexOf('busy:')===0){x=r.slice(5)||'another device';
-show('In use on '+x,'Take over to move the stream here, or watch without control.',[btn('Take over',function(){go('styx_takeover','1')},true),btn('Watch',function(){go('role','viewer')})]);return true}
+show('In use on '+x,'Take over to move the stream here.',[btn('Take over',function(){go('styx_takeover','1')},true)]);return true}
 if(c===4004&&r.indexOf('moved:')===0){x=r.slice(6)||'another device';
 show('Moved to '+x,'The stream is now on another device.',[btn('Take back',function(){go('styx_takeover','1')},true)]);return true}
 return false}
