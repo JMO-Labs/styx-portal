@@ -12,6 +12,7 @@ the base delay only, input is tiny.
 """
 import argparse
 import asyncio
+import math
 import random
 from dataclasses import dataclass
 
@@ -44,6 +45,8 @@ PROFILES = {
     # cf-tunnel on flaky Wi-Fi: 0.5% packet loss (retransmit stall ~1.5 RTT) and jitter bursts to 80 ms.
     "wifi-loss": Profile(0, 20, 25, loss_pct=0.5, retrans_ms=80, burst_p=0.02, burst_ms=80),
     # Wi-Fi -> cellular handoff, tunnel in a dead zone: an office link that vanishes once.
+    # A fast path that all but stops for a fifth of a second now and then: no reason to cut the bitrate.
+    "blip": Profile(0, 20, 5, collapse_every_s=15, collapse_for_s=0.2, collapse_mbps=1),
     "drop3": Profile(100, 5, 2, drop_at_s=40, drop_for_s=3),
     "drop10": Profile(100, 5, 2, drop_at_s=40, drop_for_s=10),
     "drop30": Profile(100, 5, 2, drop_at_s=40, drop_for_s=30),
@@ -60,6 +63,20 @@ class Shaper:
         if p.collapse_every_s and t >= p.collapse_every_s and t % p.collapse_every_s < p.collapse_for_s:
             return p.collapse_mbps * 1e6
         return p.mbps * 1e6
+
+    def crossed_at(self, bits: float, t: float) -> float:
+        """When `bits` started at `t` are through, at each moment's own rate."""
+        p = self.p
+        while rate := self.rate_bps(t):
+            end = math.inf
+            if p.collapse_every_s:
+                n = math.floor(t / p.collapse_every_s) * p.collapse_every_s
+                end = n + p.collapse_for_s if n and t < n + p.collapse_for_s else n + p.collapse_every_s
+            if t + bits / rate <= end:
+                return t + bits / rate
+            bits -= (end - t) * rate
+            t = math.nextafter(end, math.inf)
+        return t
 
     def penalty_ms(self, nbytes: int) -> float:
         """Loss stall and jitter burst for one write. No rng draws when both are off."""
@@ -78,8 +95,7 @@ class Shaper:
         p = self.p
         if p.drop_for_s and p.drop_at_s <= start < p.drop_at_s + p.drop_for_s:
             start = p.drop_at_s + p.drop_for_s
-        rate = self.rate_bps(start)
-        self.free_at = start + (nbytes * 8 / rate if rate else 0.0)
+        self.free_at = self.crossed_at(nbytes * 8, start)
         extra = self.penalty_ms(nbytes)
         t = self.free_at + (self.p.base_ms + self.rng.uniform(0, self.p.jitter_ms) + extra) / 1000
         self.last = max(t, self.last)        # a TCP path never reorders

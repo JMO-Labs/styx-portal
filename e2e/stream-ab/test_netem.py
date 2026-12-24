@@ -61,3 +61,12 @@ def test_loss_adds_stalls_and_keeps_order():
 def test_no_loss_profile_draws_nothing():
     a = netem.Shaper(netem.PROFILES["cf-tunnel"], seed=1)
     assert a.penalty_ms(1_000_000) == 0
+
+
+def test_a_write_caught_in_a_collapse_goes_on_at_full_rate_after_it():
+    s = netem.Shaper(netem.Profile(100, 0, 0, collapse_every_s=15, collapse_for_s=0.2, collapse_mbps=1))
+    # 1 Mbps for 0.2 s carries 200 kbit of the 524; the rest takes 3 ms at 100 Mbps.
+    assert abs(s.deliver_at(65536, 15.0) - 15.2032) < 0.001
+    # One that starts just before the collapse is slowed by it.
+    s = netem.Shaper(netem.Profile(100, 0, 0, collapse_every_s=15, collapse_for_s=0.2, collapse_mbps=1))
+    assert 15.2 < s.deliver_at(65536, 14.999) < 15.21
