@@ -137,7 +137,12 @@ pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
     };
     let size = (w, h);
     let second = d.get("display").and_then(Value::as_str) == Some("display2");
-    let opening = d.get("opening").and_then(Value::as_bool) == Some(true) && sh.idle();
+    let opening = d.get("opening").and_then(Value::as_bool) == Some(true);
+    if opening && !sh.idle() {
+        // Someone streams: the page may be refused, or only watch. If it does take the seat, it
+        // sends its size again with its stream.
+        return empty(204);
+    }
     let platform = sh.platform.clone();
     let asked = move || {
         if second {
