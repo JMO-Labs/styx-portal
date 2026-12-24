@@ -741,7 +741,8 @@ def main() -> None:
                            transport=transport, max_session_s=max_session_s,
                            webrtc_off=webrtc_off, engine=engine,
                            live_resize=os.environ.get("STYX_GW_LIVE_RESIZE", "") == "1"),
-                host="0.0.0.0", port=listen_port)
+                host="0.0.0.0", port=listen_port,
+                shutdown_timeout=0.1)   # default 60: open viewers would hold up a restart
 
 
 if __name__ == "__main__":

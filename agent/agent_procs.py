@@ -58,8 +58,9 @@ def build_gateway_cmd(cfg: dict, upstream_port: int,
     return cmd, env
 
 
-def _terminate(p, timeout: int = 10) -> None:
-    """Graceful stop of a child, escalating to kill on timeout (0 = kill now)."""
+def _terminate(p, timeout: float = 2) -> None:
+    """Graceful stop of a child, escalating to kill on timeout (0 = kill now). Short: no child
+    has anything to save, and a viewer waits for its successor."""
     if p is not None and p.poll() is None:
         if timeout <= 0:
             p.kill()
@@ -70,6 +71,20 @@ def _terminate(p, timeout: int = 10) -> None:
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             p.kill()
+            p.wait()                # its port is free for the next one
+
+
+RESPAWN_MIN_S = 2.0
+
+
+def child_lost(procs: dict, waited: float) -> bool:
+    """Wait-stop predicate: a stream child needs a new process, so the supervisor must not sleep
+    out its heartbeat first. At once when we stopped the gateway ourselves; one that exited on its
+    own waits RESPAWN_MIN_S, or a gateway that cannot start would be spawned in a tight loop."""
+    if procs["gateway"] is None:
+        return True
+    return waited >= RESPAWN_MIN_S and any(
+        procs[k] is not None and procs[k].poll() is not None for k in ("selkies", "gateway"))
 
 
 def _restart_engine(procs: dict) -> None:

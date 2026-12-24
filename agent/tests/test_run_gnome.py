@@ -93,8 +93,11 @@ class Harness:
                 "active_connections": 1, "stream_starving": True,
                 "starving_since": self.now + starving_since}))
         sg = styx_agent.seat_gnome
-        monkeypatch.setattr(styx_agent.refit, "wait_for_request",
-                            lambda path, timeout, **k: self.sleep(timeout))
+        def wait(path, timeout, poll=0.25, stop=None):
+            end = self.now + timeout
+            while self.now < end and not (stop and stop()):
+                self.sleep(min(1.0, end - self.now))
+        monkeypatch.setattr(styx_agent.refit, "wait_for_request", wait)
         monkeypatch.setattr(sg, "gnome_available", lambda: (True, ""))
 
         def make_seat(*_a):
@@ -294,3 +297,30 @@ def test_launch_failure_is_logged_and_port_not_published(tmp_path, monkeypatch, 
     assert "selkies started" not in out
     assert not (tmp_path / "selkies-port").exists()
     assert "engine setup failed" in str(h.payloads[0]["last_error"])
+
+
+@pytest.mark.parametrize("how", ["dropped", "crashed"])
+def test_a_lost_gateway_is_back_without_waiting_for_the_next_heartbeat(tmp_path, monkeypatch, how):
+    """Dropping viewers used to leave the seat unreachable for a whole heartbeat interval."""
+    back = []
+
+    def script(h, n):
+        if n == 1:
+            h.lost_at = h.now
+            if how == "dropped":
+                styx_agent.drop_clients(h.procs)
+            else:
+                h.procs["gateway"].alive = False
+        if n == 2:
+            back.append((h.now - h.lost_at, h.count("popen", "gateway")))
+            return "revoke"
+        return None
+    h = Harness(tmp_path, monkeypatch, script)
+    real = styx_agent.sync_stream_mode
+
+    def spy(path, procs, last):
+        h.procs = procs
+        return real(path, procs, last)
+    monkeypatch.setattr(styx_agent, "sync_stream_mode", spy)
+    assert h.run() == 0
+    assert back == [(0.0 if how == "dropped" else 2.0, 2)]
