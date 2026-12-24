@@ -191,6 +191,7 @@ AGENT_UPDATE_FILES = [
     ("seat_scale.py", "seat_scale.py"),
     ("shallow_pipe.py", "shallow_pipe.py"),
     ("viewers.py", "viewers.py"),
+    ("liveness.py", "liveness.py"),
     ("seat_portal.py", "seat_portal.py"),
     ("seat_clipboard.py", "seat_clipboard.py"),
     ("portal_api.py", "portal_api.py"),

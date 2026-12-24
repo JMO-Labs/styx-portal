@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 gateway = pytest.importorskip("gateway")
+liveness = pytest.importorskip("liveness")
 aiohttp = pytest.importorskip("aiohttp")
 
 
@@ -314,7 +315,7 @@ async def test_ws_proxy_rearms_starving_when_input_gets_no_frames(tmp_path,
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
 
-    monkeypatch.setattr(gateway, "STALL_REARM_S", 0.05)
+    monkeypatch.setattr(liveness, "STALL_REARM_S", 0.05)
 
     async def upstream_ws(request):
         ws = web.WebSocketResponse()
