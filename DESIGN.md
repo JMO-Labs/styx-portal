@@ -146,7 +146,7 @@ Density is calm, not sparse: 52px rows, generous section rhythm, no boxes around
 
 Retired and not to return: teal/gold palette, glyph beams, glass buttons, gold rules, header hatch.
 
-**The login sea (the one exception).** The sign-in page is the identity moment: a perspective sea of river-blue lines under a Bayer-dithered sky (soft sun top-left, slow dithered clouds), `lib/login-sea.ts`, colours `--sea-line/--sea-dot/--sea-sun`. Each line is a depth slice of one height field and the focal length follows the page height, so a wider page shows more sea, never a stretched one. Still under reduced motion. The centred sign-in card floats over it and carries overlay depth (`.login-card`). Nowhere else in the app.
+**The login sea (the one exception).** The sign-in page is the identity moment: a perspective sea of river-blue lines under a Bayer-dithered sky (soft sun top-left, slow dithered clouds), `frontend/src/lib/login-sea.ts`, colours `--sea-line/--sea-dot/--sea-sun`. Each line is a depth slice of one height field and the focal length follows the page height, so a wider page shows more sea, never a stretched one. Still under reduced motion. The centred sign-in card floats over it and carries overlay depth (`.login-card`). Nowhere else in the app.
 
 **Key Characteristics:**
 - Warm neutral ground, hairline rules, one blue accent.
@@ -160,7 +160,7 @@ Retired and not to return: teal/gold palette, glyph beams, glass buttons, gold r
 Warm near-neutrals in both themes with a single river blue; status hues appear only as dots, meters and short status text.
 
 ### Primary
-- **River Blue** (light `primary`, dark `primary-dark`): the single primary action per view, focus ring, text links, the Waves mark, the "connected" dot. In dark mode the accent lifts to a pale river blue with ink text, because primary doubles as link text and the deep blue fails 4.5:1 on the dark ground.
+- **River Blue** (light `primary`, dark `primary-dark`): the single primary action per view, focus ring, text links, the Waves mark, the "connected" dot, usage meter fills. In dark mode the accent lifts to a pale river blue with ink text, because primary doubles as link text and the deep blue fails 4.5:1 on the dark ground.
 
 ### Neutral
 - **Paper / Night** (`background`, `background-dark`): page ground.
@@ -173,10 +173,10 @@ Warm near-neutrals in both themes with a single river blue; status hues appear o
 - **Screen** (`screen`, `screen-dark`): the backing of a live thumbnail.
 
 ### Status
-- **Success / Warning / Destructive**: dot and meter fills; the `-foreground` variants are the text-safe shades. All text pairs are contrast-tested in `frontend/src/styles/tokens.ts`.
+- **Success / Warning / Destructive**: dot and meter fills; the `-foreground` variants are the text-safe shades. Every colour is a CSS variable in `frontend/src/styles/globals.css` (the live screen backing is `.styx-screen` there); the text pairs are contrast-tested in `frontend/src/styles/tokens.ts`.
 
 ### Named Rules
-**The One Voice Rule.** The accent appears on the single primary action of a view, the focus ring, links and the Waves mark. Nothing else is blue. Secondary actions are outline; a connected desktop's in-row Resume is an ink button.
+**The One Voice Rule.** The accent appears on the single primary action of a view, the focus ring, links, the Waves mark, the "connected" dot and usage meter fills. Nothing else is blue. Secondary actions are outline; a connected desktop's in-row Resume is an ink button.
 
 **The Tested Pair Rule.** A new text/background pair is added to `TEXT_PAIRS` and must pass 4.5:1 before it ships.
 
@@ -202,7 +202,7 @@ Warm near-neutrals in both themes with a single river blue; status hues appear o
 
 Home is a single 1120px column. Each section is a two-column grid: a 200px left column (name, mono count, note, optional outline action) and content on the right, separated by a 48px gutter, ruled above, 44px vertical padding (36px on mobile, where the left column stacks inline). The hero splits 1.7fr / 1fr: live screen left, name, three-cell readout strip, accent action and up to two compact recent rows right.
 
-Lists are ruled rows of 52px minimum: name left, status (dot + word) at 150px, readout right-aligned, action and row menu last. Below 640px the status and readout collapse under the name. Admin keeps its side-nav structure; the 320px status rail (56px collapsed) sits on the right for admins on desktop only.
+Lists are ruled rows of 52px minimum: name left, status (dot + word) at 150px, readout right-aligned, action and row menu last. A desktop's usage line sits under its name. Below 1024px a desktop's right-aligned readout is hidden; below 640px its status is too, and stays available to screen readers. Admin keeps its side-nav structure; the 320px status rail (56px collapsed) sits on the right for admins on desktop only.
 
 ## Elevation & Depth
 
@@ -234,6 +234,12 @@ Gently rounded and consistent: 6px for buttons and fields, 8px for panels and ap
 
 ### Lists (signature)
 Hairline-ruled rows, no container box. Status is `StatusBadge plain`: a 7px dot and a plain word. Readouts right-aligned in mono. Running containers show an idle meter (64x3px) that turns warning at 80% of the idle limit with "N min left".
+
+### Usage Meters
+What a workstation's processor, memory and graphics are doing, from its last heartbeat. A meter is a word label in Stone, the percentage in mono on the right, and a 6px pill bar below (River Blue on Muted) that eases to a new value in 300ms.
+- **Admin workstation rows:** three meters in one row between the name and the actions. Below 900px they take their own line under the name; below 640px the actions go under them. One that is not reported shows an em dash, so columns stay aligned.
+- **Home desktop row:** the same in one quiet readout line under the name, "CPU 23%  Mem 41%  GPU 87%". One that is not reported is left out, and an offline desktop has no line.
+- **Desktop details sheet:** the three meters, only when something is reported.
 
 ### Apps
 Icon dock items (44px icon, 10px radius) in an auto-fill grid; health is a small corner dot. An unreachable app gets a faint destructive wash, the word "Unreachable" and a "Check again" link; it stays clickable.

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-05T18:46:01+00:00",
+  "generatedAt": "2026-12-24T18:19:07+00:00",
   "title": "Design System: Styx Portal",
   "extensions": {
     "colorMeta": {
@@ -19,25 +19,10 @@
           "oklch(95% 0.046 243)"
         ]
       },
-      "primary-dark": {
-        "role": "primary",
-        "displayName": "Pale River Blue (dark)",
-        "canonical": "oklch(69.5% 0.093 245)",
-        "tonalRamp": [
-          "oklch(15% 0.045 245)",
-          "oklch(27% 0.059 245)",
-          "oklch(39% 0.073 245)",
-          "oklch(51% 0.088 245)",
-          "oklch(63% 0.084 245)",
-          "oklch(75% 0.069 245)",
-          "oklch(86% 0.055 245)",
-          "oklch(95% 0.045 245)"
-        ]
-      },
-      "background": {
+      "primary-foreground": {
         "role": "neutral",
-        "displayName": "Paper",
-        "canonical": "oklch(98.5% 0.001 106)",
+        "displayName": "On River Blue",
+        "canonical": "oklch(100.0% 0.000 100)",
         "tonalRamp": [
           "oklch(15% 0.004 100)",
           "oklch(27% 0.004 100)",
@@ -49,10 +34,10 @@
           "oklch(95% 0.004 100)"
         ]
       },
-      "background-dark": {
+      "background": {
         "role": "neutral",
-        "displayName": "Night",
-        "canonical": "oklch(16.3% 0.002 107)",
+        "displayName": "Paper",
+        "canonical": "oklch(98.5% 0.001 100)",
         "tonalRamp": [
           "oklch(15% 0.004 100)",
           "oklch(27% 0.004 100)",
@@ -67,7 +52,7 @@
       "foreground": {
         "role": "neutral",
         "displayName": "Ink",
-        "canonical": "oklch(15.4% 0.002 107)",
+        "canonical": "oklch(15.4% 0.002 100)",
         "tonalRamp": [
           "oklch(15% 0.004 100)",
           "oklch(27% 0.004 100)",
@@ -79,9 +64,25 @@
           "oklch(95% 0.004 100)"
         ]
       },
-      "foreground-dark": {
+      "card": {
         "role": "neutral",
-        "displayName": "Bone",
+        "displayName": "Card",
+        "canonical": "oklch(100.0% 0.000 100)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "oklch(95.5% 0.005 95)",
         "tonalRamp": [
           "oklch(15% 0.004 100)",
           "oklch(27% 0.004 100)",
@@ -96,7 +97,7 @@
       "muted-foreground": {
         "role": "neutral",
         "displayName": "Stone",
-        "canonical": "oklch(54% 0.008 107)",
+        "canonical": "oklch(54.0% 0.008 107)",
         "tonalRamp": [
           "oklch(15% 0.004 100)",
           "oklch(27% 0.004 100)",
@@ -125,16 +126,23 @@
       },
       "input": {
         "role": "neutral",
-        "displayName": "Field Edge"
-      },
-      "screen": {
-        "role": "neutral",
-        "displayName": "Screen"
+        "displayName": "Field Edge",
+        "canonical": "oklch(63.8% 0.010 107)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
       },
       "destructive": {
         "role": "status",
         "displayName": "Fault Red",
-        "canonical": "oklch(50% 0.182 30)",
+        "canonical": "oklch(50.0% 0.182 30)",
         "tonalRamp": [
           "oklch(15% 0.087 30)",
           "oklch(27% 0.115 30)",
@@ -161,6 +169,21 @@
           "oklch(95% 0.082 149)"
         ]
       },
+      "success-foreground": {
+        "role": "status",
+        "displayName": "Online Green text",
+        "canonical": "oklch(52.7% 0.137 150)",
+        "tonalRamp": [
+          "oklch(15% 0.066 150)",
+          "oklch(27% 0.086 150)",
+          "oklch(39% 0.108 150)",
+          "oklch(51% 0.130 150)",
+          "oklch(63% 0.123 150)",
+          "oklch(75% 0.101 150)",
+          "oklch(86% 0.081 150)",
+          "oklch(95% 0.066 150)"
+        ]
+      },
       "warning": {
         "role": "status",
         "displayName": "Idle Amber",
@@ -174,6 +197,261 @@
           "oklch(75% 0.116 58)",
           "oklch(86% 0.093 58)",
           "oklch(95% 0.075 58)"
+        ]
+      },
+      "warning-foreground": {
+        "role": "status",
+        "displayName": "Idle Amber text",
+        "canonical": "oklch(54.3% 0.123 62)",
+        "tonalRamp": [
+          "oklch(15% 0.059 62)",
+          "oklch(27% 0.077 62)",
+          "oklch(39% 0.097 62)",
+          "oklch(51% 0.117 62)",
+          "oklch(63% 0.111 62)",
+          "oklch(75% 0.091 62)",
+          "oklch(86% 0.072 62)",
+          "oklch(95% 0.059 62)"
+        ]
+      },
+      "screen": {
+        "role": "neutral",
+        "displayName": "Screen",
+        "canonical": "oklch(21.3% 0.007 258)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "primary-dark": {
+        "role": "primary",
+        "displayName": "Pale River Blue (dark)",
+        "canonical": "oklch(69.5% 0.093 245)",
+        "tonalRamp": [
+          "oklch(15% 0.045 245)",
+          "oklch(27% 0.059 245)",
+          "oklch(39% 0.073 245)",
+          "oklch(51% 0.088 245)",
+          "oklch(63% 0.084 245)",
+          "oklch(75% 0.069 245)",
+          "oklch(86% 0.055 245)",
+          "oklch(95% 0.045 245)"
+        ]
+      },
+      "primary-foreground-dark": {
+        "role": "neutral",
+        "displayName": "On Pale River Blue (dark)",
+        "canonical": "oklch(15.4% 0.002 100)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "background-dark": {
+        "role": "neutral",
+        "displayName": "Night",
+        "canonical": "oklch(16.3% 0.002 100)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "foreground-dark": {
+        "role": "neutral",
+        "displayName": "Bone",
+        "canonical": "oklch(94.2% 0.007 107)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "card-dark": {
+        "role": "neutral",
+        "displayName": "Card (dark)",
+        "canonical": "oklch(20.0% 0.002 100)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "muted-dark": {
+        "role": "neutral",
+        "displayName": "Muted (dark)",
+        "canonical": "oklch(23.4% 0.004 107)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "muted-foreground-dark": {
+        "role": "neutral",
+        "displayName": "Stone (dark)",
+        "canonical": "oklch(68.4% 0.012 107)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "border-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark)",
+        "canonical": "oklch(26.8% 0.004 107)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "input-dark": {
+        "role": "neutral",
+        "displayName": "Field Edge (dark)",
+        "canonical": "oklch(52.2% 0.011 107)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
+        ]
+      },
+      "destructive-dark": {
+        "role": "status",
+        "displayName": "Fault Red (dark)",
+        "canonical": "oklch(74.0% 0.126 28)",
+        "tonalRamp": [
+          "oklch(15% 0.061 28)",
+          "oklch(27% 0.080 28)",
+          "oklch(39% 0.100 28)",
+          "oklch(51% 0.120 28)",
+          "oklch(63% 0.114 28)",
+          "oklch(75% 0.094 28)",
+          "oklch(86% 0.075 28)",
+          "oklch(95% 0.061 28)"
+        ]
+      },
+      "success-dark": {
+        "role": "status",
+        "displayName": "Online Green (dark)",
+        "canonical": "oklch(72.3% 0.192 150)",
+        "tonalRamp": [
+          "oklch(15% 0.092 150)",
+          "oklch(27% 0.121 150)",
+          "oklch(39% 0.152 150)",
+          "oklch(51% 0.182 150)",
+          "oklch(63% 0.173 150)",
+          "oklch(75% 0.142 150)",
+          "oklch(86% 0.113 150)",
+          "oklch(95% 0.092 150)"
+        ]
+      },
+      "success-foreground-dark": {
+        "role": "status",
+        "displayName": "Online Green text (dark)",
+        "canonical": "oklch(80.0% 0.182 152)",
+        "tonalRamp": [
+          "oklch(15% 0.087 152)",
+          "oklch(27% 0.115 152)",
+          "oklch(39% 0.144 152)",
+          "oklch(51% 0.173 152)",
+          "oklch(63% 0.164 152)",
+          "oklch(75% 0.135 152)",
+          "oklch(86% 0.107 152)",
+          "oklch(95% 0.087 152)"
+        ]
+      },
+      "warning-dark": {
+        "role": "status",
+        "displayName": "Idle Amber (dark)",
+        "canonical": "oklch(76.9% 0.165 70)",
+        "tonalRamp": [
+          "oklch(15% 0.079 70)",
+          "oklch(27% 0.104 70)",
+          "oklch(39% 0.130 70)",
+          "oklch(51% 0.156 70)",
+          "oklch(63% 0.148 70)",
+          "oklch(75% 0.122 70)",
+          "oklch(86% 0.097 70)",
+          "oklch(95% 0.079 70)"
+        ]
+      },
+      "warning-foreground-dark": {
+        "role": "status",
+        "displayName": "Idle Amber text (dark)",
+        "canonical": "oklch(83.7% 0.164 84)",
+        "tonalRamp": [
+          "oklch(15% 0.079 84)",
+          "oklch(27% 0.104 84)",
+          "oklch(39% 0.130 84)",
+          "oklch(51% 0.156 84)",
+          "oklch(63% 0.148 84)",
+          "oklch(75% 0.122 84)",
+          "oklch(86% 0.097 84)",
+          "oklch(95% 0.079 84)"
+        ]
+      },
+      "screen-dark": {
+        "role": "neutral",
+        "displayName": "Screen (dark)",
+        "canonical": "oklch(11.5% 0.000 100)",
+        "tonalRamp": [
+          "oklch(15% 0.004 100)",
+          "oklch(27% 0.004 100)",
+          "oklch(39% 0.004 100)",
+          "oklch(51% 0.004 100)",
+          "oklch(63% 0.004 100)",
+          "oklch(75% 0.004 100)",
+          "oklch(86% 0.004 100)",
+          "oklch(95% 0.004 100)"
         ]
       }
     },
@@ -217,6 +495,16 @@
         "name": "live-screen-dark",
         "value": "0 0 0 1px #ffffff12, 0 24px 60px -20px #000",
         "purpose": "Live thumbnail, dark."
+      },
+      {
+        "name": "login-card",
+        "value": "0 1px 0 #0000000a, 0 30px 60px -30px #0C0C0B59",
+        "purpose": "Sign-in card over the login sea, light."
+      },
+      {
+        "name": "login-card-dark",
+        "value": "0 0 0 1px #ffffff0d, 0 30px 70px -20px #000",
+        "purpose": "Sign-in card, dark."
       }
     ],
     "motion": [
@@ -234,6 +522,11 @@
         "name": "rail",
         "value": "200ms width",
         "purpose": "Status rail collapse."
+      },
+      {
+        "name": "meter",
+        "value": "300ms ease-out, width",
+        "purpose": "A usage meter easing to a new value."
       },
       {
         "name": "styx-flow",
@@ -258,6 +551,10 @@
       {
         "name": "rail-mobile",
         "value": "900px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
       }
     ]
   },
@@ -306,9 +603,17 @@
       "name": "Ruled List Row",
       "kind": "custom",
       "refersTo": "list-row",
-      "description": "Name, 7px dot + word, mono readout, outline action.",
-      "html": "<ul class=\"ds-list\"><li class=\"ds-row\"><strong>mini</strong><span class=\"ds-status\"><i class=\"ds-dot\"></i>Online</span><span class=\"ds-readout\">Radeon 780M</span><button class=\"ds-row-btn\">Connect</button></li><li class=\"ds-row\"><strong class=\"ds-off\">old-laptop</strong><span class=\"ds-status ds-off\"><i class=\"ds-dot ds-dot-off\"></i>Offline</span><span class=\"ds-readout\">seen 2h ago</span><span></span></li></ul>",
-      "css": ".ds-list{font-family:'Geist Variable',ui-sans-serif,system-ui,sans-serif;list-style:none;margin:0;padding:0;width:560px;color:var(--foreground,#0C0C0B);font-size:15px}.ds-row{display:grid;grid-template-columns:1fr 150px 120px 84px;align-items:center;gap:16px;min-height:52px;border-bottom:1px solid var(--border,#E7E6E1)}.ds-row strong{font-weight:500}.ds-status{display:flex;align-items:center;gap:8px;font-size:14px}.ds-dot{width:7px;height:7px;border-radius:9999px;background:var(--success,#16A34A)}.ds-dot-off{background:color-mix(in oklab,var(--muted-foreground,#6F6F6A) 40%,transparent)}.ds-off{color:var(--muted-foreground,#6F6F6A)}.ds-readout{font-family:'Geist Mono Variable',ui-monospace,monospace;font-size:12.5px;letter-spacing:-.01em;color:var(--muted-foreground,#6F6F6A);text-align:right}.ds-row-btn{height:32px;border:1px solid var(--input,#8C8C85);border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:14px;font-weight:500}.ds-row-btn:hover{background:var(--accent,#EFEEEA)}.ds-row-btn:focus-visible{outline:2px solid var(--ring,#1F5F8B);outline-offset:2px}"
+      "description": "Name with its usage line, 7px dot + word, mono readout, outline action.",
+      "html": "<ul class=\"ds-list\"><li class=\"ds-row\"><span><strong>mini</strong><span class=\"ds-use\"><span>CPU 23%</span><span>Mem 41%</span><span>GPU 87%</span></span></span><span class=\"ds-status\"><i class=\"ds-dot\"></i>Online</span><span class=\"ds-readout\">Radeon 780M</span><button class=\"ds-row-btn\">Connect</button></li><li class=\"ds-row\"><strong class=\"ds-off\">old-laptop</strong><span class=\"ds-status ds-off\"><i class=\"ds-dot ds-dot-off\"></i>Offline</span><span class=\"ds-readout\">seen 2h ago</span><span></span></li></ul>",
+      "css": ".ds-list{font-family:'Geist Variable',ui-sans-serif,system-ui,sans-serif;list-style:none;margin:0;padding:0;width:560px;color:var(--foreground,#0C0C0B);font-size:15px}.ds-row{display:grid;grid-template-columns:1fr 150px 120px 84px;align-items:center;gap:16px;min-height:52px;border-bottom:1px solid var(--border,#E7E6E1)}.ds-row strong{font-weight:500}.ds-status{display:flex;align-items:center;gap:8px;font-size:14px}.ds-dot{width:7px;height:7px;border-radius:9999px;background:var(--success,#16A34A)}.ds-dot-off{background:color-mix(in oklab,var(--muted-foreground,#6F6F6A) 40%,transparent)}.ds-off{color:var(--muted-foreground,#6F6F6A)}.ds-readout{font-family:'Geist Mono Variable',ui-monospace,monospace;font-size:12.5px;letter-spacing:-.01em;color:var(--muted-foreground,#6F6F6A);text-align:right}.ds-row-btn{height:32px;border:1px solid var(--input,#8C8C85);border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:14px;font-weight:500}.ds-row-btn:hover{background:var(--accent,#EFEEEA)}.ds-row-btn:focus-visible{outline:2px solid var(--ring,#1F5F8B);outline-offset:2px}.ds-use{display:flex;gap:12px;font-family:'Geist Mono Variable',ui-monospace,monospace;font-size:12.5px;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--muted-foreground,#6F6F6A)}"
+    },
+    {
+      "name": "Usage Meters",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "A workstation's processor, memory and graphics use, in Admin rows and the details sheet.",
+      "html": "<div class=\"ds-meters\"><div class=\"ds-meter\"><div><span>Processor</span><b>23%</b></div><span class=\"ds-track\"><i style=\"width:23%\"></i></span></div><div class=\"ds-meter\"><div><span>Memory</span><b>41%</b></div><span class=\"ds-track\"><i style=\"width:41%\"></i></span></div><div class=\"ds-meter\"><div><span>Graphics</span><b>87%</b></div><span class=\"ds-track\"><i style=\"width:87%\"></i></span></div></div>",
+      "css": ".ds-meters{font-family:'Geist Variable',ui-sans-serif,system-ui,sans-serif;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;width:520px}.ds-meter div{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px;font-size:13.5px;color:var(--muted-foreground,#6F6F6A)}.ds-meter b{font-family:'Geist Mono Variable',ui-monospace,monospace;font-size:12.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--foreground,#0C0C0B)}.ds-track{display:block;height:6px;border-radius:6px;background:var(--muted,#F1F0EC);overflow:hidden}.ds-track i{display:block;height:100%;border-radius:6px;background:var(--primary,#1F5F8B);transition:width .3s ease-out}@media (prefers-reduced-motion:reduce){.ds-track i{transition:none}}"
     },
     {
       "name": "Home Section",
@@ -337,7 +642,7 @@
   ],
   "narrative": {
     "northStar": "The Precise Instrument",
-    "overview": "Styx is one thing to return to and everything else a quiet ruled list. Home leads with what you last used, large and live, with a single accent action; desktops, apps and containers follow as hairline-ruled rows with the section name and count in a left column. Warm neutrals carry the page, one river-blue accent marks the one thing to do, and every measured value reads in mono like instrument output.\n\nDensity is calm, not sparse: 52px rows, generous section rhythm, no boxes around lists. Depth exists only where something is live (the thumbnail screen). The river survives as language and motion only: the Waves mark flows while a connection is in progress, and nowhere else.\n\nRetired and not to return: teal/gold palette, glyph beams, wave fields, glass buttons, gold rules, header hatch.",
+    "overview": "Styx is one thing to return to and everything else a quiet ruled list. Home leads with what you last used, large and live, with a single accent action; desktops, apps and containers follow as hairline-ruled rows with the section name and count in a left column. Warm neutrals carry the page, one river-blue accent marks the one thing to do, and every measured value reads in mono like instrument output.\n\nDensity is calm, not sparse: 52px rows, generous section rhythm, no boxes around lists. Depth exists only where something is live (the thumbnail screen). The river survives as language and motion only: the Waves mark flows while a connection is in progress, and nowhere else.\n\nRetired and not to return: teal/gold palette, glyph beams, glass buttons, gold rules, header hatch.\n\n**The login sea (the one exception).** The sign-in page is the identity moment: a perspective sea of river-blue lines under a Bayer-dithered sky (soft sun top-left, slow dithered clouds), `frontend/src/lib/login-sea.ts`, colours `--sea-line/--sea-dot/--sea-sun`. Each line is a depth slice of one height field and the focal length follows the page height, so a wider page shows more sea, never a stretched one. Still under reduced motion. The centred sign-in card floats over it and carries overlay depth (`.login-card`). Nowhere else in the app.",
     "keyCharacteristics": [
       "Warm neutral ground, hairline rules, one blue accent.",
       "Geist for words, Geist Mono for measurements.",
@@ -348,7 +653,7 @@
     "rules": [
       {
         "name": "The One Voice Rule",
-        "body": "The accent appears on the single primary action of a view, the focus ring, links and the Waves mark. Nothing else is blue. Secondary actions are outline; a connected desktop's in-row Resume is an ink button.",
+        "body": "The accent appears on the single primary action of a view, the focus ring, links, the Waves mark, the \"connected\" dot and usage meter fills. Nothing else is blue. Secondary actions are outline; a connected desktop's in-row Resume is an ink button.",
         "section": "colors"
       },
       {
@@ -378,9 +683,14 @@
     "donts": [
       "**Don't** add shadows to panels or cards; depth belongs to live screens and overlays.",
       "**Don't** animate the Waves mark anywhere but an in-progress connection.",
-      "**Don't** bring back teal/gold, glyph beams, wave fields, glass buttons, gold rules or the header hatch.",
+      "**Don't** bring back teal/gold, glyph beams, glass buttons, gold rules or the header hatch, or use the login sea outside the sign-in page.",
       "**Don't** use the deep river blue as text on the dark ground.",
       "**Don't** use uppercase tracked kicker labels above headings or fields."
     ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "052927088cfe835a02a690b513dd0c6acbd056a2790528d217763be8d07e1fd5"
   }
 }
