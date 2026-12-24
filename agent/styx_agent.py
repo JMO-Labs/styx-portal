@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-AGENT_VERSION = "1.3.1"
+AGENT_VERSION = "1.3.2"
 HOME = Path.home()
 INSTALL_DIR = HOME / ".local/share/styx-agent"
 CONFIG_PATH = HOME / ".config/styx-agent/config.json"
@@ -50,7 +50,7 @@ from agent_procs import (  # noqa: E402
     FRAME_START_TIMEOUT_S, _restart_engine, _terminate,
     _check, build_gateway_cmd, disconnect_msg, drop_clients, settings_restart_keys,  # noqa: F401
     viewers_connected, merge_pending, must_apply_now, restart_plan,
-    cut_stream, kill_requested, sleep_or_kill, deferred_apply_stop,
+    child_lost, cut_stream, kill_requested, sleep_or_kill, deferred_apply_stop,
     sync_stream_mode, clear_stream_mode_on_portal_change)
 
 
@@ -115,6 +115,7 @@ def run(cfg: dict) -> int:
     refit.clear_request(refit_req)        # stale request from a previous run
     escalation, degraded = Escalation(), False
     last_engine_restart = float("-inf")   # watchdog grace after a restart
+    engine_started = float("-inf")
     exit_code = 0
     procs: dict[str, subprocess.Popen | None] = {
         "selkies": None, "gateway": None, "shell": None, "clipboard": None,
@@ -313,9 +314,12 @@ def run(cfg: dict) -> int:
             if procs["selkies"] is not None:
                 print(f"selkies exited rc={procs['selkies'].returncode}; "
                       f"restart in {backoff}s", flush=True)
+                if time.monotonic() - engine_started > 60:
+                    backoff = 2             # it ran: not a crash loop
                 time.sleep(min(backoff, 60))
                 backoff = min(backoff * 2, 60)
             procs["selkies"] = start_selkies()
+            engine_started = time.monotonic()
             if procs["selkies"] is not None:
                 procs["selkies"].styx_port = internal_port
                 publish_port("selkies started")
@@ -416,16 +420,19 @@ def run(cfg: dict) -> int:
                           "disconnects", flush=True)
                 continue
             interval = hb.get("heartbeat_interval_s", 30)
-            backoff = 2
         except (urllib.error.URLError, OSError, TimeoutError) as e:
             _write_state({"ts": time.time(), "ok": False, "error": str(e)})
             print(f"heartbeat failed: {e}", flush=True)
         gw_state = gw_state_path(cfg)
         idle_apply = deferred_apply_stop(lambda: pending, lambda: pending_exit, gw_state)
+        slept = time.monotonic()
+
+        def wake():
+            return stopping or idle_apply() or child_lost(procs, time.monotonic() - slept)
         req = (refit.wait_for_request(refit_req, interval, poll=0.05,
                                       stop=lambda: not gseat.alive() or kill_requested(gw_state)
-                                      or idle_apply())
-               if gseat else sleep_or_kill(gw_state, interval, stop=idle_apply))  # wake on refit, seat death, WebRTC cut
+                                      or wake())
+               if gseat else sleep_or_kill(gw_state, interval, stop=wake))  # wake on refit, seat death, WebRTC cut
         if cut_stream(gw_state, procs, bool(gseat)):
             last_engine_restart = time.monotonic()
         if req:
