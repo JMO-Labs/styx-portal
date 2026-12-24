@@ -493,7 +493,7 @@ Source: `engine.build_selkies_cmd` `engine.py:353-458` (+ `engine_rs.rs_cmd`). `
 | `transport` + `stream-mode` file | §7.4 | `--mode=webrtc|websockets` |
 | `framerate` | **raw** `s.get("framerate", 60)` (no clamp here) | `--framerate=<v>` (note: seat/portal restart logic uses `parse_fps`) |
 | `encoder` (`auto`\|`av1`\|`hevc`\|`h264`, case-insens.) + probed hw list | `order = [*hw, "h264enc"]`; if pref ∈ {av1→av1enc, hevc→h265enc, h264→h264enc} **and** in `order`: move it to front. `auto`/None/unknown/unavailable ⇒ unchanged. `hw` order: AV1 before HEVC; NVENC: cc ≥ 8.9 ⇒ `(av1enc,h265enc)`, cc ≥ 5.2 ⇒ `(h265enc,)`, else `()`. `HOOK`: hw probe per OS (Windows: NVENC/AMF/QSV) | `--encoder=a,b,c` (de-duplicated, order kept) |
-| `video_bitrate_kbps` → `bitrate_kbps` | `_int_in(v, 500, 200000)` (int() of value; out-of-range/non-numeric ⇒ None) else **30000**; `lo = min(1000, kbps)` | `--video-bitrate=<kbps>,<lo>-<kbps>` |
+| `video_bitrate_kbps` → `bitrate_kbps` | `_int_in(v, 500, 200000)` (int() of value; out-of-range/non-numeric ⇒ None) else **50000**; `lo = min(1000, kbps)` | `--video-bitrate=<kbps>,<lo>-<kbps>` |
 | `video_crf` → `h264_crf` | `_int_in(v, 5, 50)`; None ⇒ env var not set | `SELKIES_VIDEO_CRF` |
 | `video_streaming_mode` → `h264_streaming_mode` | `is True` | `SELKIES_VIDEO_STREAMING_MODE=true|false` (default false) |
 | `use_paint_over_quality` | `"false"` iff value `is False`, else `"true"` | `SELKIES_USE_PAINT_OVER_QUALITY` |
@@ -633,7 +633,7 @@ Let `K = ("selkies","standby","shell","clipboard","gateway")`.
 
 ### 11.5 Bitrate (`test_engine.py:249-261`)
 
-`{}` → `--video-bitrate=30000,1000-30000` · `{"video_bitrate_kbps":20000}` → `20000,1000-20000` · `{"video_bitrate_kbps":800}` → `800,800-800` · `{"bitrate_kbps":12000}` → `12000,1000-12000` · `{"video_bitrate_kbps":"junk"}` → `30000,1000-30000` · *derived:* `{"bitrate_kbps":0}` (backend built-in default) → `30000,1000-30000`; `499`/`200001` → `30000,…`.
+`{}` → `--video-bitrate=50000,1000-50000` · `{"video_bitrate_kbps":20000}` → `20000,1000-20000` · `{"video_bitrate_kbps":800}` → `800,800-800` · `{"bitrate_kbps":12000}` → `12000,1000-12000` · `{"video_bitrate_kbps":"junk"}` → `30000,1000-30000` · *derived:* `{"bitrate_kbps":0}` (backend built-in default) → `30000,1000-30000`; `499`/`200001` → `30000,…`.
 
 ### 11.6 TURN env (`test_engine.py:395-412`)
 
