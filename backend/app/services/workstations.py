@@ -210,6 +210,7 @@ AGENT_UPDATE_FILES = [
     ("shim_gamemode.js", "shim_gamemode.js"),
     ("shim_hidden.js", "shim_hidden.js"),
     ("shim_idle.js", "shim_idle.js"),
+    ("shim_loadretry.js", "shim_loadretry.js"),
     ("shim_lockcursor.js", "shim_lockcursor.js"),
     ("shim_refit.js", "shim_refit.js"),
     ("shim_takeover.js", "shim_takeover.js"),

@@ -12,7 +12,9 @@ macro_rules! shim {
     };
 }
 
-/// First of all: the other shims read the density it steadies.
+/// At the top of the head, before the first file it could lose.
+pub const LOADRETRY: &str = shim!("loadretry");
+/// First of the rest: the other shims read the density it steadies.
 pub const HIDDEN: &str = shim!("hidden");
 pub const TITLE: &str = shim!("title");
 pub const FAVICON: &str = shim!("favicon");
@@ -48,7 +50,7 @@ fn put(html: &mut String, script: &str, prepend: bool) {
 }
 
 pub fn inject(html: &str, cfg: &GatewayConfig, icon_etag: Option<&str>) -> String {
-    let mut h = html.to_string();
+    let mut h = html.replacen("<head>", &format!("<head>{LOADRETRY}"), 1);
     put(&mut h, HIDDEN, true);
     put(
         &mut h,
@@ -122,6 +124,7 @@ mod tests {
         let c = cfg(json!({}), "h");
         let out = inject("<head></head>", &c, None);
         let pos = |n: &str| out.find(n).unwrap();
+        assert!(out.starts_with("<head><script id=\"styx-loadretry\">"));
         assert!(pos("styx-takeover") < pos("styx-webrtc"));
         assert!(pos("styx-webrtc") < pos("styx-gamemode"));
         assert!(pos("styx-gamemode") < pos("styx-codecpref"));
