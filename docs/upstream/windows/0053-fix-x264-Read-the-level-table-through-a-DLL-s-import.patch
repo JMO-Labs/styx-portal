@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Thu, 24 Dec 2026 20:01:24 -0500
+Subject: [PATCH] fix(x264): Read the level table through a DLL's import
+ pointer on Windows
+
+---
+ crates/pixelflux/codec-sys/src/lib.rs     | 19 +++++++++++++++++++
+ crates/pixelflux/src/encoders/software.rs |  4 ++--
+ 2 files changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/crates/pixelflux/codec-sys/src/lib.rs b/crates/pixelflux/codec-sys/src/lib.rs
+index e87887c8..977cf29a 100644
+--- a/crates/pixelflux/codec-sys/src/lib.rs
++++ b/crates/pixelflux/codec-sys/src/lib.rs
+@@ -26,6 +26,25 @@ pub mod vpx {
+ #[cfg(feature = "x264")]
+ pub mod x264 {
+     include!(concat!(env!("OUT_DIR"), "/x264.rs"));
++
++    /// The first entry of `x264_levels`, which an entry of level 0 ends.
++    pub fn levels() -> *const x264_level_t {
++        // A DLL's import library names its data only by the pointer the loader fills in.
++        #[cfg(windows)]
++        {
++            unsafe extern "C" {
++                #[link_name = "__imp_x264_levels"]
++                static LEVELS: *const x264_level_t;
++            }
++            // SAFETY: the loader set the pointer before any code of this module ran.
++            unsafe { LEVELS }
++        }
++        #[cfg(not(windows))]
++        {
++            // SAFETY: only the address of the library's static is taken.
++            unsafe { x264_levels.as_ptr() }
++        }
++    }
+ }
+ 
+ /// x265: the GPL HEVC encoder, reached through its versioned API table.
+diff --git a/crates/pixelflux/src/encoders/software.rs b/crates/pixelflux/src/encoders/software.rs
+index 4640b186..e0d48f9b 100644
+--- a/crates/pixelflux/src/encoders/software.rs
++++ b/crates/pixelflux/src/encoders/software.rs
+@@ -805,9 +805,9 @@ impl H264EncoderWrapper {
+             (false, false) => 1,
+         };
+         (0..)
+-            // SAFETY: `x264_levels` is a static array that an entry of level 0 ends, and
++            // SAFETY: `levels` is a static array that an entry of level 0 ends, and
+             // `take_while` asks for no entry past that one.
+-            .map(|i| unsafe { &*codec_sys::x264::x264_levels.as_ptr().add(i) })
++            .map(|i| unsafe { &*codec_sys::x264::levels().add(i) })
+             .take_while(|level| level.level_idc != 0)
+             .find(|level| i32::from(level.level_idc) == self.level_idc)
+             .is_some_and(|level| {
+-- 
+2.53.0
+

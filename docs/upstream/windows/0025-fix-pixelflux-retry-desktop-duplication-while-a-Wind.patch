@@ -1,4 +1,4 @@
-From f4ceed4579044a19ac5e1b780169cdea6f6eeec6 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Sun, 20 Dec 2026 14:26:02 -0500
 Subject: [PATCH] fix(pixelflux): retry desktop duplication while a Windows
@@ -12,10 +12,10 @@ stream never started. Retry for up to 4 s.
  1 file changed, 17 insertions(+), 1 deletion(-)
 
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index b83c831..e67f649 100644
+index e5f0de98..c7059fb7 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
-@@ -1318,8 +1318,24 @@ fn open_wgc(factory: &IDXGIFactory1, display_id: u32, cursor: bool) -> Result<Op
+@@ -1321,8 +1321,24 @@ fn open_wgc(factory: &IDXGIFactory1, display_id: u32, cursor: bool) -> Result<Op
      })
  }
  

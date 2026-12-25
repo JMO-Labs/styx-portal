@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Mon, 21 Dec 2026 10:43:38 -0500
+Subject: [PATCH] fix(pixelflux): keep a Windows duplication on the display it
+ was asked for
+
+Desktop duplication is bound to the output it opened, and the Styx host
+answers a new size with a new display. A duplication lost to that switch
+reopened on the display being left, and one that was not reported lost
+kept showing a detached display's last picture: the stream's 1500x860
+page kept receiving a 600x900 or 900x600 display. A lost duplication now
+reopens on the display ranked first for the size and place the capture
+was asked for, and a duplication showing another size checks every
+500 ms, before idling on an unchanged frame, whether that display is
+attached, and moves to it.
+---
+ crates/pixelflux/src/windows/mod.rs | 64 +++++++++++++++++++++++++++++
+ 1 file changed, 64 insertions(+)
+
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index 29eebf79..39038866 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -1071,6 +1071,53 @@ thread_local! {
+     static WANTED: std::cell::Cell<Option<(i32, i32, i32, i32)>> = const { std::cell::Cell::new(None) };
+ }
+ 
++/// How often a duplication showing another size than it was asked for looks for its display.
++const WANTED_RECHECK: Duration = Duration::from_millis(500);
++
++/// Whether `size` is the one this thread's capture was asked for, or it was asked for none.
++fn wanted_size(size: Size) -> bool {
++    WANTED.get().is_none_or(|(w, h, _, _)| {
++        (i64::from(size.width), i64::from(size.height)) == (i64::from(w), i64::from(h))
++    })
++}
++
++/// A duplication of the display [`monitors`] ranks first, where it has the size or the place
++/// this thread's capture was asked for (a second screen's capture never takes the first's). A duplication is bound to the
++/// output it opened, and the Styx host answers a new size with a new display, so a duplication
++/// lost to a switch reopens here rather than on the display being left.
++fn best_duplication(
++    factory: &IDXGIFactory1,
++    device: &ID3D11Device,
++) -> Option<(IDXGIOutput1, dda::Dda)> {
++    let monitor = monitors().into_iter().next()?;
++    let b = monitor.bounds;
++    let ours = WANTED.get().is_none_or(|(w, h, x, y)| {
++        (b.right - b.left, b.bottom - b.top) == (w, h) || (b.left, b.top) == (x, y)
++    });
++    if !ours {
++        return None;
++    }
++    let (_, output) = dda::output_for_monitor(factory, monitor.handle).ok()?;
++    let dda = dda::Dda::open(device, &output).ok()?;
++    Some((output, dda))
++}
++
++/// [`best_duplication`] only where it is the display the capture was asked for, at its size
++/// and place: a duplication that is not lost but shows a detached display's last picture
++/// moves to it once it is attached.
++fn wanted_duplication(
++    factory: &IDXGIFactory1,
++    device: &ID3D11Device,
++) -> Option<(IDXGIOutput1, dda::Dda)> {
++    let (w, h, x, y) = WANTED.get()?;
++    let monitor = monitors().into_iter().next()?;
++    let b = monitor.bounds;
++    if !monitor.styx || (b.right - b.left, b.bottom - b.top, b.left, b.top) != (w, h, x, y) {
++        return None;
++    }
++    best_duplication(factory, device)
++}
++
+ /// The number of live WGC sessions on each display, including independent recorder captures.
+ static LIVE_MONITORS: OnceLock<Mutex<HashMap<u32, usize>>> = OnceLock::new();
+ 
+@@ -1564,6 +1611,7 @@ where
+     let mut pace = crate::pace::FramePace::windowed();
+     let mut live = settings.clone();
+     let mut dda_pending = false;
++    let mut rechecked = std::time::Instant::now();
+     loop {
+         let session = match &source {
+             Source::Wgc { session, .. } => Some(session),
+@@ -1608,6 +1656,18 @@ where
+                 output,
+                 context,
+             } => {
++                let held = dda.as_ref().map_or(native, |active| active.size());
++                if !wanted_size(held) && rechecked.elapsed() >= WANTED_RECHECK {
++                    rechecked = std::time::Instant::now();
++                    if let Some((moved, reopened)) = wanted_duplication(&factory, &device) {
++                        println!(
++                            "[Windows] duplication moved to the Styx display the stream asked for"
++                        );
++                        *output = moved;
++                        *dda = Some(Box::new(reopened));
++                        dda_pending = false;
++                    }
++                }
+                 let wait = u32::try_from(period.as_millis().clamp(1, 16)).unwrap_or(16);
+                 let outcome = match dda {
+                     Some(active) => active.next(context, wait, live.capture_cursor)?,
+@@ -1629,6 +1689,10 @@ where
+                             if controls.stop.load(Ordering::Relaxed) {
+                                 break None;
+                             }
++                            if let Some((moved, reopened)) = best_duplication(&factory, &device) {
++                                *output = moved;
++                                break Some(reopened);
++                            }
+                             match dda::Dda::open(&device, output) {
+                                 Ok(reopened) => break Some(reopened),
+                                 Err(error) => {
+-- 
+2.53.0
+

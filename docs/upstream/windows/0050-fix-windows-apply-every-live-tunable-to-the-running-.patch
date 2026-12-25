@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Wed, 23 Dec 2026 18:23:50 -0500
+Subject: [PATCH] fix(windows): apply every live tunable to the running capture
+
+The capture copied the live tunables field by field and left out the reference depth, so an x264 session told to keep more references never reopened, and a page left a frame waited a second for a key frame.
+---
+ crates/pixelflux/src/windows/mod.rs | 12 +-----------
+ 1 file changed, 1 insertion(+), 11 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index 382d50ab..6e8e3092 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -1366,17 +1366,7 @@ fn apply_live_controls(
+         let Some(tunables) = tunables else {
+             return Ok(());
+         };
+-        settings.capture_cursor = tunables.capture_cursor;
+-        settings.keyframe_interval_s = tunables.keyframe_interval_s;
+-        settings.jpeg_quality = tunables.jpeg_quality;
+-        settings.paint_over_jpeg_quality = tunables.paint_over_jpeg_quality;
+-        settings.use_paint_over_quality = tunables.use_paint_over_quality;
+-        settings.paint_over_trigger_frames = tunables.paint_over_trigger_frames;
+-        settings.video_crf = tunables.video_crf;
+-        settings.video_paintover_crf = tunables.video_paintover_crf;
+-        settings.video_paintover_burst_frames = tunables.video_paintover_burst_frames;
+-        settings.video_streaming_mode = tunables.video_streaming_mode;
+-        settings.cursor_size_cap = tunables.cursor_size_cap;
++        tunables.apply_to(settings);
+         encoder.update_tunables(settings)?;
+         if let Some(Err(error)) =
+             session.map(|s| s.SetIsCursorCaptureEnabled(settings.capture_cursor))
+-- 
+2.53.0
+

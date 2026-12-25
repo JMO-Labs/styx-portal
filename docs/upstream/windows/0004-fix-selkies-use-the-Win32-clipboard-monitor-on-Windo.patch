@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-agent <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:38:43 -0500
+Subject: [PATCH] fix(selkies): use the Win32 clipboard monitor on Windows
+
+The Win32 monitor's alive flag was set by its thread after spawn, so the
+loop saw it dead and respawned it ~5/s. Mark it alive at construction.
+Skip the xclip fallback on Windows and report an unavailable clipboard
+(secure desktop, busy) once instead of per attempt.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/selkies/src/clipboard/mod.rs     | 46 ++++++++++++++++++++++---
+ crates/selkies/src/clipboard/monitor.rs |  9 ++++-
+ crates/selkies/src/clipboard/win32.rs   |  3 +-
+ 3 files changed, 50 insertions(+), 8 deletions(-)
+
+diff --git a/crates/selkies/src/clipboard/mod.rs b/crates/selkies/src/clipboard/mod.rs
+index 29f30e54..d249b9ab 100644
+--- a/crates/selkies/src/clipboard/mod.rs
++++ b/crates/selkies/src/clipboard/mod.rs
+@@ -588,6 +588,7 @@ pub struct Clipboard {
+     policy: Mutex<Policy>,
+     state: Mutex<State>,
+     x11: X11Rung,
++    #[cfg(not(target_os = "windows"))]
+     xclip: xclip::Xclip,
+     inbound: Mutex<verbs::Multipart>,
+     requests: Mutex<verbs::Requests>,
+@@ -635,6 +636,7 @@ impl Clipboard {
+                 unavail_logged: AtomicBool::new(false),
+                 build_lock: tokio::sync::Mutex::new(()),
+             },
++            #[cfg(not(target_os = "windows"))]
+             xclip: xclip::Xclip::default(),
+             inbound: Mutex::new(verbs::Multipart::default()),
+             requests: Mutex::new(verbs::Requests::default()),
+@@ -819,13 +821,25 @@ impl Clipboard {
+             return self.app_clipboard_read(use_binary).await;
+         }
+         if let Some(monitor) = self.ensure_x11_monitor().await {
+-            match self.read_x11_monitor(monitor, use_binary).await {
+-                Ok(payload) => return payload,
++            match tokio::task::spawn_blocking(move || monitor.read(use_binary)).await {
++                Ok(Ok(payload)) => return payload,
++                Ok(Err(e)) => {
++                    #[cfg(target_os = "windows")]
++                    {
++                        self.note_unavailable(&e);
++                        return None;
++                    }
++                    #[cfg(not(target_os = "windows"))]
++                    warn!(target: "input", "native X11 clipboard read failed, using xclip: {e}")
++                }
+                 Err(e) => {
+                     warn!(target: "input", "native X11 clipboard read failed, using xclip: {e}")
+                 }
+             }
+         }
++        #[cfg(target_os = "windows")]
++        return None;
++        #[cfg(not(target_os = "windows"))]
+         self.xclip
+             .read(use_binary, self.session.x11_display().as_deref())
+             .await
+@@ -1204,19 +1218,41 @@ impl Clipboard {
+             };
+         }
+         if let Some(monitor) = self.ensure_x11_monitor().await {
+-            match self.offer_x11_monitor(monitor, entries.clone()).await {
+-                Ok(true) => return true,
+-                Ok(false) => {}
++            let offers = entries.clone();
++            match tokio::task::spawn_blocking(move || monitor.offer(offers)).await {
++                Ok(Ok(true)) => return true,
++                Ok(Ok(false)) => {}
++                Ok(Err(e)) => {
++                    #[cfg(target_os = "windows")]
++                    {
++                        self.note_unavailable(&e);
++                        return false;
++                    }
++                    #[cfg(not(target_os = "windows"))]
++                    warn!(target: "input", "native X11 clipboard offer failed, using xclip: {e}")
++                }
+                 Err(e) => {
+                     warn!(target: "input", "native X11 clipboard offer failed, using xclip: {e}")
+                 }
+             }
+         }
++        #[cfg(target_os = "windows")]
++        return false;
++        #[cfg(not(target_os = "windows"))]
+         self.xclip
+             .write(&payload, self.session.x11_display().as_deref())
+             .await
+     }
+ 
++    /// The Windows clipboard cannot be opened while the secure desktop or another process holds
++    /// it: say so once, then stay quiet until a read or write succeeds again.
++    #[cfg(target_os = "windows")]
++    fn note_unavailable(&self, error: &str) {
++        if !self.x11.unavail_logged.swap(true, Ordering::Relaxed) {
++            warn!(target: "input", "Windows clipboard unavailable ({error}); retrying quietly.");
++        }
++    }
++
+     /// Get-or-create the event-driven X11 monitor, off the runtime's workers: construction
+     /// opens its own X connection, and a server disrupted mid-session would stall the loop for
+     /// the whole bounded handshake. A failed build backs off `X11_MONITOR_RETRY` before the
+diff --git a/crates/selkies/src/clipboard/monitor.rs b/crates/selkies/src/clipboard/monitor.rs
+index 9e77afac..cb48f870 100644
+--- a/crates/selkies/src/clipboard/monitor.rs
++++ b/crates/selkies/src/clipboard/monitor.rs
+@@ -509,8 +509,15 @@ impl Clipboard {
+                 native_payload(entries, use_binary)
+             } else if let Some(monitor) = x11.clone() {
+                 match tokio::task::spawn_blocking(move || monitor.read(use_binary)).await {
+-                    Ok(Ok(payload)) => payload,
++                    Ok(Ok(payload)) => {
++                        #[cfg(target_os = "windows")]
++                        self.x11.unavail_logged.store(false, Ordering::Relaxed);
++                        payload
++                    }
+                     Ok(Err(e)) => {
++                        #[cfg(target_os = "windows")]
++                        self.note_unavailable(&e);
++                        #[cfg(not(target_os = "windows"))]
+                         error!(target: "input", "Error in clipboard monitor loop: {e}");
+                         None
+                     }
+diff --git a/crates/selkies/src/clipboard/win32.rs b/crates/selkies/src/clipboard/win32.rs
+index f5101b6a..2b880ed6 100644
+--- a/crates/selkies/src/clipboard/win32.rs
++++ b/crates/selkies/src/clipboard/win32.rs
+@@ -291,14 +291,13 @@ impl X11Monitor {
+         let shared = Arc::new(Shared {
+             changed: ChangeEdge::default(),
+             stop: AtomicBool::new(false),
+-            alive: AtomicBool::new(false),
++            alive: AtomicBool::new(true),
+             own_change: Mutex::new(None),
+         });
+         let watcher = Arc::clone(&shared);
+         std::thread::Builder::new()
+             .name("WinClipboardMonitor".into())
+             .spawn(move || {
+-                watcher.alive.store(true, Ordering::Release);
+                 let mut last = unsafe { GetClipboardSequenceNumber() };
+                 while !watcher.stop.load(Ordering::Acquire) {
+                     std::thread::sleep(POLL);
+-- 
+2.53.0
+

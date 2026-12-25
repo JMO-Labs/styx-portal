@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 13:43:21 -0500
+Subject: [PATCH] fix(pixelflux): name the codec in the Windows stream settings
+ line
+
+The line said Mode: H264 and Encoder: Software H264 whatever the
+codec, so an AV1 or HEVC session logged as H.264.
+---
+ crates/pixelflux/src/windows/mod.rs | 16 +++++++++++-----
+ 1 file changed, 11 insertions(+), 5 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index d698da8e..af5d0620 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -748,7 +748,7 @@ impl CaptureEncoder {
+     fn name(&self) -> &'static str {
+         match self {
+             Self::Nvenc { .. } => "NVENC",
+-            Self::Software(_) => "Software H264",
++            Self::Software(_) => "Software",
+             Self::Transition => "encoder transition",
+         }
+     }
+@@ -1446,10 +1446,11 @@ where
+         );
+     }
+     let encoder_name = if software_encoder {
+-        "Software H264"
++        "Software"
+     } else {
+         "NVENC"
+     };
++    let mode = settings.codec.display();
+     let frame_path = match (&source, software_encoder) {
+         (Source::Wgc { .. }, true) => "D3D11 staging readback",
+         (Source::Wgc { .. }, false) => "zero-copy through Windows.Graphics.Capture",
+@@ -1463,7 +1464,7 @@ where
+         "[Windows] Capture started for {display_name}: {width}x{height} on {adapter_desc}, {frame_path}"
+     );
+     println!(
+-        "[Windows] Stream settings active -> Res: {}x{} | FPS: {:.1} | Encoder: {encoder_name} | Mode: H264 | CBR {kbps} | GOP: {}",
++        "[Windows] Stream settings active -> Res: {}x{} | FPS: {:.1} | Encoder: {encoder_name} | Mode: {mode} | CBR {kbps} | GOP: {}",
+         geometry.output.width,
+         geometry.output.height,
+         settings.target_fps,
+@@ -1737,7 +1738,9 @@ mod tests {
+     #[test]
+     fn nvenc_serves_h264_hevc_and_av1_only() {
+         assert!(nvenc_serves(Codec::H264) && nvenc_serves(Codec::H265) && nvenc_serves(Codec::Av1));
+-        assert!(!nvenc_serves(Codec::Jpeg) && !nvenc_serves(Codec::Vp8) && !nvenc_serves(Codec::Vp9));
++        assert!(
++            !nvenc_serves(Codec::Jpeg) && !nvenc_serves(Codec::Vp8) && !nvenc_serves(Codec::Vp9)
++        );
+     }
+ 
+     #[test]
+@@ -1840,7 +1843,10 @@ mod tests {
+             state.backend = 3;
+             state.win_controls = Some(controls);
+         }
+-        assert_eq!(capture.active_codec().expect("before the encoder opens"), None);
++        assert_eq!(
++            capture.active_codec().expect("before the encoder opens"),
++            None
++        );
+         {
+             let controls = capture.inner.lock().unwrap().win_controls.clone().unwrap();
+             let _report = crate::report::enter(&controls.report);
+-- 
+2.53.0
+

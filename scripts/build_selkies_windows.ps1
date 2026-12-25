@@ -19,7 +19,7 @@ param(
   [string]$PatchDir = (Join-Path $PSScriptRoot '..\docs\upstream\windows')
 )
 $ErrorActionPreference = 'Stop'
-$Sha = '5923b3f5c36af5b69702c3b3d711f0e87a118dd0'
+$Sha = 'a7636d35164e2f17e6ae27b19ecbd883bbd48adb'
 $Target = 'x86_64-pc-windows-msvc'
 $Dlls = 'dav1d.dll', 'fastfeat.dll', 'libde265.dll', 'libx264-165.dll', 'libx265.dll', 'opus.dll', 'SvtAv1Enc.dll'
 

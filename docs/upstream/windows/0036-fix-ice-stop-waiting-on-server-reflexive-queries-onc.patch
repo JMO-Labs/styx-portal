@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Mon, 21 Dec 2026 13:01:38 -0500
+Subject: [PATCH] fix(ice): stop waiting on server-reflexive queries once one
+ has answered
+
+The offer waits on gathering, and gathering waited for every host
+interface's STUN query or GATHER_TIMEOUT (5 s). An interface that cannot
+reach the server (a virtual adapter, a VPN without a route) never answers,
+so every cold connect on such a host paid the full 5 s: measured on a
+Windows host, 5.05 s from SESSION to the offer of a 6.7 s first picture.
+The other queries now get SRFLX_GRACE (250 ms) past the first answer.
+---
+ crates/selkies-rtc/src/ice/connection.rs | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/crates/selkies-rtc/src/ice/connection.rs b/crates/selkies-rtc/src/ice/connection.rs
+index 62f28f60..b8acdc6f 100644
+--- a/crates/selkies-rtc/src/ice/connection.rs
++++ b/crates/selkies-rtc/src/ice/connection.rs
+@@ -67,6 +67,11 @@ use super::{
+ 
+ /// Seconds the server-reflexive gathering waits in all.
+ const GATHER_TIMEOUT: Duration = Duration::from_secs(5);
++/// How long the other server-reflexive queries have once one has answered. Interfaces that reach
++/// the server answer within one round trip of each other; one that cannot (a virtual adapter, a
++/// VPN without a route) never does, and the offer that waits on gathering must not wait out
++/// [`GATHER_TIMEOUT`] for it.
++const SRFLX_GRACE: Duration = Duration::from_millis(250);
+ /// The retransmission schedule of a server-reflexive query, RTO 0.5 s doubling.
+ const SRFLX_RTO: Duration = Duration::from_millis(500);
+ /// Early checks kept for replay at `start`.
+@@ -509,7 +514,8 @@ impl IceConnection {
+             .unwrap_or(bound)
+     }
+ 
+-    /// Server-reflexive queries over the IPv4 host points within `GATHER_TIMEOUT`, and a TURN
++    /// Server-reflexive queries over the IPv4 host points within `GATHER_TIMEOUT`, cut to
++    /// [`SRFLX_GRACE`] past the first answer, and a TURN
+     /// allocation beside them, kept among the candidates if it is done when they are and left
+     /// running for `late_relay` otherwise; datagrams that are not their answers are kept for
+     /// later.
+@@ -520,7 +526,7 @@ impl IceConnection {
+         inbound: &mut mpsc::Receiver<Inbound>,
+         component: u16,
+     ) {
+-        let deadline = tokio::time::Instant::now() + GATHER_TIMEOUT;
++        let mut deadline = tokio::time::Instant::now() + GATHER_TIMEOUT;
+         let mut relay: Option<PendingRelay> = servers.turn.as_ref().map(|server| {
+             let tx = self.inbound_tx.clone();
+             Box::pin(turn::allocate(server.clone(), tx)) as PendingRelay
+@@ -565,6 +571,7 @@ impl IceConnection {
+                     match message {
+                         Some(Inbound::Packet(packet)) => {
+                             if let Some(index) = self.srflx_answer(&packet, &queries) {
++                                deadline = deadline.min(tokio::time::Instant::now() + SRFLX_GRACE);
+                                 let query = queries.swap_remove(index);
+                                 query.point.forget_response(&query.tid);
+                                 if let Ok(message) = stun::parse(&packet.data)
+-- 
+2.53.0
+

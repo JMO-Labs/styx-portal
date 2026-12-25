@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Wed, 23 Dec 2026 03:29:06 -0500
+Subject: [PATCH] fix(ws): open a page that takes a display over at its own
+ rate
+
+A page that claims a running display kept the rate the page before it had reached: 50 Mbit/s
+into a 10 Mbit/s path put its picture nine seconds behind. It now opens as a fresh display does,
+at the rate it remembers or the default start, and climbs.
+---
+ crates/selkies/src/ws/handler.rs      |  1 +
+ crates/selkies/src/ws/server.rs       | 24 ++++++++++++++++
+ crates/selkies/src/ws/server_tests.rs | 40 +++++++++++++++++++++++++++
+ 3 files changed, 65 insertions(+)
+
+diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
+index 782d908e..f68340af 100644
+--- a/crates/selkies/src/ws/handler.rs
++++ b/crates/selkies/src/ws/handler.rs
+@@ -1281,6 +1281,7 @@ impl Connection {
+                 if let Some(link) = service.link(display_id) {
+                     link.lock().forget_path();
+                 }
++                service.reopen_rate(display_id, parsed.cc_start_kbps.as_ref());
+                 service.seed_floor(&self.client);
+             }
+             self.client
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index 00eb8d60..ac8c281b 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -1425,6 +1425,30 @@ impl WsService {
+         }
+     }
+ 
++    /// Bring a steered display's running capture down to the rate a page new to it opens at
++    /// (`steer::start_kbps`): the rate in force is one the page before it had a path for, and a
++    /// slower path would queue seconds of it before the first steer tick. Never raised, which the
++    /// climb does.
++    pub(crate) fn reopen_rate(&self, display_id: &str, remembered: Option<&serde_json::Value>) {
++        let known = self.st.lock().displays.get(display_id).cloned();
++        let (Some(d), Some(link)) = (known, self.link(display_id)) else {
++            return;
++        };
++        let (lo, hi) = settings().video_bitrate();
++        let seeded = crate::ws::steer::start_kbps(remembered, lo.as_f64(), hi.as_f64());
++        if !self.steers(display_id, &d) || seeded >= self.held_kbps(display_id, &d) {
++            return;
++        }
++        link.lock().link_kbps = Some(seeded);
++        let kbps = kbps_i32(seeded);
++        if let Some(capture) = self.capture_of(display_id)
++            && capture.update_video_bitrate(kbps).is_ok()
++        {
++            self.track_capture(display_id, |cs| cs.video_bitrate_kbps = kbps);
++        }
++        info!(target: "ws", "Congestion control[{display_id}]: a new page opens at {seeded:.0} kbps");
++    }
++
+     /// `_rc`: structural like the `SETTINGS` path (the encoder session must be rebuilt), honoring
+     /// the server's `enable_rate_control` lock and a stopped display's start gating.
+     pub async fn handle_opcode_rate_control(&self, mode: &str, display_id: &str) {
+diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
+index 7158117d..aa7639a4 100644
+--- a/crates/selkies/src/ws/server_tests.rs
++++ b/crates/selkies/src/ws/server_tests.rs
+@@ -1747,6 +1747,46 @@ async fn a_page_back_within_the_grace_claims_the_display_warm() {
+     );
+ }
+ 
++/// A page that takes a running display over opens at the default start, whatever rate the page
++/// before it had reached, and the encoder is there before the key frame it opens on; one that
++/// remembers its own rate opens at that, and neither raises the rate in force.
++#[tokio::test]
++async fn a_page_taking_over_opens_at_its_own_rate() {
++    use crate::ws::steer::START_KBPS;
++    let rig = Rig::new();
++    let _owner = rig.owner("a").await;
++    settle().await;
++    if !crate::settings::settings().congestion_control().on {
++        return;
++    }
++    let capture = rig.primary_capture();
++    let link = rig.service.link(PRIMARY_DISPLAY).unwrap();
++    for (held, remembered, want) in [
++        (7_500.0, "", START_KBPS),
++        (7_500.0, r#","ccStartKbps":6000"#, 6_000.0),
++        (2_000.0, "", 2_000.0),
++    ] {
++        link.lock().link_kbps = Some(held);
++        capture.calls.lock().clear();
++        let mut next = rig.controller().await;
++        next.say(&format!(r#"SETTINGS,{{"tabId":"a","initialClientWidth":1280,"initialClientHeight":720,"encoder":"h264enc"{remembered}}}"#)).await;
++        settle().await;
++        assert_eq!(link.lock().link_kbps, Some(want), "held {held}");
++        let calls = capture.calls.lock().clone();
++        let rate = format!("bitrate {want}");
++        assert!(
++            calls
++                .iter()
++                .all(|c| !c.starts_with("bitrate") || *c == rate),
++            "{calls:?}"
++        );
++        if want < held {
++            let at = |call: &str| calls.iter().position(|c| c == call);
++            assert!(at(&rate).is_some_and(|r| Some(r) < at("idr")), "{calls:?}");
++        }
++    }
++}
++
+ #[tokio::test]
+ async fn an_owner_gone_for_good_promotes_the_page_beside_it() {
+     let rig = Rig::new();
+-- 
+2.53.0
+

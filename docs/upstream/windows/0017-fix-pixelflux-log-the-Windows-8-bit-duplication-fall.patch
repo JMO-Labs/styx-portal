@@ -1,4 +1,4 @@
-From 6a9f5406d6d62ce4b5293c423a618a73b7130be4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 19 Dec 2026 16:52:26 -0500
 Subject: [PATCH] fix(pixelflux): log the Windows 8-bit duplication fallback
@@ -16,7 +16,7 @@ Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
  1 file changed, 5 insertions(+), 2 deletions(-)
 
 diff --git a/crates/pixelflux/src/windows/dda.rs b/crates/pixelflux/src/windows/dda.rs
-index 7bd1224..c9607c9 100644
+index 7bd12249..c9607c9e 100644
 --- a/crates/pixelflux/src/windows/dda.rs
 +++ b/crates/pixelflux/src/windows/dda.rs
 @@ -106,8 +106,11 @@ impl Dda {

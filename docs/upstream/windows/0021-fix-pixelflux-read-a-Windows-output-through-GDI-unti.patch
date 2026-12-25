@@ -1,4 +1,4 @@
-From 75a07d6923ebdd553f5fe703c63baa29ad697d75 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Sun, 20 Dec 2026 05:49:47 -0500
 Subject: [PATCH] fix(pixelflux): read a Windows output through GDI until its
@@ -16,7 +16,7 @@ is made and every half second after that.
  1 file changed, 124 insertions(+), 1 deletion(-)
 
 diff --git a/crates/pixelflux/src/windows/dda.rs b/crates/pixelflux/src/windows/dda.rs
-index 9192e8e..7d1de1a 100644
+index 9192e8ec..7d1de1a5 100644
 --- a/crates/pixelflux/src/windows/dda.rs
 +++ b/crates/pixelflux/src/windows/dda.rs
 @@ -69,6 +69,13 @@ pub(super) struct Dda {

@@ -1,0 +1,266 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Thu, 24 Dec 2026 01:54:20 -0500
+Subject: [PATCH] fix(webrtc): restore the rate a stall cut without waiting out
+ seconds
+
+The target a stall cut returns after two ticks in a row that read a
+clear path, a second apart each, behind the one that still counts the
+stall's losses: a dropout of 0.2 s held the picture at the lowest rate
+for two to three seconds. While such a restore is due, the tick now runs
+as soon as the feedback on a clear path fills one, 250 ms apart at the
+least. The restore still takes both clean ticks.
+---
+ crates/selkies/src/webrtc/engine.rs   | 10 +++---
+ crates/selkies/src/webrtc/peer.rs     | 26 +++++++++++----
+ crates/selkies/src/webrtc/tunables.rs | 46 +++++++++++++++++++++++----
+ crates/selkies/src/ws/steer.rs        | 22 +++++++++++++
+ 4 files changed, 87 insertions(+), 17 deletions(-)
+
+diff --git a/crates/selkies/src/webrtc/engine.rs b/crates/selkies/src/webrtc/engine.rs
+index 6515e9ee..832f5ff4 100644
+--- a/crates/selkies/src/webrtc/engine.rs
++++ b/crates/selkies/src/webrtc/engine.rs
+@@ -76,8 +76,8 @@ use crate::stats::stats_request;
+ use crate::webrtc::bridge::{BridgeHooks, PipelineBridge};
+ use crate::webrtc::channel::{ChannelTx, MessageRefused, message_text};
+ use crate::webrtc::peer::{
+-    AudioSample, ChannelKind, Peer, PeerError, PeerEvents, PeerSpec, PeerState, PeerTick, Settled,
+-    Uplink,
++    AudioSample, ChannelKind, Peer, PeerError, PeerEvents, PeerSpec, PeerState, PeerTick,
++    QueueReading, Settled, Uplink,
+ };
+ use crate::webrtc::relay::{MediaRelay, RelaySource};
+ use crate::webrtc::uplink::{MicState, WebcamState};
+@@ -2067,7 +2067,7 @@ impl RtcEngine {
+     }
+ 
+     /// Each peer's display, its path queue in s, and what its path delivered while it stood.
+-    pub async fn peer_queues(&self) -> Vec<(String, String, f64, Option<f64>)> {
++    pub async fn peer_queues(&self) -> Vec<(String, String, QueueReading)> {
+         let peers: Vec<(String, String, Peer)> = self
+             .peers
+             .lock()
+@@ -2076,8 +2076,8 @@ impl RtcEngine {
+             .collect();
+         let mut out = Vec::with_capacity(peers.len());
+         for (id, display, peer) in peers {
+-            if let Some((queue_s, delivered)) = peer.queue_probe().await {
+-                out.push((id, display, queue_s, delivered));
++            if let Some(reading) = peer.queue_probe().await {
++                out.push((id, display, reading));
+             }
+         }
+         out
+diff --git a/crates/selkies/src/webrtc/peer.rs b/crates/selkies/src/webrtc/peer.rs
+index 249b2fe2..efabceae 100644
+--- a/crates/selkies/src/webrtc/peer.rs
++++ b/crates/selkies/src/webrtc/peer.rs
+@@ -38,7 +38,7 @@ use selkies_rtc::rtp::pacer::PacerEvent;
+ use selkies_rtc::rtp::receiver::ReceivedFrame;
+ use selkies_rtc::rtp::sender::SenderTransport;
+ use selkies_rtc::rtp::transport::SinkError;
+-use selkies_rtc::rtp::twcc::{TWCC_QUEUE_MS, Window};
++use selkies_rtc::rtp::twcc::{TWCC_QUEUE_MS, TWCC_STAND_FEEDBACKS, Window};
+ use selkies_rtc::rtp::{
+     CodecParameters, EncodedFrame, HeaderExtensionParameters, HeaderExtensionsMap, Kind,
+     PacedTransport, PacketSink, RtcpPacket, RtpPacket, RtpReceiver, RtpRouter, RtpSender,
+@@ -194,13 +194,24 @@ enum Command {
+     RequestUplinkKeyframe,
+     Tick(oneshot::Sender<PeerTick>),
+     /// The path queue the newest feedback found, in s, and what the path delivered while it stood.
+-    QueueProbe(oneshot::Sender<(f64, Option<f64>)>),
++    QueueProbe(oneshot::Sender<QueueReading>),
+     Rtt(oneshot::Sender<Option<f64>>),
+     Pace(oneshot::Sender<Option<u64>>),
+     Burst(oneshot::Sender<Option<f64>>),
+     Close,
+ }
+ 
++/// A peer's path between two congestion ticks.
++#[derive(Clone, Copy, Debug)]
++pub struct QueueReading {
++    /// The queue the newest feedback found, in s.
++    pub queue_s: f64,
++    /// The rate the path delivered while it stood.
++    pub delivered_bps: Option<f64>,
++    /// Whether a tick now would have feedback enough to read a queue from.
++    pub measured: bool,
++}
++
+ /// An audio frame on the display's 48 kHz clock, sharing the capture's buffer.
+ #[derive(Clone, Debug)]
+ pub struct AudioSample {
+@@ -788,9 +799,8 @@ impl Peer {
+         answer.await.ok()
+     }
+ 
+-    /// The path queue the newest feedback found, in s, and the rate the path delivered while
+-    /// it stood.
+-    pub async fn queue_probe(&self) -> Option<(f64, Option<f64>)> {
++    /// What the feedback since the last tick reads of the path.
++    pub async fn queue_probe(&self) -> Option<QueueReading> {
+         let (reply, answer) = oneshot::channel();
+         self.commands.send(Command::QueueProbe(reply)).ok()?;
+         answer.await.ok()
+@@ -1153,7 +1163,11 @@ impl Media {
+             }
+             Command::QueueProbe(reply) => {
+                 let twcc = self.paced.twcc_state();
+-                let _ = reply.send((twcc.feedback_queue_s(), twcc.queued_delivery_bps()));
++                let _ = reply.send(QueueReading {
++                    queue_s: twcc.feedback_queue_s(),
++                    delivered_bps: twcc.queued_delivery_bps(),
++                    measured: twcc.window().feedback_mins.len() >= TWCC_STAND_FEEDBACKS,
++                });
+             }
+             Command::Rtt(reply) => {
+                 let _ = reply.send(self.video.rtt());
+diff --git a/crates/selkies/src/webrtc/tunables.rs b/crates/selkies/src/webrtc/tunables.rs
+index fbe45138..7927df46 100644
+--- a/crates/selkies/src/webrtc/tunables.rs
++++ b/crates/selkies/src/webrtc/tunables.rs
+@@ -23,7 +23,7 @@ use serde_json::{Value as Json, json};
+ 
+ use crate::audio::red_step;
+ use crate::settings::{effective_cpu_encode_threading, settings, settings_mut};
+-use crate::webrtc::peer::{Peer, PeerTick};
++use crate::webrtc::peer::{Peer, PeerTick, QueueReading};
+ use crate::webrtc::service::{State, WebRtcService, bitrate_range};
+ use crate::ws::state::{DisplayState, display_settings, json_f64};
+ use crate::ws::steer::{
+@@ -53,6 +53,10 @@ const EARLY_QUEUE_S: f64 = 0.15;
+ /// The most an early tick's projected queue reads, in s.
+ const EARLY_QUEUE_MAX_S: f64 = 2.0;
+ 
++/// While a stall's cut waits on the clean ticks that restore the target, the least time between two:
++/// a stall of a fraction of a second otherwise holds the picture at the cut for seconds.
++const RESTORE_TICK: Duration = Duration::from_millis(250);
++
+ /// The queue an early tick acts on, in s: the one its probe read, `queue_s`, is a queue-depth old,
+ /// and meanwhile the stream went on at the target, `target_kbps`, the queue growing by what that sent
+ /// past the path's delivery, `delivered_bps`, for as long (at most `EARLY_QUEUE_MAX_S`).
+@@ -974,6 +978,8 @@ impl WebRtcService {
+     /// past the feedback's lag (`early_queue_s`). While a peer's path delay stands raised by
+     /// another flow's queue, and after it until the stream carries again what it did before, the
+     /// steer holds no wall (`CongestionSteer::share_path`).
++    /// While a stall's cut waits to be restored, ticks
++    /// follow each other as soon as the feedback on a clear path fills one (`RESTORE_TICK`).
+     ///
+     /// The ceiling is the user-selected bitrate in CBR and, in CRF, the rate the display's
+     /// largest frame asks for (`ws::steer::peak_ceiling_kbps`) within the configured range's high end
+@@ -998,10 +1004,20 @@ impl WebRtcService {
+                     None
+                 }
+                 _ = probe.tick() => {
+-                    if early_spent || ticked.elapsed() < 2 * QUEUE_PROBE {
++                    if ticked.elapsed() < 2 * QUEUE_PROBE {
++                        continue;
++                    }
++                    let queues = self.engine.peer_queues().await;
++                    if ticked.elapsed() >= RESTORE_TICK && self.restore_readable(&queues) {
++                        self.congestion_tick(pacer_on, lo, hi, None).await;
++                        interval.reset();
++                        ticked = tokio::time::Instant::now();
+                         continue;
+                     }
+-                    let crossed = self.queues_crossed().await;
++                    if early_spent {
++                        continue;
++                    }
++                    let crossed = self.queues_crossed(queues);
+                     if crossed.is_empty() {
+                         continue;
+                     }
+@@ -1023,20 +1039,24 @@ impl WebRtcService {
+     /// The peers whose path shows a queue of `EARLY_QUEUE_S` or more, with the queue and the
+     /// rate the path delivered while it stood, where their display's steer is not holding a
+     /// backoff already.
+-    async fn queues_crossed(&self) -> HashMap<String, (f64, f64)> {
++    fn queues_crossed(
++        &self,
++        queues: Vec<(String, String, QueueReading)>,
++    ) -> HashMap<String, (f64, f64)> {
+         let now = clock::monotonic();
+         let mut crossed = HashMap::new();
+         let cc_on = self.policy.lock().congestion_control;
+         if !cc_on {
+             return crossed;
+         }
+-        for (peer_id, display, queue_s, delivered) in self.engine.peer_queues().await {
++        for (peer_id, display, reading) in queues {
+             if !self.steers(&display, cc_on) {
+                 continue;
+             }
+-            let Some(delivered) = delivered.filter(|d| *d > 0.0) else {
++            let Some(delivered) = reading.delivered_bps.filter(|d| *d > 0.0) else {
+                 continue;
+             };
++            let queue_s = reading.queue_s;
+             let (holding, lifting) = self
+                 .st
+                 .lock()
+@@ -1063,6 +1083,20 @@ impl WebRtcService {
+         crossed
+     }
+ 
++    /// Whether a display whose target a stall cut has a clear path to read: every peer of it with
++    /// feedback enough for a tick, and no queue standing.
++    fn restore_readable(&self, queues: &[(String, String, QueueReading)]) -> bool {
++        let now = clock::monotonic();
++        let st = self.st.lock();
++        st.congestion.iter().any(|(display, steer)| {
++            steer.restore_due(now) && {
++                let mut of = queues.iter().filter(|(_, d, _)| d == display).peekable();
++                of.peek().is_some()
++                    && of.all(|(.., r)| r.measured && r.queue_s * 1000.0 <= TWCC_QUEUE_MS)
++            }
++        })
++    }
++
+     /// One tick of the steer; `early` names the peers whose queue ran it ahead of its second,
+     /// with what their probe read (`queues_crossed`).
+     async fn congestion_tick(
+diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
+index 2ee72675..599f2f00 100644
+--- a/crates/selkies/src/ws/steer.rs
++++ b/crates/selkies/src/ws/steer.rs
+@@ -615,6 +615,11 @@ impl CongestionSteer {
+     }
+ 
+     /// The target a standing queue of `queue_s` backs off to, with the drain it plans.
++    /// Whether a stall cut the target and clean ticks alone now stand before its restore.
++    pub fn restore_due(&self, now: f64) -> bool {
++        self.restore_kbps.is_some() && now >= self.restore_after
++    }
++
+     /// Whether a backoff's hold (its drain and settling) is still in force.
+     pub fn holding(&self, now: f64) -> bool {
+         now < self.hold_until
+@@ -3343,6 +3348,23 @@ pub(crate) mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_restore_is_due_from_the_stall_until_it_comes() {
++        let mut steer = carried(6000.0, 5_400_000.0);
++        assert!(!steer.restore_due(0.0));
++        let cut = at(
++            &mut steer,
++            [6000.0, CEILING, 500_000.0, 0.0, 0.0],
++            Some(1.5),
++            Some(5_400_000.0),
++            false,
++        );
++        assert!(cut < 1000.0 && steer.restore_due(0.0));
++        let back = until_restored(&mut steer, cut, &[0.4, 0.8], 500_000.0);
++        assert_eq!(back, 6000.0, "two clean ticks, however close");
++        assert!(!steer.restore_due(0.8));
++    }
++
+     #[test]
+     fn a_slower_path_restores_nothing() {
+         let mut steer = CongestionSteer::default();
+-- 
+2.53.0
+
