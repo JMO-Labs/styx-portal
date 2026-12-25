@@ -319,3 +319,20 @@ async fn stop_frees_port() {
     g.handle.stop().await;
     tokio::net::TcpListener::bind(addr).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_write_from_another_site_never_reaches_the_engine() {
+    let (_e, g) = gw().await;
+    let own = g.url("/");
+    for (origin, want) in [("https://evil.example", 403), (own.as_str(), 200)] {
+        let r = client()
+            .post(g.url("/api/switch"))
+            .basic_auth(USER, Some(PASS))
+            .header("origin", origin)
+            .json(&json!({"mode": "webrtc"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), want, "{origin}");
+    }
+}
