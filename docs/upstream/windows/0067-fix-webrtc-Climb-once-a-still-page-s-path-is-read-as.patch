@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seungmin Kim <8457324+ehfd@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:15:28 +0900
+Subject: [PATCH] fix(webrtc): Climb once a still page's path is read as wide
+
+A still page's target could stand for 5 to 24 s on a path that was back.
+Such a page sends nothing, so its target climbs on padding alone, and a
+probe that met a queue on the narrow path has the next one wait 15 s or
+more. The trains that read the path as widened did not end that wait.
+They do now, as they do over WebSockets.
+
+A page of text at 1080p under 8 Mbit/s, on a path cut to 1 Mbit/s and
+back, 24 runs a side: the page was sharp 9.0 s after the path came back,
+not 12.5, and the target back at its ceiling in 10.6 s at the most, not
+20.5. Under 40 Mbit/s on a path cut from 100 to 20 nothing changed.
+
+(cherry picked from commit db6bd0cc7bfd9bc88b5ddd8cbd2616bfe6fe5067)
+---
+ crates/selkies/src/webrtc/tunables.rs | 103 +++++++++++++++++++-------
+ 1 file changed, 77 insertions(+), 26 deletions(-)
+
+diff --git a/crates/selkies/src/webrtc/tunables.rs b/crates/selkies/src/webrtc/tunables.rs
+index fb386041..dec61b8e 100644
+--- a/crates/selkies/src/webrtc/tunables.rs
++++ b/crates/selkies/src/webrtc/tunables.rs
+@@ -27,9 +27,9 @@ use crate::webrtc::peer::{Peer, PeerTick, QueueReading};
+ use crate::webrtc::service::{State, WebRtcService, bitrate_range};
+ use crate::ws::state::{DisplayState, display_settings, json_f64};
+ use crate::ws::steer::{
+-    CongestionSteer, LinkAllowance, LinkProbeTick, SteerTick, peak_ceiling_kbps,
++    CongestionSteer, LinkAllowance, LinkProbeTick, PathProbe, SteerTick, peak_ceiling_kbps,
+ };
+-use crate::ws::trains::{TrainRun, TrainTick};
++use crate::ws::trains::{PathTrains, TrainRun, TrainTick};
+ 
+ /// The least and the most bytes of a train of padding (`ws::trains`): two packets, and what a
+ /// bottleneck's buffer of 64 kB takes with a third of it left for the packets beside them. The
+@@ -1606,22 +1606,19 @@ impl WebRtcService {
+         let pad = probe.rate_bps(target, ceiling, content_bps, Some(queue_s), held, now);
+         let asked = st.congestion.get_mut(display).map(|steer| {
+             let trains = st.path_trains.entry(display.to_string()).or_default();
+-            let (run, read) = trains.tick(
+-                steer,
+-                TrainTick {
+-                    target_kbps: target,
+-                    ceiling_kbps: ceiling,
+-                    content_bps,
+-                    queue_s,
+-                    padded: pad > 0.0,
+-                    back_s: 0.0,
+-                    arrivals: true,
+-                    least: TRAIN_LEAST,
+-                    most: TRAIN_MOST,
+-                    now,
+-                },
+-            );
+-            (run, read == Some(true))
++            let tick = TrainTick {
++                target_kbps: target,
++                ceiling_kbps: ceiling,
++                content_bps,
++                queue_s,
++                padded: pad > 0.0,
++                back_s: 0.0,
++                arrivals: true,
++                least: TRAIN_LEAST,
++                most: TRAIN_MOST,
++                now,
++            };
++            ask_trains(steer, trains, probe, tick)
+         });
+         let (train, widened) = asked.unwrap_or_default();
+         (pad, train, widened)
+@@ -1723,6 +1720,24 @@ impl WebRtcService {
+     }
+ }
+ 
++/// The run of trains that asks a path whether it widened, and whether the last one read soundly
++/// that it did. The wait of a probe that met a queue (`PathProbe`) ends with that reading: a still
++/// screen's target climbs on padding alone, and stood for up to 24 s on a path that was back.
++fn ask_trains(
++    steer: &mut CongestionSteer,
++    trains: &mut PathTrains,
++    probe: &mut PathProbe,
++    tick: TrainTick,
++) -> (Option<TrainRun>, bool) {
++    let now = tick.now;
++    let (run, read) = trains.tick(steer, tick);
++    let widened = read == Some(true);
++    if widened {
++        probe.carried(now);
++    }
++    (run, widened)
++}
++
+ /// Whether `steer`, having set `target` (kbps), holds a still screen's padding back: while it
+ /// holds its target, and while it holds the padding at a fresh capacity
+ /// (`CongestionSteer::holds_padding`).
+@@ -1905,8 +1920,8 @@ mod shed_tests {
+ #[cfg(test)]
+ mod still_page_tests {
+     use super::*;
+-    use crate::ws::steer::{PathProbe, SteerTick};
+-    use crate::ws::trains::{PathTrains, TrainStep};
++    use crate::ws::steer::SteerTick;
++    use crate::ws::trains::TrainStep;
+     use selkies_rtc::rtp::pacer::{Class, Pacer, Verdict};
+ 
+     const CEILING: f64 = 40_000.0;
+@@ -1986,21 +2001,36 @@ mod still_page_tests {
+             let carried = sent.min(path * 1000.0);
+             let probed = self.padding > 0.0;
+             self.steer(carried, 1.0 - carried / sent, sent, probed);
++            self.ask(path, 250_000.0);
++            self.most = self.most.max(self.target);
++            self.padded_past = self.padded_past.max(sent - path * 1000.0);
++        }
++
++        /// One tick of a page that sends nothing: with no feedback the steer reads none.
++        fn idle(&mut self, path: f64) {
++            self.now += 1.0;
++            self.ask(path, 0.0);
++        }
++
++        /// The padding and the trains that ask a path of `path` kbps beside `content_bps`.
++        fn ask(&mut self, path: f64, content_bps: f64) {
+             let held = probe_held(&self.steer, self.target, self.now);
+             self.padding = self.probe.rate_bps(
+                 self.target,
+                 CEILING,
+-                Some(250_000.0),
++                Some(content_bps),
+                 Some(0.0),
+                 held,
+                 self.now,
+             );
+-            let (run, read) = self.trains.tick(
++            let (run, widened) = ask_trains(
+                 &mut self.steer,
++                &mut self.trains,
++                &mut self.probe,
+                 TrainTick {
+                     target_kbps: self.target,
+                     ceiling_kbps: CEILING,
+-                    content_bps: Some(250_000.0),
++                    content_bps: Some(content_bps),
+                     queue_s: 0.0,
+                     padded: self.padding > 0.0,
+                     back_s: 0.0,
+@@ -2010,7 +2040,7 @@ mod still_page_tests {
+                     now: self.now,
+                 },
+             );
+-            if read == Some(true) {
++            if widened {
+                 let step = self.steer.step_to_reading(self.target, CEILING);
+                 self.set(step.round());
+             }
+@@ -2022,8 +2052,6 @@ mod still_page_tests {
+                     }
+                 };
+             }
+-            self.most = self.most.max(self.target);
+-            self.padded_past = self.padded_past.max(sent - path * 1000.0);
+         }
+ 
+         /// The largest key frame of such a page and two seconds of its cleanup at the target,
+@@ -2088,6 +2116,29 @@ mod still_page_tests {
+         }
+     }
+ 
++    /// A page that sends nothing climbs by its padding alone, and a probe that met a queue on the
++    /// narrow path has the next one wait. A path the trains read as back ends the wait.
++    #[test]
++    fn a_probe_waits_no_longer_on_a_path_that_widened() {
++        for narrow in 1..10 {
++            let mut page = Page::cut();
++            for _ in 0..30 {
++                page.tick(NARROW);
++            }
++            page.target = 1_000.0;
++            page.probe.ended(page.now);
++            for _ in 0..narrow {
++                page.idle(1_000.0);
++                assert_eq!(page.padding, 0.0, "it waits");
++            }
++            let took = (1..60).find(|_| {
++                page.idle(100_000.0);
++                page.padding > 0.0
++            });
++            assert!(took.is_some_and(|s| s <= 4), "{took:?} s after {narrow}");
++        }
++    }
++
+     /// A key frame a page asks for at any time, and the cleanup behind it, overflow neither the
+     /// pacer nor the path: either would ask for the next one, and blur the page each time.
+     #[test]
+-- 
+2.53.0
+

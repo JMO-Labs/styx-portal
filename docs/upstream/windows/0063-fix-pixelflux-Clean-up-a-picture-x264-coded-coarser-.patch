@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Seungmin Kim <8457324+ehfd@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 09:28:15 +0900
+Subject: [PATCH] fix(pixelflux): Clean up a picture x264 coded coarser before
+ it stopped
+
+A page could stand short of its sharpest once it held still. A region is
+held as moving for 20 frames after it stops, and x264's rate control
+comes to the paint-over quantizer within those, on frames that code what
+the rate has room for and skip the rest. The last frame's quantizer was
+read as the picture's, so no cleanup ran. A word typed into a page while
+its cleanup ran ended that cleanup for good in the same way.
+
+A region now remembers that a frame since its last finished cleanup was
+coded coarser than the paint-over quality, and is owed one.
+
+1080p text at 40 Mbit/s after noise, x264 as patched: 38.9 dB where the
+picture stopped, 42.5 with the cleanup, which is what a page that got
+one ends at. At 20 and 8 Mbit/s nothing changes. libvpx's VP9 ends at
+42.2 dB either way, so its rule is left alone.
+
+(cherry picked from commit 46b48814c3e3ed505bc98d4f5958737c520bae4a)
+---
+ crates/pixelflux/src/encoders/software.rs | 17 ++++++--
+ crates/pixelflux/src/pipeline.rs          | 52 +++++++++++++++++++++++
+ 2 files changed, 65 insertions(+), 4 deletions(-)
+
+diff --git a/crates/pixelflux/src/encoders/software.rs b/crates/pixelflux/src/encoders/software.rs
+index e0d48f9b..dca7ea57 100644
+--- a/crates/pixelflux/src/encoders/software.rs
++++ b/crates/pixelflux/src/encoders/software.rs
+@@ -1479,6 +1479,10 @@ pub struct StripeState {
+     pub burst_held: bool,
+     pub clean_quality: bool,
+     pub rc_bytes: usize,
++    /// Whether a frame since the last cleanup that converged was coded coarser than the paint-over
++    /// quality: a frame after it at a finer quantizer codes only what the rate control has room for
++    /// and skips the rest, so its quantizer is not the picture's.
++    pub left_coarse: bool,
+     pub rc_debt: f64,
+     pub idle_frames: u32,
+     pub over_frames: u32,
+@@ -2082,6 +2086,9 @@ pub fn encode_cpu_from(
+     } else {
+         settings.video_paintover_crf.max(0)
+     };
++    // x264's rate control reaches the paint-over quantizer within frames of motion ending, on frames
++    // that skip most of the picture: a picture coded coarser before them is owed its cleanup.
++    let cleanup_owed = |st: &StripeState| converges && settings.cleans_up() && st.left_coarse;
+     let paint_over_armed = |st: &StripeState| {
+         if !codec.is_video() {
+             return settings.use_paint_over_quality
+@@ -2133,7 +2140,7 @@ pub fn encode_cpu_from(
+                     st,
+                     trigger_frames,
+                     start_frames,
+-                    paint_over_armed(st),
++                    paint_over_armed(st) || cleanup_owed(st),
+                     false,
+                 )
+                 && !refresh_due(st)
+@@ -2161,7 +2168,7 @@ pub fn encode_cpu_from(
+         };
+         if quiescent {
+             for st in stripes.iter_mut() {
+-                let armed = paint_over_armed(st);
++                let armed = paint_over_armed(st) || cleanup_owed(st);
+                 crate::pipeline::cleanup_due(
+                     st,
+                     trigger_frames,
+@@ -2256,7 +2263,7 @@ pub fn encode_cpu_from(
+                 st,
+                 trigger_frames,
+                 start_frames,
+-                paint_over_armed(st),
++                paint_over_armed(st) || cleanup_owed(st),
+                 false,
+             ) {
+                 return true;
+@@ -2301,7 +2308,7 @@ pub fn encode_cpu_from(
+             stripe_state,
+             trigger_frames,
+             start_frames,
+-            armed,
++            armed || cleanup_owed(stripe_state),
+             cleanup_allowed[i],
+             false,
+             if is_dirty {
+@@ -2403,6 +2410,7 @@ pub fn encode_cpu_from(
+             };
+             if stripe_state.fine_frames >= trigger_frames {
+                 stripe_state.ledger.cleaned();
++                stripe_state.left_coarse = false;
+             }
+             if stripe_state.fine_frames >= trigger_frames
+                 || f64::from(stripe_state.idle_frames) >= crate::pipeline::EMPTY_S * target_fps
+@@ -2818,6 +2826,7 @@ pub fn encode_cpu_from(
+                         if hold.is_none() || !video_cbr {
+                             stripe_state.rc_bytes = stripe_state.packet_buf.len();
+                         }
++                        stripe_state.left_coarse |= enc.last_qp().is_some_and(|q| q > video_po_crf.max(0) as u32);
+                         let capped = enc.coded_capped();
+                         stripe_state.ledger.coded(capped, force_idr);
+                         if let Some((now, _, _, _)) = refresh.as_ref().filter(|_| !capped) {
+diff --git a/crates/pixelflux/src/pipeline.rs b/crates/pixelflux/src/pipeline.rs
+index fb9ed88d..f843f330 100644
+--- a/crates/pixelflux/src/pipeline.rs
++++ b/crates/pixelflux/src/pipeline.rs
+@@ -6061,6 +6061,58 @@ mod tests {
+         );
+     }
+ 
++    /// x264's rate control reaches the paint-over quantizer within frames of motion ending, on frames
++    /// that code what the rate has room for and skip the rest. A region held dirty that long after
++    /// it moved is still owed its cleanup: 1080p text at 40 Mbit/s stood at 40 dB without it.
++    #[cfg(feature = "gpl")]
++    #[test]
++    fn a_fine_last_frame_does_not_settle_a_picture_coded_coarser() {
++        let paint = 18;
++        let mut p = X11Pipeline::new(CaptureSettings {
++            width: 640,
++            height: 384,
++            codec: Codec::H264,
++            use_cpu: true,
++            video_cbr_mode: true,
++            video_bitrate_kbps: 8000,
++            video_paintover_crf: paint,
++            paint_over_trigger_frames: 15,
++            use_paint_over_quality: true,
++            damage_block_threshold: 10,
++            damage_block_duration: 20,
++            target_fps: 60.0,
++            ..Default::default()
++        });
++        // `scattered`, since a page of `noise` is skipped whole after its first frame, and x264 as
++        // patched then rests its quantizer coarser than the paint-over one.
++        for i in 0..12u8 {
++            p.process(&scattered(i), 640 * 4);
++        }
++        let mut still = scattered(42);
++        for (i, p) in still.chunks_mut(4).enumerate() {
++            if !(i / 640 / 8).is_multiple_of(3) {
++                p.fill(200);
++            }
++        }
++        let mut held = None;
++        let mut after = 0;
++        for _ in 0..400 {
++            let coded = !p.process(&still, 640 * 4).is_empty();
++            let st = &p.stripes[0];
++            if st.in_damage_block {
++                held = st.h264_encoder.as_ref().unwrap().last_qp();
++            } else {
++                after += u32::from(coded);
++            }
++        }
++        assert!(
++            held.is_some_and(|q| q <= paint as u32),
++            "{held:?} as the hold ends"
++        );
++        assert!(after > 15, "{after} frames of cleanup");
++        assert!(!p.stripes[0].left_coarse, "and it converged");
++    }
++
+     /// The probes (`X11Pipeline::hold`) of a Turbo session's first still frame coded at a
+     /// cleanup's quality, as a key frame where `key`, and of the same frame in a second session
+     /// where the screen moves on it.
+-- 
+2.53.0
+
