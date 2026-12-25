@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Fri, 25 Dec 2026 02:31:34 -0500
+Subject: [PATCH] fix(windows): Check Origin on the virtual display route and
+ keep viewers to shared screens
+
+A page of another site could change the virtual displays with the login a
+browser replays: the route now takes the Origin check its siblings have.
+
+A viewer names its own display, and Windows resolved any name to a monitor, so
+a viewer could open one no controller shared. It joins only a screen a
+controller opened, as on Linux.
+
+The tokens file was read again only when its creation time or length moved, so
+a token replaced in place by one as long kept working. Its last write counts.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/selkies/src/display/win32_display.rs | 60 ---------------------
+ crates/selkies/src/http/auth.rs             |  1 +
+ crates/selkies/src/http/route_tests.rs      |  9 ++++
+ crates/selkies/src/http/tokens.rs           | 20 +++----
+ crates/selkies/src/ws/server.rs             | 13 ++---
+ 5 files changed, 23 insertions(+), 80 deletions(-)
+
+diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
+index f25a6612..2f24a57a 100644
+--- a/crates/selkies/src/display/win32_display.rs
++++ b/crates/selkies/src/display/win32_display.rs
+@@ -641,26 +641,6 @@ pub fn desktop_size(fallback: (i32, i32)) -> (i32, i32) {
+     (max_x - min_x, max_y - min_y)
+ }
+ 
+-/// The Windows monitor a layout key names: a logical display id (`primary`, `display2`, ...)
+-/// or a Win32 device name, in the primary-first order [`outputs`] enumerates.
+-fn layout_monitor<'a>(outputs: &'a [Output], key: &str) -> Option<&'a Output> {
+-    outputs
+-        .iter()
+-        .find(|output| output.name.eq_ignore_ascii_case(key))
+-        .or_else(|| {
+-            let index = usize::try_from(super::windows_monitor_index(key)).unwrap_or(usize::MAX);
+-            outputs.get(index)
+-        })
+-}
+-
+-/// The rectangle a display id names as Windows currently realizes it. Primary and secondary
+-/// ids resolve in the same primary-first order [`outputs`] uses.
+-pub fn output_layout(display_id: &str) -> Option<Layout> {
+-    let outputs = outputs();
+-    let output = layout_monitor(&outputs, display_id)?;
+-    Some(Layout::new(output.x, output.y, output.width, output.height))
+-}
+-
+ /// Apply `layouts` as Win32 display modes and positions on compatible dynamic outputs.
+ /// Each layout's key is a display name; its rectangle is `(x, y, w, h)` in desktop coordinates.
+ /// Physical outputs are excluded, including when a logical key falls back to the first output.
+@@ -908,46 +888,6 @@ mod tests {
+         assert!(!layout_realized(&output, 1280, 800, 1440, 120));
+     }
+ 
+-    /// Logical layout ids and raw Win32 names resolve to the same primary-first monitors.
+-    #[test]
+-    fn layout_keys_resolve_to_primary_first_windows_monitors() {
+-        let outputs = vec![
+-            Output {
+-                name: "\\\\.\\DISPLAY1".into(),
+-                adapter: "Virtual Display Driver".into(),
+-                width: 1920,
+-                height: 1080,
+-                refresh: 60.0,
+-                x: 0,
+-                y: 0,
+-                primary: true,
+-            },
+-            Output {
+-                name: "\\\\.\\DISPLAY12".into(),
+-                adapter: "Virtual Display Driver".into(),
+-                width: 1280,
+-                height: 720,
+-                refresh: 60.0,
+-                x: 1920,
+-                y: 0,
+-                primary: false,
+-            },
+-        ];
+-        assert_eq!(
+-            layout_monitor(&outputs, "primary").map(|o| o.name.as_str()),
+-            Some("\\\\.\\DISPLAY1")
+-        );
+-        assert_eq!(
+-            layout_monitor(&outputs, "display2").map(|o| o.name.as_str()),
+-            Some("\\\\.\\DISPLAY12")
+-        );
+-        assert_eq!(
+-            layout_monitor(&outputs, "\\\\.\\DISPLAY12").map(|o| o.name.as_str()),
+-            Some("\\\\.\\DISPLAY12")
+-        );
+-        assert!(layout_monitor(&outputs, "display3").is_none());
+-    }
+-
+     /// The Parsec Virtual Display adapter is a dynamic output by id or by description; a
+     /// physical adapter and other virtual ones are not.
+     #[test]
+diff --git a/crates/selkies/src/http/auth.rs b/crates/selkies/src/http/auth.rs
+index 9031c3fa..a5cdd9b3 100644
+--- a/crates/selkies/src/http/auth.rs
++++ b/crates/selkies/src/http/auth.rs
+@@ -655,6 +655,7 @@ fn authorize(state: &AppState, request: &Request, access: Access) -> Verdict {
+         || is_route("/api/session")
+         || ((method == Method::POST || method == Method::DELETE)
+             && (is_route("/api/recording")
++                || is_route("/api/displays/vdd")
+                 || route.is_some_and(|r| r.starts_with("/api/sessions/"))));
+     if secure && is_control_path && carries_master_token(headers, &config.master_token) {
+         return Verdict::Pass(Principal::operator());
+diff --git a/crates/selkies/src/http/route_tests.rs b/crates/selkies/src/http/route_tests.rs
+index 68bf6a58..7ff0cbb6 100644
+--- a/crates/selkies/src/http/route_tests.rs
++++ b/crates/selkies/src/http/route_tests.rs
+@@ -1343,6 +1343,15 @@ async fn switch_origin_cases() {
+     )
+     .await;
+     let h = b(&[("origin", "https://evil.example")]);
++    run(
++        basic_cfg(),
++        &hdrs(&h),
++        403,
++        "virtual displays: Basic auth, cross-site Origin refused",
++        "POST",
++        "/api/displays/vdd",
++    )
++    .await;
+     run(
+         basic_cfg(),
+         &hdrs(&h),
+diff --git a/crates/selkies/src/http/tokens.rs b/crates/selkies/src/http/tokens.rs
+index 9c8c36b3..98422ce1 100644
+--- a/crates/selkies/src/http/tokens.rs
++++ b/crates/selkies/src/http/tokens.rs
+@@ -375,7 +375,7 @@ pub fn read_tokens_file(path: &str) -> Option<Map<String, Json>> {
+ /// needs no POST. A POST still replaces the table until the file next changes, and a file
+ /// that cannot be used leaves the table as it was. Without a master token the file is ignored
+ /// and the watcher returns at once. A change is the file's identity moving: inode and change
+-/// time on Linux, the creation instant with a zeroed inode off Linux, so a file renamed over
++/// time on Linux, the creation and last-write instants off Linux, so a file renamed over
+ /// it (a Kubernetes secret update) reads as new however little else differs.
+ pub async fn watch_tokens_file(table: TokenTable, path: String, secure_mode: bool, poll: Duration) {
+     if !secure_mode {
+@@ -392,17 +392,13 @@ pub async fn watch_tokens_file(table: TokenTable, path: String, secure_mode: boo
+                 let current = Some((info.ino(), info.ctime(), info.ctime_nsec(), info.size()));
+                 #[cfg(not(target_os = "linux"))]
+                 let current = {
+-                    let created = info
+-                        .created()
+-                        .ok()
+-                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+-                        .unwrap_or_default();
+-                    Some((
+-                        0,
+-                        created.as_secs() as i64,
+-                        i64::from(created.subsec_nanos()),
+-                        info.len(),
+-                    ))
++                    // Written in place, a file keeps its creation time and may keep its length.
++                    let nanos = |time: std::io::Result<std::time::SystemTime>| {
++                        time.ok()
++                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
++                            .map_or(0, |t| t.as_nanos() as i64)
++                    };
++                    Some((0, nanos(info.created()), nanos(info.modified()), info.len()))
+                 };
+                 if seen != Some(current) {
+                     seen = Some(current);
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index 262d4586..3fbb88fb 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -4610,8 +4610,8 @@ impl WsService {
+     }
+ 
+     /// Start the capture a viewer's shared display needs when no controller owns it. The primary
+-    /// captures the current root geometry; a secondary takes the rectangle Windows currently
+-    /// realizes for that output, so a viewer never moves or resizes a monitor.
++    /// captures the current root geometry; a secondary keeps the rectangle its controller gave
++    /// it, so a viewer never opens, moves or resizes a monitor.
+     pub(crate) async fn ensure_viewer_capture_for(&self, display_id: &str) -> bool {
+         if self.reg.lock().running.contains(display_id) {
+             return true;
+@@ -4643,13 +4643,10 @@ impl WsService {
+             };
+             (layout, false)
+         } else {
++            // Only a screen a controller opened: a viewer names its display itself, and any other
++            // name could be a monitor nobody shared.
+             let stored = self.st.lock().layouts.get(display_id).copied();
+-            #[cfg(target_os = "windows")]
+-            let layout =
+-                stored.or_else(|| crate::display::win32_display::output_layout(display_id));
+-            #[cfg(not(target_os = "windows"))]
+-            let layout = stored;
+-            let Some(layout) = layout else {
++            let Some(layout) = stored else {
+                 warn!(target: "ws", "Viewer capture: display '{display_id}' has no realized rectangle.");
+                 return false;
+             };
+-- 
+2.53.0
+

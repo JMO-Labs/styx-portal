@@ -251,7 +251,7 @@ pub fn header_str(h: &HeaderMap, name: header::HeaderName) -> Option<&str> {
     h.get(name).and_then(|v| v.to_str().ok())
 }
 
-/// Browser-only guard shared by WebSocket upgrades and beacons.
+/// Browser-only guard shared by WebSocket upgrades and every request that is not a read.
 pub fn origin_ok(h: &HeaderMap) -> bool {
     auth::same_origin(header_str(h, header::ORIGIN), header_str(h, header::HOST))
 }
@@ -272,6 +272,11 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
             .header(header::WWW_AUTHENTICATE, "Basic realm=\"styx\"")
             .body(Body::empty())
             .unwrap();
+    }
+    // A browser replays the login on another site's request, and the engine never sees the
+    // Origin: whatever can change something is refused here.
+    if !req.method().is_safe() && !origin_ok(req.headers()) {
+        return text(403, "forbidden origin");
     }
     let (get, post) = (req.method() == Method::GET, req.method() == Method::POST);
     let path = req.uri().path().to_string();

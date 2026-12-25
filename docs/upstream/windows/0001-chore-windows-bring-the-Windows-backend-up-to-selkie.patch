@@ -1,0 +1,1503 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Fri, 25 Dec 2026 02:29:12 -0500
+Subject: [PATCH] chore(windows): bring the Windows backend up to selkies main
+ 7558bcc9
+
+---
+ .oss-scanner/threat_model.md                  |   4 +-
+ crates/pixelflux/AGENTS.md                    |   5 +-
+ crates/pixelflux/README.md                    |   2 +-
+ crates/pixelflux/src/encoders/mod.rs          |   8 +-
+ crates/pixelflux/src/encoders/software.rs     | 286 +++++++++++++++---
+ crates/pixelflux/src/lib.rs                   |  34 ++-
+ crates/pixelflux/src/pipeline.rs              |   2 +-
+ crates/pixelflux/src/wayland/frontend.rs      |   2 +
+ crates/pixelflux/src/wayland/pwcapture.rs     |  60 ++++
+ crates/selkies/src/ws/client.rs               |  73 ++++-
+ crates/selkies/src/ws/flight.rs               |  78 +++++
+ crates/selkies/src/ws/handler.rs              |  66 +++-
+ crates/selkies/src/ws/link.rs                 |   7 +
+ crates/selkies/src/ws/server.rs               |  44 +--
+ crates/selkies/src/ws/server_tests.rs         | 103 +++++++
+ crates/selkies/src/ws/uplink.rs               |   8 +
+ crates/xtask/src/suites/table.rs              |   2 +-
+ tests/e2e/encoder_support.spec.ts             |  32 +-
+ tests/tools/socket_worker_sent_probe_audit.ts |  12 +-
+ web/selkies-web-core/selkies-ws-core.ts       |  22 +-
+ 20 files changed, 756 insertions(+), 94 deletions(-)
+
+diff --git a/.oss-scanner/threat_model.md b/.oss-scanner/threat_model.md
+index 65885b37..af224a68 100644
+--- a/.oss-scanner/threat_model.md
++++ b/.oss-scanner/threat_model.md
+@@ -64,7 +64,9 @@
+   stack (`crates/selkies-rtc`: `ice`, `dtls`, `srtp`, `rtp`, `sctp`, `sdp`, `crypto` (the AWS-LC provider they run on, with its `aws-lc-sys` calls), and the vendored `rtc-dtls`, `rtc-ice`, `rtc-sctp`, `rtc-srtp`, and `rtc-turn` under `vendor/`, edited in tree and in scope),
+   `input` (`Dispatcher::on_message`, the input authority in `authority.rs`: one table of every verb and the least
+   role that may send it, applied by both transports and again by the dispatcher, a verb it does not name refused;
+-  ahead of it each transport echoes `_sent,<n>` to any role; `media` is controller-only, `usb` is controller-only
++  ahead of it each transport echoes `_sent,<n>` to any role, and the data WebSocket takes from any role its own
++  socket's framing capabilities, `_gz,1`, `_pad,1`, `_ping,1` (the server's pings as text the page
++  answers `_pong,<n>`), `_frag,1` (video cut into `0x09` pieces the page joins) and `_still,1`, which change only how that socket is sent to); `media` is controller-only, `usb` is controller-only
+   (`Need::Controller`) and secure-mode input-authorized, so an ordinary Viewer neither sends USB
+   messages nor reaches the Windows virtual input endpoint through them; pen samples ride `pn`
+   (Collaborator, like the host tablet) and feed the Windows digitizer endpoint, and the experimental
+diff --git a/crates/pixelflux/AGENTS.md b/crates/pixelflux/AGENTS.md
+index a200d75d..bad40bd8 100644
+--- a/crates/pixelflux/AGENTS.md
++++ b/crates/pixelflux/AGENTS.md
+@@ -255,7 +255,10 @@ encoders and NVENC write the restriction, and the sessions whose device or drive
+ M2M, Tegra) write it back where it is missing (`sps::bound_reorder`), each only where it proves its pictures leave
+ in display order; the unit tests hold each encoder to it. Every session takes the capture's frame rate as the fraction
+ it names (`encoders::frame_rate`: 59.94 is 60000/1001), never a whole number, so its rate control and the timing its
+-stream declares hold to the rate the capture is paced at. Encoder settings are chosen by measured latency first, frame rate second, quality third, and
++stream declares hold to the rate the capture is paced at. x264 takes no other frame rate while it is open: at a
++constant rate it is told the bitrate that leaves a frame its budget (`told_kbps`), so that a frame rate congestion
++control sheds and climbs back to costs no key frame within the declared level, and the timing goes on naming the rate
++it opened at. Encoder settings are chosen by measured latency first, frame rate second, quality third, and
+ bitrate last: every software encoder runs at the fastest setting its library offers in real time (x264
+ ultrafast, with the uneven multi-hexagon motion search in place of its diamond, which costs a tenth of a
+ millisecond and finds the scrolls and moved windows the diamond codes as new pixels, VP8 speed 16, VP9 speed 8 with screen tuning, SVT-AV1 preset 11 in its real-time mode, a frame
+diff --git a/crates/pixelflux/README.md b/crates/pixelflux/README.md
+index 59bc82fe..3741d07b 100644
+--- a/crates/pixelflux/README.md
++++ b/crates/pixelflux/README.md
+@@ -348,7 +348,7 @@ settings.omit_stripe_headers = True
+ Points to code against:
+ 
+ - The frame kind is not in the bytes. A key frame is told by its IDR NAL unit (type 5). `reference_frame_id` is -1 on a key frame only where the session tracks references; a session that does not (a hardware encoder that cannot invalidate a reference) reports -2 on every frame. The sequence and picture parameter sets are repeated on every key frame, so a decoder configured from any key frame can start there.
+-- The GOP is infinite unless `keyframe_interval_s` is positive, so a key frame comes only when asked: at the start, from `capture.request_idr_frame()`, or from the cleanup and recovery policies. Tegra's encoder and a stateful V4L2 device are the exception: they code a key frame every ten seconds where `keyframe_interval_s` is 0, and no further apart than 600 frames at any interval. A resize also starts the stream again on a key frame, and so do these changes: on NVENC a rate or frame rate that raises the level the stream declares; on VA-API a changed `target_fps`, a changed `video_vbv_multiplier` at a constant rate, or a `video_bitrate_kbps` past the declared level, while one within it goes out with the next picture; on libx264 a changed `target_fps` or `video_reference_frames`, either of which reopens the encoder; on x265 a changed `target_fps`, a finer `video_crf`, a rate that moves the level or tier the stream declares, and on an x265 without the patches under `patches/x265` any rate or quality change; and on OpenH264 at a constant quality any move of its quantizer, a cleanup's included, since it takes a new one only by rebuilding. A client that joins late, reconnects, or resets its decoder must call `request_idr_frame()`, and a decoder must not be fed delta frames before the key frame that follows.
++- The GOP is infinite unless `keyframe_interval_s` is positive, so a key frame comes only when asked: at the start, from `capture.request_idr_frame()`, or from the cleanup and recovery policies. Tegra's encoder and a stateful V4L2 device are the exception: they code a key frame every ten seconds where `keyframe_interval_s` is 0, and no further apart than 600 frames at any interval. A resize also starts the stream again on a key frame, and so do these changes: on NVENC a rate or frame rate that raises the level the stream declares; on VA-API a changed `target_fps`, a changed `video_vbv_multiplier` at a constant rate, or a `video_bitrate_kbps` past the declared level, while one within it goes out with the next picture; on libx264 a changed `video_reference_frames`, or a changed `target_fps` at a constant quality or, at a constant rate, where the declared level does not admit it with the bitrate it comes with, each of which reopens the encoder; on x265 a changed `target_fps`, a finer `video_crf`, a rate that moves the level or tier the stream declares, and on an x265 without the patches under `patches/x265` any rate or quality change; and on OpenH264 at a constant quality any move of its quantizer, a cleanup's included, since it takes a new one only by rebuilding. A client that joins late, reconnects, or resets its decoder must call `request_idr_frame()`, and a decoder must not be fed delta frames before the key frame that follows.
+ - A software encoder that does not honor the request still labels the frame by what it produced, so decide on the frame that arrives rather than on the request.
+ - NVENC is configured without access unit delimiters, so a unit begins at its first parameter-set or slice NAL unit.
+ 
+diff --git a/crates/pixelflux/src/encoders/mod.rs b/crates/pixelflux/src/encoders/mod.rs
+index 51d79920..a6792cd4 100644
+--- a/crates/pixelflux/src/encoders/mod.rs
++++ b/crates/pixelflux/src/encoders/mod.rs
+@@ -389,7 +389,8 @@ fn encodes_in_child(codec: Codec) -> bool {
+ /// Whether a forked child outlives `f`: a fatal signal in it is the finding, an exit is not, and
+ /// neither reaches the caller. The child has a minute, and one that neither returns nor dies
+ /// in it has stalled, which is as final. What it prints goes nowhere, so a library that
+-/// announces itself on open speaks for a session and not for the probe. The fork waits until
++/// announces itself on open speaks for a session and not for the probe, and it leaves no core,
++/// which would be one of the whole server. The fork waits until
+ /// no SVT-AV1 handle is alive (`svtav1::LIFECYCLE`), as at the import-time probe: one being
+ /// created, released, or run holds process-wide state the child would inherit half-built or
+ /// locked. One a sandbox refuses to fork counts as alive.
+@@ -408,6 +409,11 @@ fn survives_in_child(f: impl FnOnce()) -> bool {
+             unsafe {
+                 libc::signal(libc::SIGALRM, libc::SIG_DFL);
+                 libc::alarm(60);
++                let none = libc::rlimit {
++                    rlim_cur: 0,
++                    rlim_max: 0,
++                };
++                libc::setrlimit(libc::RLIMIT_CORE, &none);
+                 let null = libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY);
+                 if null >= 0 {
+                     libc::dup2(null, 1);
+diff --git a/crates/pixelflux/src/encoders/software.rs b/crates/pixelflux/src/encoders/software.rs
+index e696fa7b..4640b186 100644
+--- a/crates/pixelflux/src/encoders/software.rs
++++ b/crates/pixelflux/src/encoders/software.rs
+@@ -210,8 +210,12 @@ pub struct H264EncoderWrapper {
+     current_bitrate: i32,
+     current_vbv: i32,
+     current_fps: FrameRate,
+-    /// Open-time parameters retained so a frame-rate change can reopen the session: x264's live
+-    /// reconfigure cannot alter the frame rate, and CBR/VBV budgets are derived from it.
++    /// The frame rate x264 was opened at, which it budgets a frame by whatever the session's is
++    /// now (`told_kbps`), and the level it declared.
++    open_fps: FrameRate,
++    level_idc: i32,
++    /// Open-time parameters retained so a frame-rate change x264 cannot take live can reopen the
++    /// session (`reconfigure_rate`).
+     threads: i32,
+     min_qp: i32,
+     max_qp: i32,
+@@ -452,9 +456,11 @@ impl H264EncoderWrapper {
+     }
+ 
+     /// `new`, with a constant-rate session's first frame given a budget of its own where `key`
+-    /// names one, `(budget_kbit, level_idc)`: the rate is that budget a frame and the VBV buffer
+-    /// that budget, full, until `restore_rate`, and the level is pinned to the one the session it
+-    /// replaces declared, which the raised rate would otherwise lift.
++    /// names one, `(budget_kbit, level_idc, dpb_frames)`: the rate is that budget a frame and the
++    /// VBV buffer that budget, full, until `restore_rate`. The level and the decoded picture
++    /// buffer are those of the session it replaces: the raised rate would lift the one, and a
++    /// frame rate shed since that session opened could leave the other too short for the climb
++    /// back, which opens no session again (`reconfigure_rate`).
+     #[allow(clippy::too_many_arguments)]
+     fn open(
+         width: i32,
+@@ -470,7 +476,7 @@ impl H264EncoderWrapper {
+         min_qp: i32,
+         max_qp: i32,
+         reference_frames: u32,
+-        key: Option<(i32, i32)>,
++        key: Option<(i32, i32, u32)>,
+     ) -> Option<Self> {
+         unsafe {
+             let mut param: codec_sys::x264::x264_param_t = std::mem::zeroed();
+@@ -498,12 +504,17 @@ impl H264EncoderWrapper {
+             } else {
+                 0
+             };
+-            let dpb = x264_dpb_frames(
+-                width as u32,
+-                height as u32,
+-                frame_rate.ceil(),
+-                bitrate_bps,
+-                reference_frames,
++            let dpb = key.map_or_else(
++                || {
++                    x264_dpb_frames(
++                        width as u32,
++                        height as u32,
++                        frame_rate.ceil(),
++                        bitrate_bps,
++                        reference_frames,
++                    )
++                },
++                |(_, _, frames)| frames,
+             );
+             param.i_dpb_size = dpb as i32;
+             if cbr_mode {
+@@ -512,7 +523,7 @@ impl H264EncoderWrapper {
+                 param.rc.i_bitrate = bk;
+                 param.rc.i_vbv_max_bitrate = bk;
+                 param.rc.i_vbv_buffer_size = vbv_kbit.max(1);
+-                if let Some((budget, level)) = key {
++                if let Some((budget, level, _)) = key {
+                     let rate = ((f64::from(budget) * frame_rate.fps()) as i32).max(bk);
+                     param.rc.i_bitrate = rate;
+                     param.rc.i_vbv_max_bitrate = rate;
+@@ -598,6 +609,8 @@ impl H264EncoderWrapper {
+                     current_bitrate: bitrate_kbps.saturating_abs(),
+                     current_vbv: if cbr_mode { vbv_kbit } else { 0 },
+                     current_fps: frame_rate,
++                    open_fps: frame_rate,
++                    level_idc: param.i_level_idc,
+                     threads,
+                     min_qp,
+                     max_qp,
+@@ -699,14 +712,18 @@ impl H264EncoderWrapper {
+     /// before touching the encoder when neither the bitrate/VBV nor the frame rate differs from
+     /// what is live — that self-gating keeps a per-frame call nearly free.
+     ///
+-    /// A frame-rate change reopens the encoder rather than reconfiguring it: `x264_encoder_reconfig`
+-    /// does not apply `i_fps_*`, and the CBR/VBV per-frame budget is `bitrate / fps`, so a session
+-    /// left at its old rate ships roughly half the configured bitrate once fps halves. The reopen
+-    /// carries the new bitrate/VBV too, and a fresh session emits an IDR on its first frame; a failed
+-    /// reopen keeps the working session instead of nulling the handle. A CRF session's peak, set,
+-    /// moved, or lifted, never reaches x264 (`follow_peak`). A CBR bitrate/VBV-only change
+-    /// otherwise stays a live `x264_encoder_reconfig`, and the tracked mirror advances only on
+-    /// success so it cannot drift from the encoder's real state.
++    /// `x264_encoder_reconfig` does not apply `i_fps_*`, and the CBR/VBV per-frame budget is
++    /// `bitrate / fps`, so a CBR session takes a new frame rate, a new bitrate and a new VBV live
++    /// as the bitrate that leaves a frame its budget (`told_kbps`): congestion control climbs back
++    /// to the configured frame rate a step a second, and a key frame at each would go out on a
++    /// link that is short already. A frame rate past what the declared level admits, its bitrate
++    /// counted (`level_admits`), reopens the encoder, since a decoder learns a level only from a
++    /// sequence header, and so does any at a constant quality, where x264 codes a frame the
++    /// coarser the shorter it stands. The reopen carries the new bitrate/VBV too, and a fresh
++    /// session emits an IDR on its first frame; a failed reopen keeps the working session instead
++    /// of nulling the handle. A CRF session's peak, set, moved, or lifted, never reaches x264
++    /// (`follow_peak`). The tracked mirror advances only on success so it cannot drift from the
++    /// encoder's real state.
+     pub fn reconfigure_rate(&mut self, bitrate_kbps: i32, vbv_kbit: i32, fps: f64) {
+         let bk = bitrate_kbps.saturating_abs();
+         let new_fps = x264_frame_rate(fps);
+@@ -715,11 +732,17 @@ impl H264EncoderWrapper {
+         }
+         let rate_changed =
+             self.is_cbr && (self.current_bitrate != bk || self.current_vbv != vbv_kbit);
+-        let reopen = self.current_fps != new_fps;
+-        if !rate_changed && !reopen {
++        let fps_changed = self.current_fps != new_fps;
++        if !rate_changed && !fps_changed {
+             return;
+         }
+-        if reopen {
++        let live = self.is_cbr && (!fps_changed || self.level_admits(bk, new_fps));
++        let told = if live {
++            self.told_kbps(bk, new_fps)
++        } else {
++            None
++        };
++        let Some(told) = told else {
+             if let Some(fresh) = H264EncoderWrapper::with_depth(
+                 self.width,
+                 self.height,
+@@ -743,17 +766,56 @@ impl H264EncoderWrapper {
+                 }
+             }
+             return;
+-        }
++        };
+         let mut param = self.params();
+-        param.rc.i_bitrate = bk;
+-        param.rc.i_vbv_max_bitrate = bk;
++        param.rc.i_bitrate = told;
++        param.rc.i_vbv_max_bitrate = told;
+         param.rc.i_vbv_buffer_size = vbv_kbit.max(1);
+         if self.reconfig(&mut param) {
+             self.current_bitrate = bk;
+             self.current_vbv = vbv_kbit;
++            self.current_fps = new_fps;
+         }
+     }
+ 
++    /// The bitrate x264 is told for a constant rate of `kbps` at `fps`. x264 budgets a frame, and
++    /// fills its buffer after one, by the bitrate over the frame rate it was opened at, and a
++    /// constant rate reads the two only as that quotient, so the bitrate it is told is higher by
++    /// as much as the frames come slower. `None` past the most x264 takes, and under 50 kbit/s,
++    /// where rounding to a whole kbit/s could miss it by over a percent.
++    fn told_kbps(&self, kbps: i32, fps: FrameRate) -> Option<i32> {
++        if fps == self.open_fps {
++            return Some(kbps);
++        }
++        let told = f64::from(kbps) * self.open_fps.fps() / fps.fps();
++        (50.0..=2_000_000.0)
++            .contains(&told)
++            .then_some(told.round() as i32)
++    }
++
++    /// Whether the level the stream declared admits its pictures at `fps` and `kbps`, by x264's
++    /// own table.
++    fn level_admits(&self, kbps: i32, fps: FrameRate) -> bool {
++        let macroblocks = |side: i32| i64::from(side.unsigned_abs().div_ceil(16));
++        let frame = macroblocks(self.width) * macroblocks(self.height);
++        // The table has the Baseline profile's bitrates, which High 10 and High 4:4:4 multiply.
++        let profile = match (self.is_i444, self.bit_depth > 8) {
++            (true, _) => 4,
++            (false, true) => 3,
++            (false, false) => 1,
++        };
++        (0..)
++            // SAFETY: `x264_levels` is a static array that an entry of level 0 ends, and
++            // `take_while` asks for no entry past that one.
++            .map(|i| unsafe { &*codec_sys::x264::x264_levels.as_ptr().add(i) })
++            .take_while(|level| level.level_idc != 0)
++            .find(|level| i32::from(level.level_idc) == self.level_idc)
++            .is_some_and(|level| {
++                i64::from(kbps) <= i64::from(level.bitrate) * profile
++                    && frame * i64::from(fps.num) <= i64::from(level.mbps) * i64::from(fps.den)
++            })
++    }
++
+     /// The frame the last encoded frame predicted from.
+     pub fn last_reference(&self) -> Reference {
+         self.last_reference
+@@ -892,11 +954,7 @@ impl H264EncoderWrapper {
+     /// has the budget of `HELD_KEY_BUDGET_S` of the target; true where it opened, and
+     /// `restore_rate` is owed after the frame.
+     fn open_for_held_key(&mut self) -> bool {
+-        let level = unsafe {
+-            let mut param: codec_sys::x264::x264_param_t = std::mem::zeroed();
+-            codec_sys::x264::x264_encoder_parameters(self.encoder, &mut param);
+-            param.i_level_idc
+-        };
++        let running = self.params();
+         let budget = (f64::from(self.current_bitrate) * super::HELD_KEY_BUDGET_S).round() as i32;
+         let fresh = Self::open(
+             self.width,
+@@ -912,7 +970,7 @@ impl H264EncoderWrapper {
+             self.min_qp,
+             self.max_qp,
+             self.reference_frames,
+-            Some((budget, level)),
++            Some((budget, running.i_level_idc, running.i_dpb_size as u32)),
+         );
+         let Some(mut fresh) = fresh else { return false };
+         fresh.held_qp = self.held_qp;
+@@ -947,7 +1005,8 @@ impl H264EncoderWrapper {
+         }));
+     }
+ 
+-    /// Put the session's own rate and VBV buffer back after a held key frame.
++    /// Put the session's own rate and VBV buffer back after a held key frame, which opened a
++    /// session at its frame rate (`open_for_held_key`).
+     fn restore_rate(&mut self) {
+         let mut param = self.params();
+         param.rc.i_bitrate = self.current_bitrate;
+@@ -4259,7 +4318,7 @@ mod qp_bound_sweep {
+     }
+ 
+     /// x264 is opened at the capture's rate as the fraction it names, its SPS declares that
+-    /// rate, and a session moved to another rate reopens at it.
++    /// rate, and a session moved to another rate holds that one as its fraction too.
+     #[cfg(feature = "gpl")]
+     #[test]
+     fn x264_takes_the_frame_rate_as_its_fraction() {
+@@ -5952,6 +6011,156 @@ mod qp_bound_sweep {
+         );
+     }
+ 
++    /// A capture rate shed to a few frames a second and climbing back, as congestion control
++    /// steers it, costs a constant-rate session no key frame: x264 is told the rate that leaves
++    /// each frame its budget at the frame rate it is coded at.
++    #[cfg(feature = "gpl")]
++    #[test]
++    fn x264_takes_a_frame_rate_shed_and_climbing_back_without_a_key_frame() {
++        use crate::encoders::codec::{FRAME_DELTA, FRAME_KEY, h264_frame_type};
++        const KBPS: i32 = 4000;
++        let vbv =
++            |fps: f64| (crate::encoders::vbv_bits(KBPS as u32 * 1000, fps, 0.0, 0.0) / 1000) as i32;
++        let mut enc = H264EncoderWrapper::new(
++            W as i32,
++            H as i32,
++            25,
++            false,
++            60.0,
++            1,
++            true,
++            KBPS,
++            vbv(60.0),
++            0,
++            0,
++        )
++        .expect("x264 init");
++        let (u, v) = (vec![128u8; W * H / 4], vec![128u8; W * H / 4]);
++        let steps = [
++            (60.0, 4000),
++            (6.0, 40000),
++            (7.5, 32000),
++            (18.75, 12800),
++            (45.0, 5333),
++            (60.0, 4000),
++        ];
++        for (i, (fps, told)) in steps.into_iter().enumerate() {
++            enc.reconfigure_rate(KBPS, vbv(fps), fps);
++            let mut out = Vec::new();
++            enc.encode_with_headers(
++                &text_luma(i),
++                &u,
++                &v,
++                W as i32,
++                (W / 2) as i32,
++                (W / 2) as i32,
++                i as u16,
++                i == 0,
++                true,
++                &mut out,
++            );
++            let kind = if i == 0 { FRAME_KEY } else { FRAME_DELTA };
++            assert_eq!(h264_frame_type(&out), kind, "at {fps} fps");
++            let rc = enc.params().rc;
++            assert_eq!(
++                (rc.i_bitrate, rc.i_vbv_max_bitrate, rc.i_vbv_buffer_size),
++                (told, told, vbv(fps)),
++                "at {fps} fps"
++            );
++        }
++    }
++
++    /// A frame rate past the level the stream declared reopens the session on a key frame at a
++    /// higher one, which a decoder learns from no other frame; one the level admits is taken live
++    /// though the session opened at a lower one. A constant-quality session reopens at either.
++    /// So does a frame rate the level admits that comes with a bitrate it does not.
++    #[cfg(feature = "gpl")]
++    #[test]
++    fn x264_reopens_for_a_frame_rate_past_its_level() {
++        use crate::encoders::codec::{FRAME_DELTA, FRAME_KEY, h264_frame_type};
++        let (u, v) = (vec![128u8; W * H / 4], vec![128u8; W * H / 4]);
++        for (cbr, at_60) in [(true, FRAME_DELTA), (false, FRAME_KEY)] {
++            let mut enc = H264EncoderWrapper::new(
++                W as i32, H as i32, 25, false, 30.0, 1, cbr, 4000, 200, 0, 0,
++            )
++            .expect("x264 init");
++            let mut coded = Vec::new();
++            for (i, fps) in [30.0, 60.0, 240.0].into_iter().enumerate() {
++                enc.reconfigure_rate(4000, 200, fps);
++                let mut out = Vec::new();
++                enc.encode_with_headers(
++                    &text_luma(i),
++                    &u,
++                    &v,
++                    W as i32,
++                    (W / 2) as i32,
++                    (W / 2) as i32,
++                    i as u16,
++                    i == 0,
++                    true,
++                    &mut out,
++                );
++                coded.push((h264_frame_type(&out), enc.params().i_level_idc));
++            }
++            let kinds: Vec<_> = coded.iter().map(|c| c.0).collect();
++            assert_eq!(kinds, [FRAME_KEY, at_60, FRAME_KEY], "constant rate: {cbr}");
++            assert_eq!(coded[1].1, coded[0].1, "30 and 60 fps share a level");
++            assert!(coded[2].1 > coded[0].1, "240 fps: {coded:?}");
++        }
++        let (w, h) = (640usize, 360usize);
++        let (y, uv) = (vec![90u8; w * h], vec![128u8; w * h / 4]);
++        let mut enc =
++            H264EncoderWrapper::new(w as i32, h as i32, 25, false, 8.0, 1, true, 1000, 200, 0, 0)
++                .expect("x264 init");
++        let mut coded = Vec::new();
++        for (i, (fps, kbps)) in [(8.0, 1000), (20.0, 3000), (10.0, 8000)]
++            .into_iter()
++            .enumerate()
++        {
++            enc.reconfigure_rate(kbps, 200, fps);
++            let mut out = Vec::new();
++            enc.encode_with_headers(
++                &y,
++                &uv,
++                &uv,
++                w as i32,
++                (w / 2) as i32,
++                (w / 2) as i32,
++                i as u16,
++                i == 0,
++                true,
++                &mut out,
++            );
++            coded.push((h264_frame_type(&out), enc.params().i_level_idc));
++        }
++        let kinds: Vec<_> = coded.iter().map(|c| c.0).collect();
++        assert_eq!(kinds, [FRAME_KEY, FRAME_DELTA, FRAME_KEY], "{coded:?}");
++        assert!(coded[2].1 > coded[1].1, "8 Mbit/s: {coded:?}");
++    }
++
++    /// The session a held key frame opens at a shed frame rate keeps the decoded picture buffer
++    /// of the one it replaces: 3840x2160 fills a shorter one at 30 fps than at 120, and the climb
++    /// back within the declared level opens no session with the longer one again.
++    #[cfg(feature = "gpl")]
++    #[test]
++    fn a_held_key_frame_at_a_shed_frame_rate_keeps_the_sessions_buffer() {
++        use super::x264_dpb_frames;
++        let mut enc =
++            H264EncoderWrapper::new(3840, 2160, 25, false, 120.0, 1, true, 20000, 200, 0, 0)
++                .expect("x264 init");
++        let depth = |enc: &H264EncoderWrapper| enc.params().i_dpb_size as u32;
++        let opened = x264_dpb_frames(3840, 2160, 120, 20_000_000, 0);
++        assert!(x264_dpb_frames(3840, 2160, 30, 20_000_000, 0) < opened);
++        assert_eq!(depth(&enc), opened);
++        enc.reconfigure_rate(20000, 200, 30.0);
++        enc.hold_quantizer(20);
++        assert!(enc.open_for_held_key());
++        assert_eq!(depth(&enc), opened);
++        enc.restore_rate();
++        enc.reconfigure_rate(20000, 200, 120.0);
++        assert_eq!((depth(&enc), enc.current_fps.fps()), (opened, 120.0));
++    }
++
+     /// After a live frame-rate change the CBR stream still tracks the configured bitrate.
+     ///
+     /// x264's per-frame CBR budget is `bitrate / fps`, so halving the frame rate at a fixed kbps
+@@ -5960,10 +6169,9 @@ mod qp_bound_sweep {
+     /// so per-frame size sits at the budget; a budget the noise cannot meet within the quantizer
+     /// ceiling would read the encoder's shortfall instead), measures the mean encoded frame size at 60 fps, drops
+     /// to 30 fps through `reconfigure_rate`, and requires the per-frame size to roughly double — so
+-    /// the per-second bitrate is preserved rather than collapsing to half, which is what the pre-fix
+-    /// path did by leaving the session budgeting for 60 fps (`x264_encoder_reconfig` never applies a
+-    /// frame-rate change). Single-threaded so the rate-control measurement is deterministic; warmup
+-    /// frames are discarded so the ABR controller and the post-reopen IDR do not skew the mean.
++    /// the per-second bitrate holds, where a session left budgeting for 60 fps would halve it
++    /// (`x264_encoder_reconfig` never applies a frame-rate change). Single-threaded so the rate-control measurement is deterministic; warmup frames are
++    /// discarded so the ABR controller does not skew the mean.
+     #[cfg(feature = "gpl")]
+     #[test]
+     fn cbr_bitrate_tracks_configured_rate_after_fps_change() {
+diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
+index dbbbc925..047c01ec 100644
+--- a/crates/pixelflux/src/lib.rs
++++ b/crates/pixelflux/src/lib.rs
+@@ -3364,6 +3364,13 @@ fn host_layout_resolution(want: (i32, i32), current: Option<(i32, i32)>) -> Opti
+ /// the fresh frame then waits behind.
+ const HOST_QUIET_PERIODS: f64 = 1.5;
+ 
++/// How long a quiet host's retained frame goes on being encoded after its last change, or after
++/// the bitrate moved. A still screen's cleanup counts still frames, and a host sends none once its
++/// screen holds still, so without these the page keeps the picture the motion left. A cleanup lasts
++/// the frames of `REFINE_S` at most, which a quiet host is given one each `HOST_QUIET_PERIODS`, and
++/// starts once the screen held still for a moment.
++const HOST_REFINE_S: f64 = pipeline::REFINE_S * HOST_QUIET_PERIODS + 2.0;
++
+ /// Refused mode requests in a row for one display before the log says plainly what to do: a
+ /// host that keeps its own mode is asked again on every client resize, and each refusal
+ /// restarts the capture at the mode the host runs.
+@@ -4219,6 +4226,7 @@ fn start_capture_on_display(
+         last_change: None,
+         merge_hold: None,
+         host_merged: None,
++        host_refine_until: None,
+         callbacks_at: None,
+         owed_callbacks: Vec::new(),
+         commit_rhythm: Vec::new(),
+@@ -5733,7 +5741,8 @@ fn render_node_tick(
+         let cursor_moved = !host_cursor.damage.is_empty();
+         // Streaming mode wants a constant-rate stream (the client's decoder pipeline
+         // is built for it), so re-encode the retained frame every tick like the
+-        // compositor path does. Outside streaming mode, stay damage-driven, waking
++        // compositor path does. Outside streaming mode, stay damage-driven once a still
++        // screen had its time to be cleaned up (`HOST_REFINE_S`), waking
+         // only for a pending IDR (a viewer opening its keyframe gate), a screenshot
+         // request, or a bouncing watermark that must keep moving.
+         let streaming = node
+@@ -5768,13 +5777,26 @@ fn render_node_tick(
+                 );
+             }
+         }
++        if (have_new || merged || cursor_moved)
++            && let Some(cap) = node.capture.as_mut()
++        {
++            cap.host_refine_until = Some(now + Duration::from_secs_f64(HOST_REFINE_S));
++        }
++        // Frames of the retained content follow a quiet host: all along in streaming mode, else
++        // while the still screen may be cleaned up.
++        let repeats = streaming
++            || node
++                .capture
++                .as_ref()
++                .and_then(|c| c.host_refine_until)
++                .is_some_and(|until| now < until);
+         if !have_new
+             && !merged
+             && !cursor_moved
+             && !want_idr_for_host
+             && !take_screenshot
+             && !wm_animated
+-            && !(streaming && host_quiet)
++            && !(repeats && host_quiet)
+         {
+             // Nothing the cursor draws changed: its pending news, if any, is served.
+             host.cursor_drawn(host_idx, &host_cursor);
+@@ -5782,7 +5804,7 @@ fn render_node_tick(
+             if let Some(cap) = node.capture.as_mut()
+                 && let Some(period) = period
+             {
+-                let held = if streaming {
++                let held = if repeats {
+                     cap.pace
+                         .last_tick
+                         .map_or(now, |last| last + period.mul_f64(HOST_QUIET_PERIODS))
+@@ -9171,6 +9193,11 @@ fn run_wayland_thread(cfg: WaylandThreadConfig) {
+                     && let Some(cap) = state.output_nodes[idx].capture.as_mut()
+                 {
+                     if let Some(b) = bitrate_kbps {
++                        if cap.settings.video_bitrate_kbps != b {
++                            // A cleanup that ended at a lower rate runs again.
++                            cap.host_refine_until =
++                                Some(Instant::now() + Duration::from_secs_f64(HOST_REFINE_S));
++                        }
+                         cap.settings.video_bitrate_kbps = b;
+                     }
+                     if let Some(v) = vbv_multiplier {
+@@ -14136,6 +14163,7 @@ mod target_bind_fallback_tests {
+             last_change: None,
+             merge_hold: None,
+             host_merged: None,
++            host_refine_until: None,
+             callbacks_at: None,
+             owed_callbacks: Vec::new(),
+             commit_rhythm: Vec::new(),
+diff --git a/crates/pixelflux/src/pipeline.rs b/crates/pixelflux/src/pipeline.rs
+index 1aa8e8ad..fb9ed88d 100644
+--- a/crates/pixelflux/src/pipeline.rs
++++ b/crates/pixelflux/src/pipeline.rs
+@@ -109,7 +109,7 @@ const SAME_FRAME_QUALITY: u32 = 45;
+ /// quantizer or once the picture stops improving: at 2 Mbit/s at 1080p x265's rate control
+ /// refines a screen of text by 0.7 dB a second, still short of that quality after ten. A band
+ /// sweep runs this long at most too.
+-const REFINE_S: f64 = 30.0;
++pub const REFINE_S: f64 = 30.0;
+ 
+ /// Seconds the finest quantizer such a session has coded the still screen at stands before its
+ /// rate control counts as done with the picture, where the session says its quantizer and does
+diff --git a/crates/pixelflux/src/wayland/frontend.rs b/crates/pixelflux/src/wayland/frontend.rs
+index a8b65784..f6681ac1 100644
+--- a/crates/pixelflux/src/wayland/frontend.rs
++++ b/crates/pixelflux/src/wayland/frontend.rs
+@@ -265,6 +265,8 @@ pub struct WlCapture {
+     /// copy its next frame into; the next frame rendered publishes it with that damage, the
+     /// hold's end among them.
+     pub host_merged: Option<(Vec<Rectangle<i32, smithay::utils::Physical>>, i64)>,
++    /// Until when a quiet host's retained frame goes on being encoded (`crate::HOST_REFINE_S`).
++    pub host_refine_until: Option<Instant>,
+     /// The window boundary whose frame callbacks went out (`answer_frame_callbacks`).
+     pub callbacks_at: Option<Instant>,
+     /// The clients a boundary's frame callbacks skipped for their commit still pending at it,
+diff --git a/crates/pixelflux/src/wayland/pwcapture.rs b/crates/pixelflux/src/wayland/pwcapture.rs
+index e599dfcc..69ed5b5a 100644
+--- a/crates/pixelflux/src/wayland/pwcapture.rs
++++ b/crates/pixelflux/src/wayland/pwcapture.rs
+@@ -682,8 +682,36 @@ unsafe extern "C" fn on_param_changed(data: *mut c_void, id: u32, param: *const
+     *shared.params.lock().unwrap() = pods;
+ }
+ 
++/// The type of the first block of `buf` that is neither a memfd nor a dmabuf, the two kinds
++/// of memory the stream asks for and can read; `None` when every block is one of them.
++///
++/// PipeWire can hand the stream buffers whose blocks hold no memory (type `SPA_ID_INVALID`,
++/// no fd) and log `invalid memory type`; every frame in them is unreadable, and no
++/// renegotiation follows. Seen after a PipeWire restart on Ubuntu 24.04 (PipeWire 1.0.5,
++/// Mutter 46).
++///
++/// # Safety
++/// `buf.datas` must point at `buf.n_datas` readable blocks.
++unsafe fn unusable_memory(buf: &SpaBuffer) -> Option<u32> {
++    (0..buf.n_datas as usize)
++        .map(|i| unsafe { (*buf.datas.add(i)).type_ })
++        .find(|&t| t != SPA_DATA_MEMFD && t != SPA_DATA_DMABUF)
++}
++
++/// Keep a buffer the stream was given. A buffer of memory the stream cannot read fails the
++/// stream (see `unusable_memory`), so that the session is reopened rather than left without
++/// frames.
+ unsafe extern "C" fn on_add_buffer(data: *mut c_void, b: *mut PwBuffer) {
+     let shared = unsafe { &*(data as *const Shared) };
++    // SAFETY: PipeWire calls add_buffer with a buffer it has set up, its blocks included.
++    if let Some(ty) = unsafe { unusable_memory(&*(*b).buffer) }
++        && !shared.errored.swap(true, Ordering::AcqRel)
++    {
++        eprintln!(
++            "[HostCapture] output {}: PipeWire handed the stream a buffer with no memory it can read (data type {ty:#x})",
++            shared.sink.index
++        );
++    }
+     let mut buffers = shared.buffers.lock().unwrap();
+     let idx = buffers
+         .iter()
+@@ -1415,6 +1443,38 @@ mod tests {
+         ));
+     }
+ 
++    /// A buffer is readable only when every block of it is a memfd or a dmabuf; a block of no
++    /// memory (`SPA_ID_INVALID`) makes it unusable.
++    #[test]
++    fn a_buffer_of_no_readable_memory_is_unusable() {
++        let block = |type_| SpaData {
++            type_,
++            flags: 0,
++            fd: -1,
++            mapoffset: 0,
++            maxsize: 0,
++            data: ptr::null_mut(),
++            chunk: ptr::null_mut(),
++        };
++        let buffer = |datas: &mut [SpaData]| SpaBuffer {
++            n_metas: 0,
++            n_datas: datas.len() as u32,
++            metas: ptr::null_mut(),
++            datas: datas.as_mut_ptr(),
++        };
++        let mut memfd = [block(SPA_DATA_MEMFD)];
++        assert_eq!(unsafe { unusable_memory(&buffer(&mut memfd)) }, None);
++        let mut planes = [block(SPA_DATA_DMABUF), block(SPA_DATA_DMABUF)];
++        assert_eq!(unsafe { unusable_memory(&buffer(&mut planes)) }, None);
++        let mut none = [block(u32::MAX)];
++        assert_eq!(
++            unsafe { unusable_memory(&buffer(&mut none)) },
++            Some(u32::MAX)
++        );
++        let mut second = [block(SPA_DATA_DMABUF), block(1)];
++        assert_eq!(unsafe { unusable_memory(&buffer(&mut second)) }, Some(1));
++    }
++
+     /// A cursor meta lands at the display's union-layout origin plus its stream position
+     /// scaled to the capture size, whatever the host's own layout; without known sizes it is
+     /// taken at scale one from the origin.
+diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
+index 0a464320..650c17c0 100644
+--- a/crates/selkies/src/ws/client.rs
++++ b/crates/selkies/src/ws/client.rs
+@@ -40,7 +40,7 @@ use crate::capture::still::StillTiles;
+ use crate::files::pacing::{SessionPing, UplinkClock};
+ use crate::settings::WS_MESSAGE_SIZE_HARD_CAP;
+ use crate::ws::audio::RedShed;
+-use crate::ws::flight::{FLIGHT_LATE_S, Flight, Said, frame_id, key_frame};
++use crate::ws::flight::{FLIGHT_LATE_S, Flight, Said, frame_id, key_frame, opens_stream};
+ use crate::ws::now;
+ use crate::ws::protocol::{
+     OPCODE_PIECE, OPCODE_VIDEO, PIECE_FIRST, PIECE_LAST, PIECE_NARROWED, PIECE_STARVES,
+@@ -404,6 +404,8 @@ pub struct Client {
+     perms: RwLock<Perms>,
+     pub uplink: Mutex<Uplink>,
+     gz: AtomicBool,
++    /// Whether the page answers `_ping,<n>` itself (`Client::ping_message`).
++    answers_pings: AtomicBool,
+     pad: AtomicBool,
+     /// The page lays the still screen's exact pixels over its video (`_still,1`).
+     still: AtomicBool,
+@@ -422,7 +424,7 @@ pub struct Client {
+     pong_answers: Mutex<Vec<(u64, f64, PongAnswer)>>,
+     /// The round trip of the ping the socket opened with, in milliseconds
+     /// ([`Client::ping_opening`]).
+-    opening_rtt_ms: OnceLock<f64>,
++    opening_rtt_ms: Mutex<Option<f64>>,
+     /// Whether that ping went.
+     opening_ping: watch::Sender<bool>,
+     tx: mpsc::UnboundedSender<Outgoing>,
+@@ -503,6 +505,7 @@ impl Client {
+             perms: RwLock::new(perms),
+             uplink: Mutex::new(Uplink::default()),
+             gz: AtomicBool::new(false),
++            answers_pings: AtomicBool::new(false),
+             pad: AtomicBool::new(false),
+             still: AtomicBool::new(false),
+             frag: AtomicBool::new(false),
+@@ -510,7 +513,7 @@ impl Client {
+             primary: AtomicBool::new(false),
+             still_tiles: StillTiles::default(),
+             pong_answers: Mutex::new(Vec::new()),
+-            opening_rtt_ms: OnceLock::new(),
++            opening_rtt_ms: Mutex::new(None),
+             opening_ping: watch::Sender::new(false),
+             stale_audio: AtomicU64::new(0),
+             audio_written: AtomicU64::new(0),
+@@ -573,6 +576,29 @@ impl Client {
+         self.gz.store(true, Ordering::Relaxed);
+     }
+ 
++    /// Take the page's word that it answers pings itself, which leaves nothing of what another
++    /// answered in the ping clock; whether it is the first time it says so.
++    pub fn set_answers_pings(&self) -> bool {
++        let first = !self.answers_pings.swap(true, Ordering::Relaxed);
++        if first {
++            self.uplink.lock().answered_anew();
++        }
++        first
++    }
++
++    /// The message a frame leaves as: a clock's ping as the text `_ping,<n>` where the page
++    /// answers those. A proxy that ends the WebSocket answers a protocol ping itself, and
++    /// the clocks would read the way to that proxy as the page's.
++    fn ping_message(&self, frame: Frame) -> Message {
++        if let Frame::Ping(payload) = &frame
++            && self.answers_pings.load(Ordering::Relaxed)
++            && let Ok(counter) = <[u8; 8]>::try_from(payload.as_ref())
++        {
++            return Message::text(format!("_ping,{}", u64::from_be_bytes(counter)));
++        }
++        frame.into_message()
++    }
++
+     /// Whether the page sent `_pad,1` and drops `0x07` padding unread.
+     pub fn pad(&self) -> bool {
+         self.pad.load(Ordering::Relaxed)
+@@ -1117,9 +1143,14 @@ impl Client {
+     /// whatever queue the stream opened with. `answered` is called as its pong is read.
+     pub fn ping_opening(&self, answered: impl FnOnce(&Client) + Send + 'static) {
+         let me = self.me.clone();
++        let by_page = self.answers_pings.load(Ordering::Relaxed);
++        *self.opening_rtt_ms.lock() = None;
+         self.ping_behind_answered(Box::new(move |rtt_s| {
+-            if let Some(client) = me.upgrade() {
+-                let _ = client.opening_rtt_ms.set(rtt_s * 1_000.0);
++            // A socket's own answer is no page's, once the page said it answers itself.
++            if let Some(client) = me.upgrade()
++                && client.answers_pings.load(Ordering::Relaxed) == by_page
++            {
++                client.opening_rtt_ms.lock().get_or_insert(rtt_s * 1_000.0);
+                 answered(&client);
+             }
+         }));
+@@ -1134,7 +1165,7 @@ impl Client {
+ 
+     /// The round trip of the socket's opening ping in milliseconds, `None` until its pong.
+     pub fn opening_rtt_ms(&self) -> Option<f64> {
+-        self.opening_rtt_ms.get().copied()
++        *self.opening_rtt_ms.lock()
+     }
+ 
+     /// The page's own clock, in milliseconds, as it sent the ack just read, and what the ack
+@@ -1159,6 +1190,17 @@ impl Client {
+         back
+     }
+ 
++    /// The ids of the display's frames start over (`Flight::renumbered`).
++    pub fn renumbered(&self) {
++        self.flight.lock().renumbered();
++    }
++
++    /// Whether an ack that counts `received` bytes names a frame of the numbering before the
++    /// last (`Flight::names_an_earlier_frame`).
++    pub fn names_an_earlier_frame(&self, received: u64) -> bool {
++        self.flight.lock().names_an_earlier_frame(received)
++    }
++
+     /// How long its way back holds what the page sends, by its stamps: the least of the last
+     /// few (`Flight::held_back`), which one ack read late or delayed on its own does not
+     /// move.
+@@ -1529,6 +1571,9 @@ pub async fn run_writer<S>(
+         {
+             {
+                 let mut flight = client.flight.lock();
++                if opens_stream(&cut.data) {
++                    flight.opened(cut.counted());
++                }
+                 flight.wrote(
+                     cut.counted(),
+                     now(),
+@@ -1548,16 +1593,17 @@ pub async fn run_writer<S>(
+         let bulk = out.bulk.is_some();
+         // What the page counts of it: the bytes of a binary message, and the frame it will
+         // name once it has it.
+-        let (counted, frame, key) = match &out.frame {
++        let (counted, frame, key, opens) = match &out.frame {
+             Frame::Binary(data) => (
+                 data.len(),
+                 frame_id(data).filter(|_| bulk),
+                 bulk && key_frame(data),
++                bulk && opens_stream(data),
+             ),
+-            _ => (0, None, false),
++            _ => (0, None, false, false),
+         };
+         let began = now();
+-        let message = out.frame.into_message();
++        let message = client.ping_message(out.frame);
+         let result = write_message(&mut sink, &mut abort, &client, message).await;
+         if result.is_ok() {
+             if out.stale_at.is_some() {
+@@ -1573,10 +1619,11 @@ pub async fn run_writer<S>(
+                     .min(cut.deadline());
+             }
+             let waited = at - began > FLIGHT_WRITE_WAIT_S;
+-            client
+-                .flight
+-                .lock()
+-                .wrote(counted, at, bulk, frame, key, waited);
++            let mut flight = client.flight.lock();
++            if opens {
++                flight.opened(counted);
++            }
++            flight.wrote(counted, at, bulk, frame, key, waited);
+         }
+         let failed = result.is_err();
+         if let Some(done) = out.done {
+diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
+index 002e6d07..08923cc2 100644
+--- a/crates/selkies/src/ws/flight.rs
++++ b/crates/selkies/src/ws/flight.rs
+@@ -117,6 +117,7 @@
+ use std::collections::VecDeque;
+ 
+ use crate::ws::client::BulkPacing;
++use crate::ws::protocol::OPCODE_JPEG;
+ use crate::ws::uplink::FloorHistory;
+ 
+ /// How far past the least round trip a frame stands on its way out before the path is late,
+@@ -195,6 +196,12 @@ pub fn key_frame(data: &[u8]) -> bool {
+     data.len() > 10 && data[0] == 0x04 && data[1] & 0x0F == 0x01
+ }
+ 
++/// Whether a binary message is a frame a restarted encoder may open with: a key frame, or any
++/// JPEG, which predicts from nothing.
++pub fn opens_stream(data: &[u8]) -> bool {
++    key_frame(data) || data.first() == Some(&OPCODE_JPEG)
++}
++
+ /// What a stamp says of the stream.
+ #[derive(Clone, Copy, Debug)]
+ pub struct Said {
+@@ -319,6 +326,20 @@ pub struct Flight {
+     reseeded: Option<f64>,
+     /// The frame the last bulk frame the page's count passed carried.
+     counted_frame: Option<u16>,
++    /// Where the frames' numbering last started over (`renumbered`).
++    numbering: Numbering,
++}
++
++/// Where a stream's frame ids stand after they started over.
++#[derive(Clone, Copy, Debug, Default)]
++enum Numbering {
++    /// They never did, or the page has counted a frame of the new ones.
++    #[default]
++    Known,
++    /// No frame of the new ones is written yet.
++    Unwritten,
++    /// Everything written through the first of them.
++    First(u64),
+ }
+ 
+ impl Flight {
+@@ -334,6 +355,35 @@ impl Flight {
+         self.counted_frame
+     }
+ 
++    /// The ids of the frames written from here on start over.
++    pub fn renumbered(&mut self) {
++        self.numbering = Numbering::Unwritten;
++    }
++
++    /// A frame that may open a stream (`opens_stream`) is written, `len` bytes behind all
++    /// before it. Any other behind a restart is one the relays stopped for it still had on its
++    /// way out, under its id of the old numbering.
++    pub fn opened(&mut self, len: usize) {
++        if matches!(self.numbering, Numbering::Unwritten) {
++            self.numbering = Numbering::First(self.written + len as u64);
++        }
++    }
++
++    /// Whether an ack sent when the page had counted `received` bytes names a frame of the
++    /// numbering before the last: no frame of the new one had reached the page. A new frame
++    /// under the same id is out by then, sent less than a way back before that ack arrives,
++    /// and would read as a round trip shorter than the path's.
++    pub fn names_an_earlier_frame(&mut self, received: u64) -> bool {
++        match self.numbering {
++            Numbering::Known => false,
++            Numbering::First(through) if received >= through => {
++                self.numbering = Numbering::Known;
++                false
++            }
++            _ => true,
++        }
++    }
++
+     /// The writer wrote a message at `now`, after a write that `waited` on the socket or
+     /// went at once: `len` bytes of a binary one (none of any other, which the page does
+     /// not count), a `bulk` frame or not, carrying `frame`, a video key frame or not (`key`).
+@@ -2221,6 +2271,34 @@ mod tests {
+         assert!(flight.paced());
+     }
+ 
++    #[test]
++    fn an_ack_names_an_earlier_frame_until_one_of_the_new_numbering_arrived() {
++        let mut flight = Flight::default();
++        flight.wrote(1000, 10.0, true, Some(1), false, false);
++        assert!(!flight.names_an_earlier_frame(0), "one numbering so far");
++        flight.renumbered();
++        assert!(flight.names_an_earlier_frame(1000), "none written yet");
++        flight.wrote(300, 10.05, false, None, false, false);
++        flight.wrote(500, 10.055, true, Some(2), false, false);
++        flight.opened(1000);
++        flight.wrote(1000, 10.06, true, Some(1), true, false);
++        assert!(
++            flight.names_an_earlier_frame(1800),
++            "the audio and the old frame 2 before it arrived, the new frame 1 did not"
++        );
++        assert!(!flight.names_an_earlier_frame(2800), "the new frame 1");
++        assert!(!flight.names_an_earlier_frame(2800), "and for good");
++    }
++
++    #[test]
++    fn a_stream_opens_on_a_key_frame_or_any_jpeg() {
++        let message = |opcode, kind| [&[opcode, kind][..], &[0; 12]].concat();
++        assert!(opens_stream(&message(0x04, 0x01)));
++        assert!(!opens_stream(&message(0x04, 0x00)));
++        assert!(opens_stream(&message(OPCODE_JPEG, 0x00)));
++        assert!(!opens_stream(&message(0x01, 0x01)), "audio");
++    }
++
+     #[test]
+     fn a_stream_that_resumes_after_a_pause_is_not_held_to_the_rate_of_the_pause() {
+         // Paced on a narrowed path with frames waiting, then nothing but audio for two
+diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
+index 506d1fa5..782d908e 100644
+--- a/crates/selkies/src/ws/handler.rs
++++ b/crates/selkies/src/ws/handler.rs
+@@ -21,6 +21,10 @@
+ //! `bufferedAmount` still counts of it (Firefox keeps a message counted after it went out when
+ //! a pong left during it). It is also a page's round trip (the web core's `lib/page-ping.ts`).
+ //!
++//! A page that says `_ping,1` answers the server's `_ping,<n>` with `_pong,<n>`: the clocks'
++//! pings go to it that way (`Client::ping_message`), past any proxy that would answer a
++//! protocol ping on its own.
++//!
+ //! The loop never waits on its own page reading a reply: a reply is queued and watched off
+ //! the loop (`Client::reply`), so input, the heartbeat and the abort keep running while a frame
+ //! ahead of it stands in a stalled path. Only the handshake waits on its own sends, watched,
+@@ -29,7 +33,7 @@
+ //! and watched off the loop (`WsService::tell`), so a page that stops reading holds up no
+ //! other page's loop and is still dropped at its own stall bound.
+ //!
+-//! Dispatch order: `_gz,1`, `_pad,1`, `_frag,1`, `_stillparts,1`, `_still,1` and `_sent,`; the viewer gate; `SETTINGS,`; `_stats,`;
++//! Dispatch order: `_gz,1`, `_ping,1`, `_pong,`, `_pad,1`, `_frag,1`, `_stillparts,1`, `_still,1` and `_sent,`; the viewer gate; `SETTINGS,`; `_stats,`;
+ //! `CLIENT_FRAME_ACK`; `START_VIDEO`; `PAGE_HIDDEN`/`PAGE_SHOWN`; `STOP_VIDEO`; `DECODE_PACE `;
+ //! `LOST_FRAME `; `REQUEST_KEYFRAME`; `START_AUDIO`; `STOP_AUDIO`;
+ //! `SET_NATIVE_CURSOR_RENDERING,`; then the gamepad slot gate, the secure-input gate, the
+@@ -326,7 +330,10 @@ async fn run_socket(
+                 client.set_closed(Some(code.into()));
+                 break;
+             } else if let Some(text) = message.as_text() {
+-                client.heard();
++                // A pong is the socket's answer, not the page's.
++                if !text.starts_with(PAGE_PONG) {
++                    client.heard();
++                }
+                 let handling = conn.handle_text(text);
+                 if read_beside(&client, &mut stream, &mut early, handling)
+                     .await
+@@ -394,12 +401,29 @@ pub(crate) async fn read_beside<T, E>(
+                 client.note_pong(message.as_payload());
+                 continue;
+             }
++            if message.as_text().is_some_and(|t| note_page_pong(client, t)) {
++                continue;
++            }
+             held += size(message);
+         }
+         early.push_back(message);
+     }
+ }
+ 
++/// What a page's own answer to `_ping,<n>` starts with, `<n>` behind it.
++const PAGE_PONG: &str = "_pong,";
++
++/// Take a page's own `_pong,<n>` for the ping `n`; whether `text` was one.
++fn note_page_pong(client: &Client, text: &str) -> bool {
++    let Some(n) = text.strip_prefix(PAGE_PONG) else {
++        return false;
++    };
++    if let Ok(n) = n.parse::<u64>() {
++        client.note_pong(&n.to_be_bytes());
++    }
++    true
++}
++
+ /// One text the handshake goes on from only once it went, watched as `send_live` watches: a
+ /// peer that takes nothing ends the handshake rather than holding it.
+ async fn handshake_says(client: &Client, text: impl Into<String>) -> bool {
+@@ -429,6 +453,17 @@ pub(crate) struct Connection {
+ }
+ 
+ impl Connection {
++    /// Ping the page ahead of any video, its answer the round trip floor of the display it takes
++    /// (`WsService::seed_floor`).
++    fn ping_opening(&self) {
++        let answered = Arc::downgrade(&self.service);
++        self.client.ping_opening(move |client| {
++            if let Some(service) = answered.upgrade() {
++                service.seed_floor(client);
++            }
++        });
++    }
++
+     pub(crate) fn new(service: Arc<WsService>, client: Arc<Client>) -> Connection {
+         Connection {
+             service,
+@@ -586,12 +621,7 @@ impl Connection {
+         // Behind MODE, which stays the first a page is told, and ahead of all that waits: a page
+         // sends its first SETTINGS as its socket opens, and the rate it kept waits for this
+         // ping's pong (`seat`), read beside this (`read_beside`).
+-        let answered = Arc::downgrade(&service);
+-        self.client.ping_opening(move |client| {
+-            if let Some(service) = answered.upgrade() {
+-                service.seed_floor(client);
+-            }
+-        });
++        self.ping_opening();
+         if secure {
+             // After MODE, which makes the page build the input context this verdict applies to.
+             let granted = service.mk_access_verdict(&perms.role, perms.token.as_deref());
+@@ -719,6 +749,18 @@ impl Connection {
+             self.client.reply(Frame::text("_gz,1"));
+             return Flow::Continue(());
+         }
++        if message == "_ping,1" {
++            // The opening ping may have been a proxy's to answer: the page's own answer replaces
++            // it, still ahead of the first `SETTINGS` and so of any video. Once a socket, since
++            // each ping keeps its answer's callback until a pong comes.
++            if self.client.set_answers_pings() {
++                self.ping_opening();
++            }
++            return Flow::Continue(());
++        }
++        if note_page_pong(&self.client, message) {
++            return Flow::Continue(());
++        }
+         if message == "_pad,1" {
+             // The page drops `0x07` padding unread: its stream may be padded.
+             self.client.set_pad();
+@@ -874,9 +916,15 @@ impl Connection {
+                 };
+                 self.client.note_stamp(sent_ms, said) * 1000.0
+             });
++            let earlier =
++                stamp.is_some_and(|(_, received)| self.client.names_an_earlier_frame(received));
+             let land = {
+                 let mut state = link.lock();
+-                state.note_ack_held_back(frame_id, held_ms, back_ms, now());
++                if earlier {
++                    state.note_earlier_ack(frame_id);
++                } else {
++                    state.note_ack_held_back(frame_id, held_ms, back_ms, now());
++                }
+                 state.sounding.land_due
+             };
+             if land {
+diff --git a/crates/selkies/src/ws/link.rs b/crates/selkies/src/ws/link.rs
+index 32ca3cc6..83e8eb2d 100644
+--- a/crates/selkies/src/ws/link.rs
++++ b/crates/selkies/src/ws/link.rs
+@@ -350,6 +350,13 @@ impl DisplayLink {
+         self.note_ack_held_back(frame_id, held_ms, 0.0, now)
+     }
+ 
++    /// Fold in an ack of a frame of an earlier numbering: the client is alive, and no send
++    /// is answered.
++    pub fn note_earlier_ack(&mut self, frame_id: u16) {
++        self.acknowledged_frame_id = i64::from(frame_id);
++        self.unacked_since = None;
++    }
++
+     /// `note_ack` for an ack its way back held `back_ms` past the least it took, by the
+     /// page's own stamps (`ws::flight`): an upload filling its uplink. That comes off the
+     /// round trip as the page's own hold does: it is none of the stream's queue, which is
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index 3fd010f1..51ba4835 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -3641,36 +3641,42 @@ impl WsService {
+         };
+         debug!(target: "ws", "Resetting frame IDs for display '{display_id}'.");
+         link.lock().reset_frame_ids(now());
+-        let message = format!("PIPELINE_RESETTING {display_id}");
+-        if display_id == PRIMARY_DISPLAY {
+-            let clients: Vec<Arc<Client>> = {
+-                let reg = self.reg.lock();
++        // Everyone the display streams to, whose acks of the old numbering are still on their
++        // way: the primary's viewers with its owner, which may own it by the time theirs arrive.
++        let targets: Vec<Arc<Client>> = {
++            let reg = self.reg.lock();
++            let targets: Vec<Arc<Client>> = if display_id == PRIMARY_DISPLAY {
+                 reg.clients
+                     .values()
+                     .filter(|c| !reg.is_secondary_consumer(c.id))
+                     .cloned()
+                     .collect()
+-            };
+-            self.tell(&clients, &message).await;
+-        } else {
+-            let targets: Vec<Arc<Client>> = {
+-                let reg = self.reg.lock();
++            } else {
+                 reg.streams_to(display_id)
+                     .into_iter()
+                     .filter_map(|id| reg.clients.get(&id).cloned())
+                     .collect()
+             };
+-            for target in targets {
+-                match target
+-                    .send_live(Frame::text(message.clone()), "Pipeline reset")
+-                    .await
+-                {
+-                    Err(SendError::Stalled) => self.discard(&[target.id]),
+-                    Err(_) => {
+-                        warn!(target: "ws", "Could not notify client for '{display_id}' of reset; connection closed.")
+-                    }
+-                    Ok(()) => {}
++            for client in &targets {
++                client.renumbered();
++            }
++            targets
++        };
++        let message = format!("PIPELINE_RESETTING {display_id}");
++        if display_id == PRIMARY_DISPLAY {
++            self.tell(&targets, &message).await;
++            return;
++        }
++        for target in targets {
++            match target
++                .send_live(Frame::text(message.clone()), "Pipeline reset")
++                .await
++            {
++                Err(SendError::Stalled) => self.discard(&[target.id]),
++                Err(_) => {
++                    warn!(target: "ws", "Could not notify client for '{display_id}' of reset; connection closed.")
+                 }
++                Ok(()) => {}
+             }
+         }
+     }
+diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
+index 9543775d..7158117d 100644
+--- a/crates/selkies/src/ws/server_tests.rs
++++ b/crates/selkies/src/ws/server_tests.rs
+@@ -341,6 +341,109 @@ async fn frames_fan_out_as_pixelflux_framed_them_and_acks_measure_the_owner() {
+     }
+ }
+ 
++/// A clock's ping goes to a page that answers them itself as text, past a proxy that would
++/// answer a protocol ping, and its answer is the clock's round trip but no word of the page's.
++#[tokio::test]
++async fn a_page_that_says_so_answers_the_clocks_pings_itself() {
++    let rig = Rig::new();
++    let mut owner = rig.written("a").await;
++    let pings = |page: &RigPage| {
++        let sent = page.page.sent.lock();
++        let protocol = sent.iter().filter(|f| matches!(f, Frame::Ping(_))).count();
++        (protocol, sent.len())
++    };
++    owner.clear().await;
++    owner.client().ping_behind();
++    settle().await;
++    assert_eq!(pings(&owner).0, 1, "a page that said nothing");
++    owner.say("_ping,1").await;
++    settle().await;
++    owner.clear().await;
++    let counter = owner.client().ping_behind();
++    owner.client().fire_ahead(Frame::Ping(Bytes::new()));
++    settle().await;
++    assert!(owner.has(&format!("_ping,{counter}")).await);
++    assert_eq!(pings(&owner).0, 1, "the heartbeat stays the socket's");
++    assert!(owner.client().uplink.lock().ping_outstanding(counter));
++    owner.say(&format!("_pong,{counter}")).await;
++    assert!(!owner.client().uplink.lock().ping_outstanding(counter));
++}
++
++/// The opening ping's answer is a proxy's until the page says it answers pings itself: that
++/// reading goes, and the page's own takes its place.
++#[tokio::test]
++async fn a_page_that_answers_pings_replaces_the_openings_round_trip() {
++    let rig = Rig::new();
++    let mut owner = rig.written("a").await;
++    let client = owner.client().clone();
++    client.ping_opening(|_| {});
++    let proxied = client.uplink.lock().next_ping - 1;
++    client.note_pong(&proxied.to_be_bytes());
++    assert!(client.opening_rtt_ms().is_some());
++    let late = client.ping_behind();
++    client.uplink.lock().observe_floor(250, 1.0);
++    owner.say("_ping,1").await;
++    assert_eq!(client.opening_rtt_ms(), None);
++    client.note_pong(&proxied.to_be_bytes());
++    client.note_pong(&late.to_be_bytes());
++    assert_eq!(client.uplink.lock().rtt_us, None, "nor in the ping clock");
++    assert_eq!(
++        client.uplink.lock().observe_floor(42_000, 2.0),
++        42_000,
++        "nor in its floor"
++    );
++    assert_eq!(
++        client.opening_rtt_ms(),
++        None,
++        "a late answer of the proxy's"
++    );
++    let own = client.uplink.lock().next_ping - 1;
++    assert!(own > proxied);
++    owner.say("_ping,1").await;
++    assert_eq!(
++        client.uplink.lock().next_ping - 1,
++        own,
++        "said again, it pings no more"
++    );
++    owner.say(&format!("_pong,{own}")).await;
++    assert!(client.opening_rtt_ms().is_some());
++}
++
++/// An encoder that restarts numbers its frames from the start again, and the page's acks of the
++/// frames before it are still on their way: none of them answers the new frame of its id.
++#[tokio::test]
++async fn an_ack_from_before_a_restart_is_no_round_trip_of_the_new_frames() {
++    let rig = Rig::new();
++    let mut owner = rig.written("a").await;
++    let capture = rig.primary_capture();
++    capture.deliver(1, 1, true);
++    settle().await;
++    let counted = |page: &RigPage| page.binaries().iter().map(Bytes::len).sum::<usize>();
++    let before = counted(&owner);
++    let viewer = rig.viewer().await;
++    settle().await;
++    rig.service
++        .reset_frame_ids_and_notify(PRIMARY_DISPLAY)
++        .await;
++    assert!(
++        viewer.client().names_an_earlier_frame(0),
++        "a viewer may own the display by its next ack"
++    );
++    capture.deliver(1, 1, true);
++    settle().await;
++    let link = rig.service.link(PRIMARY_DISPLAY).unwrap();
++    owner
++        .say(&format!("CLIENT_FRAME_ACK 1 0 1763700000123.4 {before}"))
++        .await;
++    assert_eq!(link.lock().rtt_floor_ms, None, "the frame 1 before");
++    let after = counted(&owner);
++    assert!(after > before, "the new frame 1 went out");
++    owner
++        .say(&format!("CLIENT_FRAME_ACK 1 0 1763700000173.4 {after}"))
++        .await;
++    assert!(link.lock().rtt_floor_ms.is_some(), "the new frame 1");
++}
++
+ #[tokio::test]
+ async fn still_updates_reach_the_pages_that_lay_them_over_their_video_ahead_of_their_frame() {
+     use pixelflux::sink::StillUpdate;
+diff --git a/crates/selkies/src/ws/uplink.rs b/crates/selkies/src/ws/uplink.rs
+index c2611e17..49ea29ca 100644
+--- a/crates/selkies/src/ws/uplink.rs
++++ b/crates/selkies/src/ws/uplink.rs
+@@ -128,6 +128,14 @@ impl Uplink {
+         counter.to_be_bytes().to_vec()
+     }
+ 
++    /// Forget every round trip read and every ping still out: another peer answers from here on,
++    /// as where the page takes the pings over from a proxy (`Client::set_answers_pings`).
++    pub fn answered_anew(&mut self) {
++        self.pending.clear();
++        self.rtt_us = None;
++        self.floors = FloorHistory::default();
++    }
++
+     /// Resolve one received pong against the clock; whether it matched a ping of ours.
+     pub fn note_pong(&mut self, payload: &[u8], now: f64) -> bool {
+         let Ok(bytes) = <[u8; 8]>::try_from(payload) else {
+diff --git a/crates/xtask/src/suites/table.rs b/crates/xtask/src/suites/table.rs
+index 5c2d8a7c..59703a8a 100644
+--- a/crates/xtask/src/suites/table.rs
++++ b/crates/xtask/src/suites/table.rs
+@@ -837,7 +837,7 @@ pub static SUITES: &[Suite] = &[
+         path: "e2e/encoder_support.spec.ts",
+         tier: "e2e",
+         timeout: 900,
+-        selectors: &["menu", "pinned"],
++        selectors: &["menu", "pinned", "handover"],
+         name: None,
+     },
+     Suite {
+diff --git a/tests/e2e/encoder_support.spec.ts b/tests/e2e/encoder_support.spec.ts
+index daef607a..c07d75b7 100644
+--- a/tests/e2e/encoder_support.spec.ts
++++ b/tests/e2e/encoder_support.spec.ts
+@@ -15,7 +15,9 @@
+ // WebRTC core is told by the server once the browser's answer left the codec
+ // out. Chromium on Linux plays no H.265, which is the case driven here, and
+ // WebKit with its H.264 taken away, over WebSockets: its video worker goes on
+-// receiving that stream, whose frames start the page's.
++// receiving that stream, whose frames start the page's. A page beside the
++// display's owner is told the same of the owner's pick, and asks for an
++// encoder it can play once the owner left and the display is its own.
+ import type { Page } from '@playwright/test';
+ import { test } from '@playwright/test';
+ 
+@@ -186,7 +188,31 @@ async function pinnedBlock(host: Host, mode: string, codec: typeof H265 | typeof
+     return res;
+ }
+ 
+-for (const which of ['menu', 'pinned']) {
++/** A page that cannot play the owner's stream, beside the owner and after it left. */
++async function handoverBlock(host: Host): Promise<Checks> {
++    const res = new Checks('encoder-handover');
++    const { url } = await host.start({ label: 'handover' });
++    const browser = await launchBrowser('chromium');
++    try {
++        const owner = await (await browser.newContext()).newPage();
++        await owner.goto(url);
++        res.check('the owner streams', await waitWsVideo(owner, 30) !== null);
++        const context = await browser.newContext();
++        await context.addInitScript({ content: NO_H264_JS });
++        const beside = await context.newPage();
++        await beside.goto(url);
++        const shown = await waitNotice(beside, `${H264} video, which this browser cannot decode`, 15);
++        res.check("a page beside it says its browser cannot play the owner's pick", shown?.includes('cannot decode'), shown);
++        await owner.context().close();
++        res.check('and plays the display once it is its own', await waitWsVideo(beside, 20) !== null);
++    } finally {
++        await browser.close();
++        await host.stop();
++    }
++    return res;
++}
++
++for (const which of ['menu', 'pinned', 'handover']) {
+     test(which, async () => {
+         const host = new Host(suiteOf(import.meta.filename));
+         const failures: string[] = [];
+@@ -203,6 +229,8 @@ for (const which of ['menu', 'pinned']) {
+                 for (const dashboard of LAYOUTS) {
+                     for (const mode of MODES) ran(await menuBlock(host, dashboard, mode));
+                 }
++            } else if (which === 'handover') {
++                ran(await handoverBlock(host));
+             } else {
+                 for (const mode of MODES) ran(await pinnedBlock(host, mode, H265));
+                 ran(await pinnedBlock(host, 'websockets', H264));
+diff --git a/tests/tools/socket_worker_sent_probe_audit.ts b/tests/tools/socket_worker_sent_probe_audit.ts
+index 1b61d4bb..d894b3a5 100644
+--- a/tests/tools/socket_worker_sent_probe_audit.ts
++++ b/tests/tools/socket_worker_sent_probe_audit.ts
+@@ -14,7 +14,8 @@
+  * count staying up is probed, that the server's echo discounts what the count
+  * still holds of the bytes sent before the probe and nothing sent after it,
+  * that a stale echo changes nothing, and that a browser whose count is honest
+- * reports exactly what it did before.
++ * reports exactly what it did before. The worker answers the server's
++ * `_ping,<n>` too.
+  *
+  * Prints one PASS/FAIL line per check and exits non-zero if any failed.
+  * @module
+@@ -151,5 +152,14 @@ check('and reported in full meanwhile', honestStalled === 200000 + '_sent,2'.len
+ check('its echo discounts nothing', honestAfterEcho === 0, honestAfterEcho);
+ check('the next message is counted in full', honestNext === 30000, honestNext);
+ check('an unanswered probe is repeated no sooner than every 2 s', honestReprobes <= 3, honestReprobes);
++// The server's own ping is answered where the socket is read, its number as it came: past what
++// a page's `Number` holds.
++post(scope, { type: 'open', url: 'ws://stub', primary: true });
++s = opened();
++const toldBefore = toPage.length;
++receive(s, '_ping,9223372036854775809');
++check("the server's ping is answered as it came, the page not told",
++  s.sent.at(-1) === '_pong,9223372036854775809' && toPage.length === toldBefore, s.sent);
++
+ console.log(`[socket-worker-sent-probe] ${passed} passed, ${failed} failed`);
+ process.exit(failed ? 1 : 0);
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index 5dfdc3df..d8a76623 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -43,7 +43,8 @@
+  * deepened by (AUDIO_PATH_HOLD_MS).
+  * From the client: `0x02` microphone Opus, `0x06` webcam frames
+  * (startWebcamCapture), and `0x05` gzipped large text once the server echoed
+- * `_gz,1`. Text messages are control. The client sends `SETTINGS,{json}`,
++ * `_gz,1`. Text messages are control. `_ping,<n>` is answered `_pong,<n>` at
++ * once, which the client advertises as `_ping,1`. The client sends `SETTINGS,{json}`,
+  * `r,WxH,displayId`, `START_VIDEO`, `STOP_VIDEO`, `START_AUDIO`, `STOP_AUDIO`,
+  * `REQUEST_KEYFRAME`, `LOST_FRAME <id>` (a frame the decoder dropped, which
+  * the encoder then predicts past), `DECODE_PACE <fps>` (the rate the decoder
+@@ -7731,6 +7732,8 @@ self.onmessage = (e) => {
+           d = whole.buffer;
+         }
+       }
++      // Answered here, at once: the server reads this path by it.
++      else if (d.startsWith('_ping,')) { try { send('_pong,' + d.slice(6)); } catch (err) {} return; }
+       const at = statsOn ? performance.timeOrigin + performance.now() : 0;
+       if (audioPort && audioOn && primary && d instanceof ArrayBuffer &&
+           d.byteLength >= 2 && new Uint8Array(d, 0, 1)[0] === 0x01) {
+@@ -8648,7 +8651,12 @@ class WorkerWebSocket {
+     direct.binaryType = 'arraybuffer';
+     let received = 0;
+     const countReceived = (event: MessageEvent): void => {
+-      if (event.data instanceof ArrayBuffer) received += event.data.byteLength;
++      const data: unknown = event.data;
++      if (data instanceof ArrayBuffer) received += data.byteLength;
++      else if (typeof data === 'string' && data.startsWith('_ping,')) {
++        event.stopImmediatePropagation();
++        try { direct.send('_pong,' + data.slice(6)); } catch (e) { /* a closing socket */ }
++      }
+     };
+     direct.addEventListener('message', countReceived);
+     directReceived = () => received;
+@@ -8851,6 +8859,9 @@ class WorkerWebSocket {
+     if (typeof DecompressionStream !== 'undefined') {
+       try { websocket!.send('_gz,1'); } catch (e) { /* handshake is best-effort */ }
+     }
++    // The server's `_ping,<n>` is answered where the socket is read, past proxies that answer
++    // a protocol ping themselves.
++    try { websocket!.send('_ping,1'); } catch (e) { /* handshake is best-effort */ }
+     // Padding frames (0x07) are dropped unread, so the server may probe this path with them.
+     try { websocket!.send('_pad,1'); } catch (e) { /* handshake is best-effort */ }
+     // Pieces (0x09) of a large message are joined back before anything reads them.
+@@ -9390,6 +9401,13 @@ class WorkerWebSocket {
+         // now. A page that owned the display before sends no first SETTINGS
+         // again, which alone carries the window size, so the size goes too.
+         console.log('[websockets] This page owns the display now.');
++        // A codec refused beside the owner was the owner's pick, and a refusal
++        // here said nothing of what the server holds: this page may ask now.
++        if (codecRefusalUnanswerable) {
++          encoderLocked = false;
++          endCodecRefusal();
++          answerRefusedCodec(currentEncoderMode, codecOfEncoder(currentEncoderMode));
++        }
+         sendFullSettingsUpdateToServer('display owner');
+         if (typeof handleResizeUI_globalRef === 'function') handleResizeUI_globalRef();
+         return;
+-- 
+2.53.0
+

@@ -404,6 +404,9 @@ async def test_single_upstream_index_assets_api_and_ws(tmp_path):
         assert (await (await c.get("/assets/app.js", headers=h)).text()) == "js();"
         r = await c.post("/api/upload", data=b"12345", headers=h)
         assert (await r.text()) == "got 5"
+        for origin, want in (("https://evil.example", 403), (str(c.make_url("/")), 200)):
+            r = await c.post("/api/upload", data=b"12345", headers={**h, "Origin": origin})
+            assert r.status == want
         for path in ("/api/websockets", "/websockets", "/websocket"):
             ws = await c.ws_connect(path, headers=h)
             msg = await ws.receive()

@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-build <build@localhost>
+Date: Mon, 21 Dec 2026 07:12:14 -0500
+Subject: [PATCH] feat(windows): faster resize: 150 ms client debounce, no
+ clamp to a transient desktop
+
+The web client waited 500 ms (WebRTC up to 1 s) after the last resize
+event before asking for the new size; 150 ms keeps a drag to one
+request while a settled resize goes at once.
+
+On Windows a desktop read larger than the size asked is read again for
+up to a second: the host can extend it onto connected but dark displays
+for a moment after one arrives, and clamping to that captured a size
+nobody asked for (800x458 for a 1100x800 page).
+---
+ crates/selkies/src/display/resize_stub.rs | 23 ++++++++++++++++++++---
+ web/selkies-web-core/selkies-wr-core.ts   |  4 ++--
+ web/selkies-web-core/selkies-ws-core.ts   |  2 +-
+ 3 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/crates/selkies/src/display/resize_stub.rs b/crates/selkies/src/display/resize_stub.rs
+index ce1a96ef..aa52de14 100644
+--- a/crates/selkies/src/display/resize_stub.rs
++++ b/crates/selkies/src/display/resize_stub.rs
+@@ -216,11 +216,28 @@ pub async fn grow_framebuffer(_w: i32, _h: i32) -> bool {
+     false
+ }
+ 
+-/// Windows has no framebuffer root separate from its outputs: the layout pass already
+-/// verified every output it moved or mode-set and reported each realized rectangle.
++/// The virtual desktop's realized size, `fallback` being the size asked for.
++///
++/// Windows can extend the desktop onto connected but dark displays for a moment after one
++/// arrives, until whoever owns the layout puts it right, so a desktop larger than asked is read
++/// again for up to a second before it is taken: clamping to it would capture a size nobody
++/// asked for.
+ #[cfg(target_os = "windows")]
+ pub async fn read_realized_root(fallback: (i32, i32)) -> (i32, i32) {
+-    fallback
++    let read = || async move {
++        tokio::task::spawn_blocking(move || super::win32_display::desktop_size(fallback))
++            .await
++            .unwrap_or(fallback)
++    };
++    let mut size = read().await;
++    for _ in 0..20 {
++        if size.0 <= fallback.0 && size.1 <= fallback.1 {
++            break;
++        }
++        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
++        size = read().await;
++    }
++    size
+ }
+ 
+ #[cfg(not(target_os = "windows"))]
+diff --git a/web/selkies-web-core/selkies-wr-core.ts b/web/selkies-web-core/selkies-wr-core.ts
+index 7f6fca5d..9407dd62 100644
+--- a/web/selkies-web-core/selkies-wr-core.ts
++++ b/web/selkies-web-core/selkies-wr-core.ts
+@@ -454,7 +454,7 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 	let statusDisplayElement: HTMLDivElement | null = null;
+ 	let rtime: Date | null = null;
+ 	/** Resize debounce delay in milliseconds. */
+-	let rdelta = 500;
++	let rdelta = 150;
+ 	let rtimeout = false;
+ 	let manualWidth: number | null, manualHeight: number | null = 0;
+ 	window.manualResolution = false;
+@@ -4324,7 +4324,7 @@ perms = parsed;
+ 			playButtonElement = null;
+ 			statusDisplayElement = null;
+ 			rtime = null;
+-			rdelta = 500;
++			rdelta = 150;
+ 			rtimeout = false;
+ 			manualWidth = 0;
+ 			manualHeight = 0;
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index a874e8fb..2241267a 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -5753,7 +5753,7 @@ const initializeInput = (): void => {
+   // screen's scaling is in force before the stream is sized for it.
+   screenWatch?.stop();
+   screenWatch = watchScreen(followScreenScaling);
+-  originalWindowResizeHandler = debounce((): void => { screenWatch?.check(); maybeFollowDpr(); handleResizeUI(); }, 500);
++  originalWindowResizeHandler = debounce((): void => { screenWatch?.check(); maybeFollowDpr(); handleResizeUI(); }, 150);
+ 
+   /**
+    * Re-runs the automatic resize when devicePixelRatio changes. The stream
+-- 
+2.53.0
+

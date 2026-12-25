@@ -1,0 +1,1001 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: styx-agent <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:13:39 -0500
+Subject: [PATCH] feat(pixelflux): DXGI desktop duplication capture for the
+ secure desktop
+
+Windows.Graphics.Capture refuses SYSTEM and cannot see Winlogon or UAC
+desktops. Add a DXGI Desktop Duplication source beside it, selected with
+SELKIES_WIN_CAPTURE=wgc|dda|auto (auto = DDA as LocalSystem, else WGC, with
+a fall back to DDA when WGC cannot start). The capture thread follows the
+input desktop and reopens the duplication on access loss or mode change.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/pixelflux/Cargo.toml             |   1 +
+ crates/pixelflux/src/windows/dda.rs     | 182 ++++++++
+ crates/pixelflux/src/windows/desktop.rs | 121 ++++++
+ crates/pixelflux/src/windows/mod.rs     | 535 ++++++++++++++++--------
+ 4 files changed, 672 insertions(+), 167 deletions(-)
+ create mode 100644 crates/pixelflux/src/windows/dda.rs
+ create mode 100644 crates/pixelflux/src/windows/desktop.rs
+
+diff --git a/crates/pixelflux/Cargo.toml b/crates/pixelflux/Cargo.toml
+index c644d641..b11b891e 100644
+--- a/crates/pixelflux/Cargo.toml
++++ b/crates/pixelflux/Cargo.toml
+@@ -147,6 +147,7 @@ windows = { version = '0.62', features = [
+     'Win32_Graphics_Gdi',
+     'Win32_System_Com',
+     'Win32_System_IO',
++    'Win32_System_StationsAndDesktops',
+     'Win32_System_Threading',
+     'Win32_System_WindowsProgramming',
+     'Win32_Security',
+diff --git a/crates/pixelflux/src/windows/dda.rs b/crates/pixelflux/src/windows/dda.rs
+new file mode 100644
+index 00000000..cfad3a97
+--- /dev/null
++++ b/crates/pixelflux/src/windows/dda.rs
+@@ -0,0 +1,182 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! DXGI Desktop Duplication as a frame source.
++//!
++//! Windows.Graphics.Capture refuses SYSTEM and cannot see the secure desktops, so a capture
++//! that has to show the login screen, the lock screen's password prompt, and UAC consent runs
++//! on desktop duplication instead. Duplication is bound to the desktop the calling thread is
++//! attached to when it is created, so [`Dda::open`] first follows the input desktop, and a
++//! desktop switch or mode change surfaces as [`DdaFrame::Lost`], after which the caller opens a
++//! new duplication. Every acquired frame is copied into one persistent texture of the capture
++//! device, which is what the encoders register and read.
++
++use windows::Win32::Graphics::Direct3D11::{
++    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
++    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D,
++};
++use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
++use windows::Win32::Graphics::Dxgi::{
++    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT,
++    DXGI_OUTDUPL_FRAME_INFO, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5,
++    IDXGIOutputDuplication, IDXGIResource,
++};
++use windows::Win32::Graphics::Gdi::HMONITOR;
++use windows::core::Interface;
++
++use super::desktop::follow_input_desktop;
++use super::geometry::Size;
++
++/// What one [`Dda::next`] call produced.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(super) enum DdaFrame {
++    /// The persistent texture holds a new picture.
++    New,
++    /// Nothing visible changed within the timeout.
++    Unchanged,
++    /// The duplication is no longer valid; open a new one.
++    Lost,
++}
++
++/// One output duplication and the texture its frames are copied into.
++pub(super) struct Dda {
++    dup: IDXGIOutputDuplication,
++    copy: ID3D11Texture2D,
++    copy_resource: ID3D11Resource,
++    size: Size,
++}
++
++/// The adapter and output that drive `monitor`.
++pub(super) fn output_for_monitor(
++    factory: &IDXGIFactory1,
++    monitor: HMONITOR,
++) -> Result<(IDXGIAdapter1, IDXGIOutput1), String> {
++    let mut a = 0u32;
++    while let Ok(adapter) = unsafe { factory.EnumAdapters1(a) } {
++        let mut o = 0u32;
++        while let Ok(output) = unsafe { adapter.EnumOutputs(o) } {
++            if unsafe { output.GetDesc() }.is_ok_and(|desc| desc.Monitor == monitor) {
++                let output = output
++                    .cast::<IDXGIOutput1>()
++                    .map_err(|e| format!("output as IDXGIOutput1: {e}"))?;
++                return Ok((adapter, output));
++            }
++            o += 1;
++        }
++        a += 1;
++    }
++    Err("no DXGI output drives the monitor".to_string())
++}
++
++impl Dda {
++    /// Start duplicating `output` on `device`, which must be on the output's adapter. Follows
++    /// the input desktop first, since the duplication belongs to the desktop of its creator.
++    pub(super) fn open(device: &ID3D11Device, output: &IDXGIOutput1) -> Result<Self, String> {
++        if let Err(e) = follow_input_desktop() {
++            crate::log::debug!("[Windows] input desktop not followed: {e}");
++        }
++        let dup = match output.cast::<IDXGIOutput5>() {
++            Ok(output5) => {
++                unsafe { output5.DuplicateOutput1(device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM]) }
++                    .or_else(|_| unsafe { output.DuplicateOutput(device) })
++            }
++            Err(_) => unsafe { output.DuplicateOutput(device) },
++        }
++        .map_err(|e| format!("DuplicateOutput: {e}"))?;
++        let desc = unsafe { dup.GetDesc() };
++        let size = Size {
++            width: desc.ModeDesc.Width,
++            height: desc.ModeDesc.Height,
++        };
++        let texture_desc = D3D11_TEXTURE2D_DESC {
++            Width: size.width,
++            Height: size.height,
++            MipLevels: 1,
++            ArraySize: 1,
++            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
++            SampleDesc: DXGI_SAMPLE_DESC {
++                Count: 1,
++                Quality: 0,
++            },
++            Usage: D3D11_USAGE_DEFAULT,
++            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
++            CPUAccessFlags: 0,
++            MiscFlags: 0,
++        };
++        let mut copy: Option<ID3D11Texture2D> = None;
++        unsafe { device.CreateTexture2D(&texture_desc, None, Some(&mut copy)) }
++            .map_err(|e| format!("CreateTexture2D for the duplication copy: {e}"))?;
++        let copy = copy.ok_or("CreateTexture2D returned no texture")?;
++        let copy_resource = copy
++            .cast()
++            .map_err(|e| format!("copy as ID3D11Resource: {e}"))?;
++        Ok(Self {
++            dup,
++            copy,
++            copy_resource,
++            size,
++        })
++    }
++
++    /// Wait up to `timeout_ms` for a new picture and copy it into the persistent texture.
++    /// A pointer-only update is not a new picture: the pointer is not captured into frames.
++    pub(super) fn next(
++        &mut self,
++        ctx: &ID3D11DeviceContext,
++        timeout_ms: u32,
++    ) -> Result<DdaFrame, String> {
++        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
++        let mut resource: Option<IDXGIResource> = None;
++        match unsafe {
++            self.dup
++                .AcquireNextFrame(timeout_ms, &mut info, &mut resource)
++        } {
++            Ok(()) => {}
++            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(DdaFrame::Unchanged),
++            Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST || e.code() == DXGI_ERROR_INVALID_CALL => {
++                return Ok(DdaFrame::Lost);
++            }
++            Err(e) => return Err(format!("AcquireNextFrame: {e}")),
++        }
++        let picture = info.LastPresentTime != 0;
++        if picture {
++            let source: Result<ID3D11Resource, _> = resource
++                .as_ref()
++                .ok_or_else(|| "AcquireNextFrame returned no resource".to_string())
++                .and_then(|r| {
++                    r.cast()
++                        .map_err(|e| format!("frame as ID3D11Resource: {e}"))
++                });
++            match source {
++                Ok(source) => unsafe {
++                    ctx.CopyResource(&self.copy_resource, &source);
++                },
++                Err(e) => {
++                    drop(resource);
++                    let _ = unsafe { self.dup.ReleaseFrame() };
++                    return Err(e);
++                }
++            }
++        }
++        drop(resource);
++        let _ = unsafe { self.dup.ReleaseFrame() };
++        Ok(if picture {
++            DdaFrame::New
++        } else {
++            DdaFrame::Unchanged
++        })
++    }
++
++    /// The texture holding the latest picture.
++    pub(super) fn texture(&self) -> &ID3D11Texture2D {
++        &self.copy
++    }
++
++    /// The duplicated output's size in pixels.
++    pub(super) fn size(&self) -> Size {
++        self.size
++    }
++}
+diff --git a/crates/pixelflux/src/windows/desktop.rs b/crates/pixelflux/src/windows/desktop.rs
+new file mode 100644
+index 00000000..1f8a6fc1
+--- /dev/null
++++ b/crates/pixelflux/src/windows/desktop.rs
+@@ -0,0 +1,121 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! Attaching a thread to the desktop that receives input.
++//!
++//! Winlogon, the lock screen's password prompt, and UAC consent run on desktops other than the
++//! user's `Default`. Capture, injection and cursor reads see only the desktop their thread is
++//! attached to, so each such thread re-attaches to the input desktop whenever it changes.
++//! Only a process with the rights of SYSTEM can open the secure desktops; for any other
++//! process the call fails without changing anything.
++
++use std::cell::RefCell;
++
++use windows::Win32::System::StationsAndDesktops::{
++    CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, GetThreadDesktop,
++    GetUserObjectInformationW, HDESK, OpenInputDesktop, SetThreadDesktop, UOI_NAME,
++};
++use windows::Win32::System::Threading::GetCurrentThreadId;
++
++const GENERIC_ALL: u32 = 0x1000_0000;
++
++thread_local! {
++    /// The desktop handle this thread is attached to. A thread's desktop handle must stay open
++    /// while the thread uses it, so the previous one is closed only after the next is attached.
++    static ATTACHED: RefCell<Option<HDESK>> = const { RefCell::new(None) };
++}
++
++/// The name of `desktop`, as `Default`, `Winlogon` or `Screen-saver`.
++fn desktop_name(desktop: HDESK) -> Result<String, String> {
++    let mut buffer = [0u16; 128];
++    let mut needed = 0u32;
++    // SAFETY: the buffer and its byte length describe the same allocation.
++    unsafe {
++        GetUserObjectInformationW(
++            windows::Win32::Foundation::HANDLE(desktop.0),
++            UOI_NAME,
++            Some(buffer.as_mut_ptr().cast()),
++            u32::try_from(std::mem::size_of_val(&buffer)).unwrap_or(0),
++            Some(&mut needed),
++        )
++    }
++    .map_err(|e| format!("GetUserObjectInformationW: {e}"))?;
++    let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
++    Ok(String::from_utf16_lossy(&buffer[..len]))
++}
++
++/// Attach the calling thread to the current input desktop. Returns `Ok(true)` when the thread
++/// moved to a different desktop than it was on, `Ok(false)` when it already was on it.
++///
++/// A thread with windows or hooks on its current desktop cannot move; that failure is an
++/// error, as is a process without the rights to open the input desktop.
++pub fn follow_input_desktop() -> Result<bool, String> {
++    // SAFETY: the opened handle is either stored in the thread-local, which closes the one it
++    // replaces, or closed right here; none is used after being closed.
++    unsafe {
++        let input = OpenInputDesktop(
++            DESKTOP_CONTROL_FLAGS(0),
++            false,
++            DESKTOP_ACCESS_FLAGS(GENERIC_ALL),
++        )
++        .map_err(|e| format!("OpenInputDesktop: {e}"))?;
++        let current = GetThreadDesktop(GetCurrentThreadId()).ok();
++        let same = match (current, desktop_name(input)) {
++            (Some(current), Ok(wanted)) => desktop_name(current).is_ok_and(|have| have == wanted),
++            _ => false,
++        };
++        if same {
++            let _ = CloseDesktop(input);
++            return Ok(false);
++        }
++        if let Err(e) = SetThreadDesktop(input) {
++            let _ = CloseDesktop(input);
++            return Err(format!("SetThreadDesktop: {e}"));
++        }
++        ATTACHED.with(|slot| {
++            if let Some(previous) = slot.borrow_mut().replace(input) {
++                let _ = CloseDesktop(previous);
++            }
++        });
++        Ok(true)
++    }
++}
++
++/// Whether this process runs as LocalSystem, the one account that can open the secure desktops
++/// and the one Windows.Graphics.Capture refuses.
++pub fn running_as_system() -> bool {
++    use windows::Win32::Foundation::{CloseHandle, HANDLE};
++    use windows::Win32::Security::{
++        GetTokenInformation, IsWellKnownSid, TOKEN_QUERY, TOKEN_USER, TokenUser, WinLocalSystemSid,
++    };
++    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
++    // SAFETY: the buffer is sized by the first GetTokenInformation call and holds a TOKEN_USER
++    // whose SID points into the same buffer; the token handle is closed before returning.
++    unsafe {
++        let mut token = HANDLE::default();
++        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
++            return false;
++        }
++        let mut needed = 0u32;
++        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
++        let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
++        let system = GetTokenInformation(
++            token,
++            TokenUser,
++            Some(buffer.as_mut_ptr().cast()),
++            needed,
++            &mut needed,
++        )
++        .is_ok()
++            && IsWellKnownSid(
++                (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid,
++                WinLocalSystemSid,
++            )
++            .as_bool();
++        let _ = CloseHandle(token);
++        system
++    }
++}
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index d1874b09..01c44826 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -57,7 +57,7 @@ use libloading::Library;
+ use nvcodec_sys::*;
+ 
+ use windows::Graphics::Capture::{
+-    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem,
++    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
+ };
+ use windows::Graphics::DirectX::Direct3D11::{IDirect3DDevice, IDirect3DSurface};
+ use windows::Graphics::DirectX::DirectXPixelFormat;
+@@ -67,10 +67,11 @@ use windows::Win32::Graphics::Direct3D::{
+ };
+ use windows::Win32::Graphics::Direct3D11::{
+     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+-    D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11Texture2D,
++    D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+ };
+ use windows::Win32::Graphics::Dxgi::{
+     CreateDXGIFactory1, DXGI_ADAPTER_DESC1, IDXGIAdapter, IDXGIAdapter1, IDXGIFactory1,
++    IDXGIOutput1,
+ };
+ use windows::Win32::Graphics::Gdi::{
+     DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
+@@ -92,6 +93,8 @@ use crate::encoders::reference::Reference;
+ use crate::encoders::software::{EncodedStripe, FrameTiming};
+ 
+ pub(crate) mod computer_use;
++mod dda;
++pub mod desktop;
+ mod geometry;
+ mod scale;
+ mod software;
+@@ -1167,7 +1170,7 @@ fn frame_texture(frame: &Direct3D11CaptureFrame) -> Result<ID3D11Texture2D, Stri
+ /// reconfiguration: replacing gamma or a GOP applies to the next frame, never partially.
+ fn apply_live_controls(
+     controls: &Controls,
+-    session: &windows::Graphics::Capture::GraphicsCaptureSession,
++    session: Option<&GraphicsCaptureSession>,
+     encoder: &mut CaptureEncoder,
+     settings: &mut CaptureSettings,
+     period: &mut Duration,
+@@ -1218,50 +1221,74 @@ fn apply_live_controls(
+         settings.video_streaming_mode = tunables.video_streaming_mode;
+         settings.cursor_size_cap = tunables.cursor_size_cap;
+         encoder.update_tunables(settings)?;
+-        if let Err(error) = session.SetIsCursorCaptureEnabled(false) {
++        if let Some(Err(error)) = session.map(|s| s.SetIsCursorCaptureEnabled(false)) {
+             eprintln!("[Windows] cursor capture into frames could not be disabled: {error}");
+         }
+     }
+     Ok(())
+ }
+ 
+-/// Run the capture: bring the device, the capture item, the frame pool, and the NVENC
+-/// session up, signal `started` once the pipeline is live (`Err` where it came up short, so
+-/// the caller can fail the start), then encode every frame the pool delivers into one
+-/// [`EncodedStripe`] and hand it to `on_frame`, until `controls.stop`.
+-///
+-/// This is the body of the capture thread `ScreenCapture::start_capture` spawns: everything
+-/// it touches — the D3D11 device, the frame pool, the NVENC session — is created and
+-/// released on that thread, and the only things that cross a thread boundary are the
+-/// atomics in `controls` and the frames handed to `on_frame`. The frame is encoded in place
+-/// as a D3D11 texture registered with NVENC; the bitstream is copied out of the locked
+-/// output buffer, and that copy is the CPU's only share of the frame.
+-pub fn run_capture<F>(
+-    settings: CaptureSettings,
+-    controls: Arc<Controls>,
+-    started: std::sync::mpsc::Sender<Result<(), String>>,
+-    mut on_frame: F,
+-) -> Result<(), String>
+-where
+-    F: FnMut(Vec<EncodedStripe>),
+-{
+-    let _com = ComApartment::init();
+-    let _report = crate::report::enter(&controls.report);
+-    let (mut item, display_name) = capture_item(settings.display_id)?;
+-    let factory: IDXGIFactory1 =
+-        unsafe { CreateDXGIFactory1() }.map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
+-    let (adapter, adapter_desc, nvidia) = pick_adapter(&factory)?;
++/// Which API supplies the frames.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++enum Backend {
++    Wgc,
++    Dda,
++}
++
++/// The backend `SELKIES_WIN_CAPTURE` (`wgc`, `dda`, or `auto`) selects, and whether it was
++/// forced. `auto` picks desktop duplication for a SYSTEM process, which Windows.Graphics.Capture
++/// refuses, and Windows.Graphics.Capture otherwise.
++fn capture_backend() -> (Backend, bool) {
++    match std::env::var("SELKIES_WIN_CAPTURE")
++        .unwrap_or_default()
++        .to_ascii_lowercase()
++        .as_str()
++    {
++        "wgc" => (Backend::Wgc, true),
++        "dda" => (Backend::Dda, true),
++        _ if desktop::running_as_system() => (Backend::Dda, false),
++        _ => (Backend::Wgc, false),
++    }
++}
++
++/// Where frames come from, with what each API needs to keep producing them.
++enum Source {
++    Wgc {
++        winrt: IDirect3DDevice,
++        pool: Direct3D11CaptureFramePool,
++        session: GraphicsCaptureSession,
++    },
++    Dda {
++        dda: Option<dda::Dda>,
++        output: IDXGIOutput1,
++        context: ID3D11DeviceContext,
++    },
++}
++
++/// A capture source with the device and adapter it runs on.
++struct Opened {
++    source: Source,
++    device: ID3D11Device,
++    adapter_desc: String,
++    hardware_device: bool,
++    nvidia: bool,
++    size: Size,
++    display_name: String,
++}
++
++/// Start Windows.Graphics.Capture on `display_id`.
++fn open_wgc(factory: &IDXGIFactory1, display_id: u32) -> Result<Opened, String> {
++    let (item, display_name) = capture_item(display_id)?;
++    let (adapter, adapter_desc, nvidia) = pick_adapter(factory)?;
+     let (device, adapter_desc, hardware_device) =
+         create_render_device(adapter.as_ref(), &adapter_desc)?;
+     let winrt = winrt_device(&device)?;
+-    let size = item.Size().map_err(|e| format!("capture item size: {e}"))?;
+-    let (mut width, mut height) = (size.Width as u32, size.Height as u32);
+-    let mut geometry = geometry::fit(&settings, Size::from_winrt(size));
+-    let mut pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
++    let item_size = item.Size().map_err(|e| format!("capture item size: {e}"))?;
++    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+         &winrt,
+         DirectXPixelFormat::B8G8R8A8UIntNormalized,
+         3,
+-        size,
++        item_size,
+     )
+     .map_err(|e| format!("CreateFreeThreaded: {e}"))?;
+     let mut session = pool
+@@ -1273,11 +1300,139 @@ where
+     session
+         .StartCapture()
+         .map_err(|e| format!("StartCapture: {e}"))?;
++    Ok(Opened {
++        source: Source::Wgc {
++            winrt,
++            pool,
++            session,
++        },
++        device,
++        adapter_desc,
++        hardware_device,
++        nvidia,
++        size: Size::from_winrt(item_size),
++        display_name,
++    })
++}
++
++/// Start desktop duplication on `display_id`, on the adapter that drives it.
++fn open_dda(factory: &IDXGIFactory1, display_id: u32) -> Result<Opened, String> {
++    let monitor = monitors()
++        .into_iter()
++        .nth(display_id as usize)
++        .ok_or_else(|| format!("no Windows display with display id {display_id}"))?;
++    let (adapter, output) = dda::output_for_monitor(factory, monitor.handle)?;
++    let desc = unsafe { adapter.GetDesc1() }.map_err(|e| format!("GetDesc1: {e}"))?;
++    let (device, adapter_desc, hardware_device) =
++        create_render_device(Some(&adapter), &adapter_name(&desc))?;
++    let context =
++        unsafe { device.GetImmediateContext() }.map_err(|e| format!("GetImmediateContext: {e}"))?;
++    let dda = dda::Dda::open(&device, &output)?;
++    let size = dda.size();
++    Ok(Opened {
++        size,
++        source: Source::Dda {
++            dda: Some(dda),
++            output,
++            context,
++        },
++        device,
++        adapter_desc,
++        hardware_device,
++        nvidia: desc.VendorId == 0x10DE,
++        display_name: if monitor.primary {
++            "the primary monitor".to_string()
++        } else {
++            format!("display {display_id}")
++        },
++    })
++}
++
++/// Build the encoder for a new native size after a mode change, renumbering a software stream
++/// from `frame_id` so the stream stays continuous. The old encoder is dropped first, so its
++/// registrations are released while the textures they name are alive.
++fn reopen_encoder(
++    encoder: &mut CaptureEncoder,
++    device: &ID3D11Device,
++    size: Size,
++    live: &CaptureSettings,
++    nvenc_capable: bool,
++    frame_id: i32,
++) -> Result<(), String> {
++    drop(std::mem::replace(encoder, CaptureEncoder::Transition));
++    let mut fresh = open_encoder(device, size.width, size.height, live, nvenc_capable)?;
++    if let CaptureEncoder::Software(software) = &mut fresh {
++        software.renumber_from(frame_id as u16);
++    }
++    *encoder = fresh;
++    Ok(())
++}
++
++/// Run the capture: bring the device, the frame source, and the encoder up, signal `started`
++/// once the pipeline is live (`Err` where it came up short, so the caller can fail the start),
++/// then encode every frame the source delivers into one [`EncodedStripe`] and hand it to
++/// `on_frame`, until `controls.stop`.
++///
++/// The source is Windows.Graphics.Capture or DXGI desktop duplication (`capture_backend`); only
++/// frame acquisition and recovery differ, the encode, pacing and geometry code is shared.
++/// Duplication follows the input desktop and re-opens whenever the desktop or mode changes,
++/// forcing a key frame; it waits in `AcquireNextFrame` for at most a frame period, so a static
++/// screen costs no CPU.
++///
++/// This is the body of the capture thread `ScreenCapture::start_capture` spawns: everything
++/// it touches is created and released on that thread, and the only things that cross a thread
++/// boundary are the atomics in `controls` and the frames handed to `on_frame`.
++pub fn run_capture<F>(
++    settings: CaptureSettings,
++    controls: Arc<Controls>,
++    started: std::sync::mpsc::Sender<Result<(), String>>,
++    mut on_frame: F,
++) -> Result<(), String>
++where
++    F: FnMut(Vec<EncodedStripe>),
++{
++    let _com = ComApartment::init();
++    let _report = crate::report::enter(&controls.report);
++    let factory: IDXGIFactory1 =
++        unsafe { CreateDXGIFactory1() }.map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
++    let (backend, forced) = capture_backend();
++    let opened = match backend {
++        Backend::Dda => open_dda(&factory, settings.display_id)?,
++        Backend::Wgc => match open_wgc(&factory, settings.display_id) {
++            Ok(opened) => opened,
++            Err(error) if !forced => {
++                eprintln!(
++                    "[Windows] Windows.Graphics.Capture unavailable ({error}); trying desktop duplication"
++                );
++                open_dda(&factory, settings.display_id)?
++            }
++            Err(error) => return Err(error),
++        },
++    };
++    let Opened {
++        mut source,
++        device,
++        adapter_desc,
++        hardware_device,
++        nvidia,
++        size,
++        display_name,
++    } = opened;
++    let nvenc_capable = nvidia && hardware_device;
++    let (mut width, mut height) = (size.width, size.height);
++    let mut geometry = geometry::fit(&settings, size);
++    println!(
++        "[Windows] Capture backend: {}",
++        match source {
++            Source::Wgc { .. } => "WGC (Windows.Graphics.Capture)",
++            Source::Dda { .. } => "DDA (desktop duplication)",
++        }
++    );
+ 
+     controls.seed(&settings);
+-    let mut encoder = open_encoder(&device, width, height, &settings, nvidia && hardware_device)?;
++    let mut encoder = open_encoder(&device, width, height, &settings, nvenc_capable)?;
+     let mut software_encoder = matches!(encoder, CaptureEncoder::Software(_));
+-    crate::report::zero_copy_available(nvidia && hardware_device);
++    crate::report::zero_copy_available(nvenc_capable);
+     record_encoder_path(&settings, software_encoder, &adapter_desc);
+     if software_encoder {
+         crate::report::capture_declined(
+@@ -1290,10 +1445,11 @@ where
+     } else {
+         "NVENC"
+     };
+-    let frame_path = if software_encoder {
+-        "D3D11 staging readback"
+-    } else {
+-        "zero-copy through Windows.Graphics.Capture"
++    let frame_path = match (&source, software_encoder) {
++        (Source::Wgc { .. }, true) => "D3D11 staging readback",
++        (Source::Wgc { .. }, false) => "zero-copy through Windows.Graphics.Capture",
++        (Source::Dda { .. }, true) => "D3D11 staging readback",
++        (Source::Dda { .. }, false) => "zero-copy through desktop duplication",
+     };
+ 
+     let kbps = bitrate_bps(&settings) / 1000;
+@@ -1317,8 +1473,8 @@ where
+     let _ = started.send(Ok(()));
+ 
+     // The first frame is forced to an IDR: a stream that starts on a delta frame has
+-    // nothing a decoder can start from, and the first frame the pool delivers (the one
+-    // StartCapture produced) is the natural keyframe.
++    // nothing a decoder can start from, and the first frame the source delivers is the
++    // natural keyframe.
+     let mut frame_id: i32 = 0;
+     let mut first = true;
+     let mut logged_pool_error = false;
+@@ -1327,146 +1483,193 @@ where
+     let mut period = Duration::from_secs_f64(1.0 / settings.target_fps.max(1.0));
+     let mut pace = crate::pace::FramePace::windowed();
+     let mut live = settings.clone();
+-    // WGC delivers nothing while the desktop is still, so a keyframe requested by a
+-    // joining page or relay re-encodes the last delivered frame. Keeping the frame open
+-    // until the next arrives preserves its texture without copying it on every frame.
+-    let mut last_frame: Option<Direct3D11CaptureFrame> = None;
++    let mut dda_pending = false;
+     loop {
+-        apply_live_controls(&controls, &session, &mut encoder, &mut live, &mut period)?;
++        let session = match &source {
++            Source::Wgc { session, .. } => Some(session),
++            Source::Dda { .. } => None,
++        };
++        apply_live_controls(&controls, session, &mut encoder, &mut live, &mut period)?;
+         if controls.stop.load(Ordering::Relaxed) {
+             break;
+         }
+-        let next = match pool.TryGetNextFrame() {
+-            Ok(frame) => {
+-                logged_pool_error = false;
+-                Some(frame)
+-            }
+-            // A null frame is how the projection reports the empty pool: nothing changed
+-            // on screen.
+-            Err(e) if e.code() == windows::core::HRESULT(0) => {
+-                if last_frame.is_some() && controls.force_idr.load(Ordering::Acquire) {
+-                    None
+-                } else {
+-                    thread::sleep(IDLE_POLL);
+-                    continue;
+-                }
++        let mut wgc_frame: Option<Direct3D11CaptureFrame> = None;
++        let mut native = Size { width, height };
++        match &mut source {
++            Source::Wgc { pool, .. } => {
++                let frame = match pool.TryGetNextFrame() {
++                    Ok(frame) => {
++                        logged_pool_error = false;
++                        frame
++                    }
++                    // A null frame is how the projection reports the empty pool: nothing
++                    // changed on screen.
++                    Err(e) if e.code() == windows::core::HRESULT(0) => {
++                        thread::sleep(IDLE_POLL);
++                        continue;
++                    }
++                    Err(e) => {
++                        if !logged_pool_error {
++                            eprintln!("[Windows] TryGetNextFrame: {e}; retrying");
++                            logged_pool_error = true;
++                        }
++                        thread::sleep(IDLE_POLL);
++                        continue;
++                    }
++                };
++                let content = frame
++                    .ContentSize()
++                    .map_err(|e| format!("ContentSize: {e}"))?;
++                native = Size::from_winrt(content);
++                wgc_frame = Some(frame);
+             }
+-            Err(e) => {
+-                if !logged_pool_error {
+-                    eprintln!("[Windows] TryGetNextFrame: {e}; retrying");
+-                    logged_pool_error = true;
++            Source::Dda {
++                dda,
++                output,
++                context,
++            } => {
++                let wait = u32::try_from(period.as_millis().clamp(1, 16)).unwrap_or(16);
++                let outcome = match dda {
++                    Some(active) => active.next(context, wait)?,
++                    None => dda::DdaFrame::Lost,
++                };
++                match outcome {
++                    dda::DdaFrame::New => dda_pending = true,
++                    dda::DdaFrame::Unchanged if dda_pending => {}
++                    dda::DdaFrame::Unchanged => {
++                        thread::sleep(IDLE_POLL);
++                        continue;
++                    }
++                    dda::DdaFrame::Lost => {
++                        *dda = None;
++                        let mut announced = false;
++                        let reopened = loop {
++                            if controls.stop.load(Ordering::Relaxed) {
++                                break None;
++                            }
++                            match dda::Dda::open(&device, output) {
++                                Ok(reopened) => break Some(reopened),
++                                Err(error) => {
++                                    if !announced {
++                                        eprintln!(
++                                            "[Windows] desktop duplication lost ({error}); retrying"
++                                        );
++                                        announced = true;
++                                    }
++                                    thread::sleep(Duration::from_millis(100));
++                                }
++                            }
++                        };
++                        let Some(reopened) = reopened else { break };
++                        if announced {
++                            println!("[Windows] desktop duplication restored");
++                        }
++                        *dda = Some(reopened);
++                        first = true;
++                        dda_pending = false;
++                        continue;
++                    }
+                 }
+-                thread::sleep(IDLE_POLL);
+-                continue;
++                native = dda.as_ref().map_or(native, |active| active.size());
+             }
+-        };
+-        let capture_ns;
+-        let stripes;
+-        if let Some(frame) = next {
+-            capture_ns = crate::clock::now_ns();
+-            let content = frame
+-                .ContentSize()
+-                .map_err(|e| format!("ContentSize: {e}"))?;
+-            if content.Width != width as i32 || content.Height != height as i32 {
+-                eprintln!(
+-                    "[Windows] desktop mode changed to {}x{}; recreating capture at the new native size",
+-                    content.Width, content.Height
+-                );
+-                // Recreate every source-bound object before the pool replaces its textures.
+-                // Dropping the encoder first unregisters those old textures while the old device
+-                // is alive. The frame id and next-frame IDR keep this a fresh, continuous stream.
+-                last_frame = None;
+-                drop(frame);
+-                drop(encoder);
++        }
++        let capture_ns = crate::clock::now_ns();
++        if native.width != width || native.height != height {
++            eprintln!(
++                "[Windows] desktop mode changed to {}x{}; recreating capture at the new native size",
++                native.width, native.height
++            );
++            // Recreate every source-bound object before the pool replaces its textures.
++            // The frame id and next-frame IDR keep this a fresh, continuous stream.
++            drop(wgc_frame.take());
++            if let Source::Wgc {
++                winrt,
++                pool,
++                session,
++            } = &source
++            {
++                drop(std::mem::replace(&mut encoder, CaptureEncoder::Transition));
+                 session.Close().map_err(|e| format!("StopCapture: {e}"))?;
+-                drop(session);
+-                drop(pool);
+-                item = capture_item(settings.display_id)?.0;
+-                let fresh_pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+-                    &winrt,
++                let content = windows::Graphics::SizeInt32 {
++                    Width: native.width as i32,
++                    Height: native.height as i32,
++                };
++                pool.Recreate(
++                    winrt,
+                     DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                     3,
+                     content,
+                 )
+-                .map_err(|e| format!("CreateFreeThreaded after a native mode change: {e}"))?;
+-                let fresh_session = fresh_pool
+-                    .CreateCaptureSession(&item)
+-                    .map_err(|e| format!("CreateCaptureSession after a native mode change: {e}"))?;
+-                if let Err(error) = fresh_session.SetIsCursorCaptureEnabled(false) {
++                .map_err(|e| format!("Recreate the native frame pool: {e}"))?;
++                if let Err(error) = session.SetIsCursorCaptureEnabled(false) {
+                     eprintln!(
+                         "[Windows] cursor capture into frames could not be disabled: {error}"
+                     );
+                 }
+-                fresh_session
++                session
+                     .StartCapture()
+                     .map_err(|e| format!("StartCapture after a native mode change: {e}"))?;
+-                pool = fresh_pool;
+-                session = fresh_session;
+-                width = content.Width as u32;
+-                height = content.Height as u32;
+-                geometry = geometry::fit(&settings, Size::from_winrt(content));
+-                let mut fresh_encoder =
+-                    open_encoder(&device, width, height, &live, nvidia && hardware_device)?;
+-                if let CaptureEncoder::Software(software) = &mut fresh_encoder {
+-                    software.renumber_from(frame_id as u16);
+-                }
+-                encoder = fresh_encoder;
+-                software_encoder = matches!(encoder, CaptureEncoder::Software(_));
+-                record_encoder_path(&live, software_encoder, &adapter_desc);
+-                controls.record_geometry(&geometry);
+-                first = true;
+-                frames_coded = 0;
+-                report_window = std::time::Instant::now();
+-                println!(
+-                    "[Windows] Capture restarted at {}x{} -> {}x{} on {}",
+-                    width, height, geometry.output.width, geometry.output.height, adapter_desc
+-                );
+-                continue;
+-            }
+-            // A cap is a frame-admission budget, not an encoder average: WGC keeps the newest
+-            // surface, so an early one is released rather than backing up old content behind it.
+-            if !pace.due(
+-                crate::pace::TickTrigger::HostFrame,
+-                period,
+-                std::time::Instant::now(),
+-            ) {
+-                last_frame = Some(frame);
+-                thread::sleep(IDLE_POLL);
+-                continue;
+             }
+-            let texture = frame_texture(&frame)?;
+-            let force_idr = first || controls.force_idr.swap(false, Ordering::AcqRel);
+-            let mut context = EncodeContext {
+-                device: &device,
+-                settings: &settings,
+-                frame_id: &mut frame_id,
+-            };
+-            stripes = encoder.encode(
+-                &mut context,
+-                Size { width, height },
+-                &texture,
+-                force_idr,
+-                capture_ns,
+-            )?;
+-            last_frame = Some(frame);
+-        } else {
+-            let frame = last_frame.as_ref().expect("checked before idling");
+-            let texture = frame_texture(frame)?;
+-            controls.force_idr.swap(false, Ordering::AcqRel);
+-            capture_ns = crate::clock::now_ns();
+-            let mut context = EncodeContext {
+-                device: &device,
+-                settings: &settings,
+-                frame_id: &mut frame_id,
+-            };
+-            stripes = encoder.encode(
+-                &mut context,
+-                Size { width, height },
+-                &texture,
+-                true,
+-                capture_ns,
++            width = native.width;
++            height = native.height;
++            geometry = geometry::fit(&settings, native);
++            reopen_encoder(
++                &mut encoder,
++                &device,
++                native,
++                &live,
++                nvenc_capable,
++                frame_id,
+             )?;
++            software_encoder = matches!(encoder, CaptureEncoder::Software(_));
++            record_encoder_path(&live, software_encoder, &adapter_desc);
++            controls.record_geometry(&geometry);
++            first = true;
++            frames_coded = 0;
++            report_window = std::time::Instant::now();
++            println!(
++                "[Windows] Capture restarted at {}x{} -> {}x{} on {}",
++                width, height, geometry.output.width, geometry.output.height, adapter_desc
++            );
++            continue;
++        }
++        // A cap is a frame-admission budget, not an encoder average: WGC keeps the newest
++        // surface, so an early one is released rather than backing up old content behind it.
++        // Duplication keeps its newest picture in the copy texture and sends it once due.
++        if !pace.due(
++            crate::pace::TickTrigger::HostFrame,
++            period,
++            std::time::Instant::now(),
++        ) {
++            drop(wgc_frame.take());
++            thread::sleep(IDLE_POLL);
++            continue;
+         }
++        let texture = match (&wgc_frame, &source) {
++            (Some(frame), _) => frame_texture(frame)?,
++            (
++                None,
++                Source::Dda {
++                    dda: Some(active), ..
++                },
++            ) => active.texture().clone(),
++            _ => continue,
++        };
++        dda_pending = false;
++        let force_idr = first || controls.force_idr.swap(false, Ordering::AcqRel);
++        let mut context = EncodeContext {
++            device: &device,
++            settings: &settings,
++            frame_id: &mut frame_id,
++        };
++        let stripes = encoder.encode(
++            &mut context,
++            Size { width, height },
++            &texture,
++            force_idr,
++            capture_ns,
++        )?;
++        drop(wgc_frame.take());
+         let readback = matches!(encoder, CaptureEncoder::Software(_));
+         if readback != software_encoder {
+             software_encoder = readback;
+@@ -1499,11 +1702,9 @@ where
+             report_window = std::time::Instant::now();
+         }
+     }
+-    // The capture ends as the session and pool drop at the end of this scope, before the
+-    // D3D11 device does; the encoder was declared after them, so its teardown runs while the
+-    // device and every registered texture are still alive. The retained last frame drops
+-    // before the session and pool it came from.
+-    drop(last_frame);
++    // The capture ends as the source drops at the end of this scope, before the D3D11 device
++    // does; the encoder was declared after it, so its teardown runs while the device and every
++    // registered texture are still alive.
+     Ok(())
+ }
+ 
+-- 
+2.53.0
+

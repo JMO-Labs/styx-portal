@@ -1,6 +1,6 @@
 # Windows: stream and control the secure desktop (DXGI desktop duplication)
 
-Seventeen patches on selkies-project/selkies PR #758 (`contiora-dev/selkies@windows-streaming`, base `5923b3f5`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
+Patches on selkies-project/selkies PR #758 (base `a7636d35`; the first brings it up to main `7558bcc9`), in `docs/upstream/windows/`. Apply with `git am`. `scripts/build_selkies_windows.ps1` does that and builds.
 
 ## Problem
 

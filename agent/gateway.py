@@ -320,6 +320,10 @@ def create_app(user: str, password: str,
         if not check_auth(request.headers.get("Authorization", ""), user, password):
             return web.Response(
                 status=401, headers={"WWW-Authenticate": 'Basic realm="styx"'})
+        # A browser replays the login on another site's request, and selkies never
+        # sees the Origin: whatever can change something is refused here.
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not same_origin(request):
+            return web.Response(status=403, text="forbidden origin")
         return await handler(request)
 
     def sub_filter(data, owner):

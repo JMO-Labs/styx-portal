@@ -1,4 +1,4 @@
-From 5959e34b0dbcaaebc725b0e21b6f7ac3db8be71e Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Sun, 20 Dec 2026 07:24:07 -0500
 Subject: [PATCH] feat(selkies): treat the Styx virtual display as an exact
@@ -9,10 +9,10 @@ Subject: [PATCH] feat(selkies): treat the Styx virtual display as an exact
  1 file changed, 39 insertions(+), 9 deletions(-)
 
 diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
-index 8b750ab..94502ea 100644
+index 6100aead..31174253 100644
 --- a/crates/selkies/src/display/win32_display.rs
 +++ b/crates/selkies/src/display/win32_display.rs
-@@ -153,8 +153,12 @@ static VNC_RESIZE_NOTICE: AtomicBool = AtomicBool::new(false);
+@@ -168,8 +168,12 @@ static VNC_RESIZE_NOTICE: AtomicBool = AtomicBool::new(false);
  /// in log space (`ln(w/W)^2 + ln(h/H)^2`), so a mode slightly larger than the window beats one
  /// far smaller. Virtual displays offer fixed modes, so an exact browser size is rarely
  /// available; the client scales the picture to fit. The stream's frame rate does not constrain
@@ -26,7 +26,7 @@ index 8b750ab..94502ea 100644
      if width <= 0 || height <= 0 {
          return None;
      }
-@@ -223,6 +227,22 @@ pub fn is_dynamic_output(name: &str) -> bool {
+@@ -238,6 +242,22 @@ pub fn is_dynamic_output(name: &str) -> bool {
      adapter_identity(name).is_some_and(|(id, text)| is_virtual_adapter(&id, &text))
  }
  
@@ -49,7 +49,7 @@ index 8b750ab..94502ea 100644
  /// The adapter hardware id and description Win32 reports for the GDI device `name`, where one
  /// enumerates.
  fn adapter_identity(name: &str) -> Option<(String, String)> {
-@@ -262,16 +282,21 @@ fn is_virtual_display_driver_id(id: &str) -> bool {
+@@ -277,16 +297,21 @@ fn is_virtual_display_driver_id(id: &str) -> bool {
  }
  
  /// Whether an adapter is an indirect-display driver whose modes a browser may change: the
@@ -79,7 +79,7 @@ index 8b750ab..94502ea 100644
  }
  
  /// Try a browser-sized mode directly on a compatible dynamic output, accepting only its realized
-@@ -573,6 +598,11 @@ mod tests {
+@@ -793,6 +818,11 @@ mod tests {
              "Parsec Virtual Display Adapter"
          ));
          assert!(is_virtual_adapter("Root\\MttVDD", "Virtual Display Driver"));

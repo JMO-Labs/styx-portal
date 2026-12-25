@@ -1,4 +1,4 @@
-From b55469e9e6e1341197887355332b871008f43c87 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 19 Dec 2026 18:40:14 -0500
 Subject: [PATCH] fix(pixelflux): composite the cursor into Windows frames
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 16 insertions(+), 13 deletions(-)
 
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index bfff100..98ca163 100644
+index c3b9e6a8..3d5cc90a 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
 @@ -11,8 +11,10 @@
@@ -26,7 +26,7 @@ index bfff100..98ca163 100644
  //!
  //! The frames come from a free-threaded capture frame pool, which needs no dispatcher and
  //! hands out one [`ID3D11Texture2D`] per frame it has buffered. The pool cycles a few textures,
-@@ -1192,8 +1194,10 @@ fn apply_live_controls(
+@@ -1227,8 +1229,10 @@ fn apply_live_controls(
          settings.video_streaming_mode = tunables.video_streaming_mode;
          settings.cursor_size_cap = tunables.cursor_size_cap;
          encoder.update_tunables(settings)?;
@@ -39,7 +39,7 @@ index bfff100..98ca163 100644
          }
      }
      Ok(())
-@@ -1247,8 +1251,9 @@ struct Opened {
+@@ -1282,8 +1286,9 @@ struct Opened {
      display_name: String,
  }
  
@@ -51,8 +51,8 @@ index bfff100..98ca163 100644
      let (item, display_name) = capture_item(display_id)?;
      let (adapter, adapter_desc, nvidia) = pick_adapter(factory)?;
      let (device, adapter_desc, hardware_device) =
-@@ -1265,8 +1270,8 @@ fn open_wgc(factory: &IDXGIFactory1, display_id: u32) -> Result<Opened, String>
-     let session = pool
+@@ -1300,8 +1305,8 @@ fn open_wgc(factory: &IDXGIFactory1, display_id: u32) -> Result<Opened, String>
+     let mut session = pool
          .CreateCaptureSession(&item)
          .map_err(|e| format!("CreateCaptureSession: {e}"))?;
 -    if let Err(error) = session.SetIsCursorCaptureEnabled(false) {
@@ -62,7 +62,7 @@ index bfff100..98ca163 100644
      }
      session
          .StartCapture()
-@@ -1369,7 +1374,7 @@ where
+@@ -1404,7 +1409,7 @@ where
      let (backend, forced) = capture_backend();
      let opened = match backend {
          Backend::Dda => open_dda(&factory, settings.display_id)?,
@@ -71,7 +71,7 @@ index bfff100..98ca163 100644
              Ok(opened) => opened,
              Err(error) if !forced => {
                  eprintln!(
-@@ -1573,10 +1578,8 @@ where
+@@ -1608,10 +1613,8 @@ where
                      content,
                  )
                  .map_err(|e| format!("Recreate the native frame pool: {e}"))?;

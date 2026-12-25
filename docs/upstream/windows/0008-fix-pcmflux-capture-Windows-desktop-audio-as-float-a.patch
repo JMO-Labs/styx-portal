@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 08:13:33 -0500
+Subject: [PATCH] fix(pcmflux): capture Windows desktop audio as float and
+ route the mic past PulseAudio names
+
+Desktop audio on Windows streamed as silence on both transports. The loopback asked WASAPI for
+16-bit PCM, but the encoder's feed reads f32 samples, as the PulseAudio backend records F32le.
+The bytes were reinterpreted as floats: NaNs opened the silence gate and Opus encoded noise that
+decodes to about 1e-34. Capture now asks for IEEE float32, which shared mode converts to from the
+endpoint's float mix. Mic playback keeps 16-bit, matching the decoder's S16LE.
+
+The mic took a configured name whenever one was set, but the shared settings default
+audio_device_name to the PulseAudio output.monitor, so the VB-Audio cable was never chosen and
+the voice played on the speakers. A name that is not a WASAPI endpoint id now counts as none.
+
+Verified on a Windows 11 VM: a probe of the same loopback flags reads a clean int16 sine while
+the old path's bytes viewed as f32 give NaN/1e37. The WASAPI tests pass, including
+capture_asks_for_the_f32_samples_the_encoder_reads and
+a_pulseaudio_device_name_is_not_a_wasapi_endpoint.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/pcmflux/src/wasapi.rs | 56 ++++++++++++++++++++++++++++++------
+ 1 file changed, 48 insertions(+), 8 deletions(-)
+
+diff --git a/crates/pcmflux/src/wasapi.rs b/crates/pcmflux/src/wasapi.rs
+index ca7a4fed..19ca6ff4 100644
+--- a/crates/pcmflux/src/wasapi.rs
++++ b/crates/pcmflux/src/wasapi.rs
+@@ -70,7 +70,23 @@ impl Drop for Com {
+     }
+ }
+ 
+-/// A 16-bit PCM format descriptor for a capture or render client.
++/// The 32-bit float format the capture asks for: the encoder reads `f32` samples, as the
++/// PulseAudio backend records them (`F32le`), and the endpoint mixes in float, so shared-mode
++/// conversion only resamples and remixes.
++fn float_format(sample_rate: u32, channels: i32) -> WAVEFORMATEX {
++    let block = (channels as u16) * 4;
++    WAVEFORMATEX {
++        wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
++        nChannels: channels as u16,
++        nSamplesPerSec: sample_rate,
++        nAvgBytesPerSec: sample_rate * u32::from(block),
++        nBlockAlign: block,
++        wBitsPerSample: 32,
++        cbSize: 0,
++    }
++}
++
++/// A 16-bit PCM format descriptor for the render client, which plays the decoder's S16LE.
+ fn wave_format(sample_rate: u32, channels: i32) -> WAVEFORMATEX {
+     let block = (channels as u16) * 2;
+     WAVEFORMATEX {
+@@ -105,6 +121,17 @@ fn endpoint(flow: EDataFlow, name: Option<&str>) -> Result<IMMDevice, String> {
+         .map_err(|e| format!("no default WASAPI endpoint: {e:?}"))
+ }
+ 
++/// The endpoint whose id is `name`, or `None` when no endpoint has that id.
++fn named_endpoint(name: &str) -> Option<IMMDevice> {
++    if name.is_empty() {
++        return None;
++    }
++    let enumerator: IMMDeviceEnumerator =
++        unsafe { CoCreateInstance(&CLSID_MMDEVICE_ENUMERATOR, None, CLSCTX_ALL) }.ok()?;
++    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
++    unsafe { enumerator.GetDevice(windows::core::PCWSTR::from_raw(wide.as_ptr())) }.ok()
++}
++
+ /// `PKEY_DeviceInterface_FriendlyName`: the name of the audio adapter an endpoint belongs to.
+ const PKEY_DEVICE_INTERFACE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+     fmtid: GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
+@@ -203,7 +230,7 @@ impl CaptureSession {
+         let device = endpoint(eRender, name)?;
+         let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
+             .map_err(|e| format!("WASAPI capture client unavailable: {e:?}"))?;
+-        let format = wave_format(sample_rate, channels);
++        let format = float_format(sample_rate, channels);
+         let duration = if latency_ms > 0 {
+             i64::from(latency_ms) * HNS_PER_MS
+         } else {
+@@ -290,12 +317,11 @@ impl PlaybackSession {
+         latency_ms: i32,
+     ) -> Result<Self, String> {
+         let com = Com::new()?;
+-        let device = match name.filter(|n| !n.is_empty()) {
+-            Some(name) => endpoint(eRender, Some(name))?,
+-            None => match virtual_cable() {
+-                Some(cable) => cable,
+-                None => endpoint(eRender, None)?,
+-            },
++        // A name that is not a WASAPI endpoint id (the shared settings default to the PulseAudio
++        // `output.monitor`) counts as no name, so the cable is still preferred to the speakers.
++        let device = match name.and_then(named_endpoint).or_else(virtual_cable) {
++            Some(device) => device,
++            None => endpoint(eRender, None)?,
+         };
+         let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
+             .map_err(|e| format!("WASAPI render client unavailable: {e:?}"))?;
+@@ -765,6 +791,20 @@ mod tests {
+         assert_eq!(playback.state(), crate::State::Idle);
+     }
+ 
++    #[test]
++    fn capture_asks_for_the_f32_samples_the_encoder_reads() {
++        let f = float_format(48000, 2);
++        let (tag, bits, block) = (f.wFormatTag, f.wBitsPerSample, f.nBlockAlign);
++        assert_eq!((tag, bits, block), (3, 32, 2 * size_of::<f32>() as u16));
++    }
++
++    #[test]
++    fn a_pulseaudio_device_name_is_not_a_wasapi_endpoint() {
++        let _com = Com::new().expect("COM");
++        assert!(named_endpoint("output.monitor").is_none());
++        assert!(named_endpoint("").is_none());
++    }
++
+     #[test]
+     #[ignore = "requires the VB-Audio Virtual Cable"]
+     fn an_installed_virtual_cable_is_found_and_is_not_the_default_endpoint() {
+-- 
+2.53.0
+

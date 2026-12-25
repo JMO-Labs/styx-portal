@@ -1,4 +1,4 @@
-From bb1678c461e0889c344368bef291bbe6c3fc0d44 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Sun, 20 Dec 2026 12:29:44 -0500
 Subject: [PATCH] fix(selkies): restart a Windows capture whose output size
@@ -12,10 +12,10 @@ duplication at the old size (WebSocket mode).
  1 file changed, 8 insertions(+), 1 deletion(-)
 
 diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
-index f87197b..938fdb8 100644
+index 51ba4835..b549eeae 100644
 --- a/crates/selkies/src/ws/server.rs
 +++ b/crates/selkies/src/ws/server.rs
-@@ -4652,7 +4652,14 @@ impl WsService {
+@@ -5263,7 +5263,14 @@ impl WsService {
              match fresh.filter(|f| vnc || structurally_same(f, &old)) {
                  Some(mut fresh) => {
                      if (fresh.width, fresh.height) != (old.width, old.height) {

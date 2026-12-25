@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Fri, 25 Dec 2026 03:38:45 -0500
+Subject: [PATCH] fix(windows): Capture a second screen by its place, not its
+ index
+
+The capture lists the monitor of the size and place it was asked for first, so
+output 0 is always the right one. An index by display name on top of that took
+the monitor after it, and a second screen never started.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/selkies/src/display/capture.rs | 21 ++++-----------------
+ 1 file changed, 4 insertions(+), 17 deletions(-)
+
+diff --git a/crates/selkies/src/display/capture.rs b/crates/selkies/src/display/capture.rs
+index 8b700418..73e6deb7 100644
+--- a/crates/selkies/src/display/capture.rs
++++ b/crates/selkies/src/display/capture.rs
+@@ -273,16 +273,9 @@ pub fn populate_capture_settings(cs: &mut CaptureSettings, server: &Settings, p:
+     if p.is_wayland {
+         cs.scale = p.scale;
+         cs.display_id = wayland_output_id(Some(&p.display_id));
+-    } else {
+-        #[cfg(target_os = "windows")]
+-        {
+-            cs.display_id = if p.duplicate {
+-                0
+-            } else {
+-                super::windows_monitor_index(&p.display_id)
+-            };
+-        }
+     }
++    // Windows keeps output 0: the capture lists the monitor of its own size and place first, so
++    // an index by display name would take the one after it.
+ 
+     let watermark = server.watermark_path();
+     if !watermark.is_empty() && std::path::Path::new(watermark).exists() {
+@@ -481,13 +474,10 @@ mod tests {
+         assert_eq!(cs.codec, Codec::H264);
+         assert_eq!(cs.use_wayland, Some(false));
+         assert_eq!(cs.cursor_size_cap, 96);
+-        #[cfg(target_os = "windows")]
+         assert_eq!(
+-            cs.display_id, 2,
+-            "Windows maps display3 to the third monitor"
++            cs.display_id, 0,
++            "X11 keeps the default output, Windows the monitor it asks for first"
+         );
+-        #[cfg(not(target_os = "windows"))]
+-        assert_eq!(cs.display_id, 0, "X11 keeps the default output");
+     }
+ 
+     #[test]
+@@ -531,10 +521,7 @@ mod tests {
+                 cpu_encode_threading: true,
+             },
+         );
+-        #[cfg(target_os = "windows")]
+         assert_eq!(cs.display_id, 0);
+-        #[cfg(not(target_os = "windows"))]
+-        assert_eq!(cs.display_id, 0, "X11 keeps the default output");
+     }
+ 
+     /// A CRF display under congestion control opens capped, its bitrate the peak; CBR, and a CRF
+-- 
+2.53.0
+

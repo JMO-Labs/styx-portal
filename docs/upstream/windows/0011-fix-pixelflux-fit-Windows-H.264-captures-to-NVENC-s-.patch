@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 19 Dec 2026 09:55:08 -0500
+Subject: [PATCH] fix(pixelflux): fit Windows H.264 captures to NVENC's 4096
+ limit
+
+A 5120x1440 super-ultrawide desktop opened NVENC H.264 at its native width, which
+nvEncInitializeEncoder refuses (INVALID_PARAM), so every such capture fell back to x264 at about
+one CPU core. The fitted output now keeps each side within the codec's encode limit, 4096 for
+H.264 (also browsers' hardware H.264 decode limit) and 8192 for HEVC and AV1, scaling the
+desktop down rather than refusing it.
+
+Verified on an RTX 4090 with a 5120x1440 monitor: nvenc_capture_streams_h264_from_the_desktop
+streams 4096x1152 on NVENC; the HEVC and AV1 NVENC captures stream 5120x1440.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
+---
+ crates/pixelflux/src/windows/geometry.rs | 37 ++++++++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/crates/pixelflux/src/windows/geometry.rs b/crates/pixelflux/src/windows/geometry.rs
+index ed60c318..c3e187a5 100644
+--- a/crates/pixelflux/src/windows/geometry.rs
++++ b/crates/pixelflux/src/windows/geometry.rs
+@@ -13,6 +13,7 @@
+ //! the final centering inside its own viewport, so no padding enters the video.
+ 
+ use crate::CaptureSettings;
++use crate::encoders::codec::Codec;
+ 
+ /// A width and height in pixels.
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -33,6 +34,16 @@ fn even(value: u32) -> u32 {
+     value.max(2) & !1
+ }
+ 
++/// The largest side a codec encodes: NVENC H.264 stops at 4096 (as do browsers' hardware H.264
++/// decoders), HEVC and AV1 at 8192. A wider desktop, such as a 5120x1440 super-ultrawide, is
++/// scaled to fit rather than refused, which would drop the capture to the software encoder.
++fn max_side(codec: Codec) -> u32 {
++    match codec {
++        Codec::H264 => 4096,
++        _ => 8192,
++    }
++}
++
+ /// Compute a source's fitted output. Positive requested axes describe the
+ /// browser's bounding box unless auto-adjust asks to follow the monitor. Each
+ /// native-generation change recomputes the fit so fixed requests keep their
+@@ -58,6 +69,11 @@ pub(super) fn fit(settings: &CaptureSettings, source: Size) -> Geometry {
+             requested.height
+         },
+     };
++    let max = max_side(settings.codec);
++    let bounded = Size {
++        width: bounded.width.min(max),
++        height: bounded.height.min(max),
++    };
+     let scale = (f64::from(bounded.width) / f64::from(source.width.max(1)))
+         .min(f64::from(bounded.height) / f64::from(source.height.max(1)))
+         .clamp(f64::MIN_POSITIVE, 1.0);
+@@ -119,6 +135,27 @@ mod tests {
+         assert_eq!(fitted.height % 2, 0);
+     }
+ 
++    #[test]
++    fn a_super_ultrawide_desktop_fits_the_codec_limit() {
++        let g9 = Size {
++            width: 5120,
++            height: 1440,
++        };
++        let follow = |codec| CaptureSettings {
++            auto_adjust_screen_capture_size: true,
++            codec,
++            ..Default::default()
++        };
++        assert_eq!(
++            fit(&follow(Codec::H264), g9).output,
++            Size {
++                width: 4096,
++                height: 1152
++            }
++        );
++        assert_eq!(fit(&follow(Codec::Av1), g9).output, g9);
++    }
++
+     #[test]
+     fn small_monitors_are_not_upscaled() {
+         let source = Size {
+-- 
+2.53.0
+
