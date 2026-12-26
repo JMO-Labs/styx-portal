@@ -1,0 +1,650 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Fri, 25 Dec 2026 17:05:22 -0500
+Subject: [PATCH] feat(windows): Send the exact pixels of a still screen
+
+The lossless tiles of a still screen (video_lossless_still) were made on Linux alone. Desktop duplication now says what each frame changed, and the capture reads the picture back once when the screen has held still, on its idle turns and without waiting for the GPU.
+---
+ crates/pixelflux/src/lib.rs                  |  23 +-
+ crates/pixelflux/src/windows/dda.rs          |  80 ++++++-
+ crates/pixelflux/src/windows/mod.rs          |  38 ++-
+ crates/pixelflux/src/windows/software.rs     |  59 +++--
+ crates/pixelflux/src/windows/still_screen.rs | 239 +++++++++++++++++++
+ 5 files changed, 405 insertions(+), 34 deletions(-)
+ create mode 100644 crates/pixelflux/src/windows/still_screen.rs
+
+diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
+index 5ab37a92..38808b67 100644
+--- a/crates/pixelflux/src/lib.rs
++++ b/crates/pixelflux/src/lib.rs
+@@ -11522,6 +11522,10 @@ impl ScreenCapture {
+                 _ => {}
+             }
+         }
++        #[cfg(target_os = "windows")]
++        if let Some(c) = &self.inner.lock().unwrap().win_controls {
++            c.still_wanted.store(true, Ordering::Relaxed);
++        }
+         Ok(())
+     }
+ 
+@@ -12963,22 +12967,33 @@ impl ScreenCapture {
+         // so encode(N+1) never serializes behind deliver(N). Bounded at one in-flight
+         // frame: a slower consumer backpressures the encoder by exactly one frame instead
+         // of growing a queue, and no frame is ever dropped.
+-        let (deliver_tx, deliver_rx) = std::sync::mpsc::sync_channel::<Vec<EncodedStripe>>(1);
++        let (deliver_tx, deliver_rx) = std::sync::mpsc::sync_channel::<Delivery>(1);
++        let opening = crate::still::opening(rs.width, rs.height);
+         let deliver_handle = thread::spawn(move || {
+             crate::boost_thread_priority(-10);
+-            while let Ok(frame) = deliver_rx.recv() {
++            cb.still(opening);
++            while let Ok(delivery) = deliver_rx.recv() {
+                 if SHUTDOWN.load(Ordering::Relaxed) {
+                     continue;
+                 }
+-                cb.frames(frame);
++                match delivery {
++                    Delivery::Frame(frame) => cb.frames(frame),
++                    Delivery::Still(updates) => cb.still(updates),
++                }
+             }
+         });
+         let deliver_thread_id = deliver_handle.thread().id();
+ 
++        if rs.still_lossless {
++            let still_tx = deliver_tx.clone();
++            *controls.still_sink.lock().unwrap() = Some(Box::new(move |updates| {
++                let _ = still_tx.send(Delivery::Still(updates));
++            }));
++        }
+         let on_frame = move |frame: Vec<EncodedStripe>| {
+             // Blocks only when the single slot is still occupied (consumer more than one
+             // frame behind); a dropped receiver (stop) discards.
+-            let _ = deliver_tx.send(frame);
++            let _ = deliver_tx.send(Delivery::Frame(frame));
+         };
+ 
+         let (tid_tx, tid_rx) = std::sync::mpsc::channel();
+diff --git a/crates/pixelflux/src/windows/dda.rs b/crates/pixelflux/src/windows/dda.rs
+index 74c99a59..99c40ef4 100644
+--- a/crates/pixelflux/src/windows/dda.rs
++++ b/crates/pixelflux/src/windows/dda.rs
+@@ -16,6 +16,7 @@
+ //! cursor, the pointer the duplication reports is drawn over a second texture holding a copy of
+ //! that picture ([`super::cursor`]), and a pointer move alone makes a new frame of it.
+ 
++use windows::Win32::Foundation::RECT;
+ use windows::Win32::Graphics::Direct3D11::{
+     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
+     D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView, ID3D11Resource,
+@@ -27,8 +28,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
+ };
+ use windows::Win32::Graphics::Dxgi::{
+     DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT,
+-    DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO, IDXGIAdapter1, IDXGIFactory1,
+-    IDXGIOutput1, IDXGIOutput5, IDXGIOutput6, IDXGIOutputDuplication, IDXGIResource,
++    DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
++    IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5, IDXGIOutput6, IDXGIOutputDuplication,
++    IDXGIResource,
+ };
+ use windows::Win32::Graphics::Gdi::HMONITOR;
+ use windows::Win32::UI::HiDpi::{
+@@ -40,6 +42,10 @@ use super::cursor::{self, CursorOverlay};
+ use super::desktop::follow_input_desktop;
+ use super::geometry::Size;
+ use super::hdr::{ToSdr, sdr_white_scale};
++use crate::still::Rectangle;
++
++/// The changed rectangles kept between two coded frames; past this the whole picture counts.
++const MAX_CHANGES: usize = 1024;
+ 
+ /// What one [`Dda::next`] call produced.
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -76,6 +82,8 @@ pub(super) struct Dda {
+     made: std::time::Instant,
+     /// The output's top-left on the virtual desktop, where GDI reads it.
+     origin: (i32, i32),
++    /// What changed since [`Dda::take_changes`]: `None` for the whole picture.
++    changes: Option<Vec<Rectangle>>,
+ }
+ 
+ /// The pointer's visibility, top-left, and shape, as the duplication last reported them.
+@@ -214,6 +222,7 @@ impl Dda {
+             origin: unsafe { output.GetDesc() }
+                 .map(|d| (d.DesktopCoordinates.left, d.DesktopCoordinates.top))
+                 .unwrap_or_default(),
++            changes: None,
+         })
+     }
+ 
+@@ -344,6 +353,9 @@ impl Dda {
+             }
+             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                 let read = self.gdi_picture(ctx);
++                if read {
++                    self.changes = None;
++                }
+                 return Ok(self.recompose(ctx, cursor, read, false));
+             }
+             Err(e) => return Err(format!("AcquireNextFrame: {e}")),
+@@ -360,8 +372,8 @@ impl Dda {
+             self.read_shape(info.PointerShapeBufferSize);
+         }
+         let picture = info.LastPresentTime != 0;
+-        self.pictured |= picture;
+         if picture {
++            self.note_changes(info.TotalMetadataBufferSize);
+             let source: Result<ID3D11Resource, _> = resource
+                 .as_ref()
+                 .ok_or_else(|| "AcquireNextFrame returned no resource".to_string())
+@@ -391,11 +403,69 @@ impl Dda {
+                 }
+             }
+         }
++        self.pictured |= picture;
+         drop(resource);
+         let _ = unsafe { self.dup.ReleaseFrame() };
+         Ok(self.recompose(ctx, cursor, picture, moved || self.pointer.shape_pending))
+     }
+ 
++    /// What changed since the last call, `None` for the whole picture.
++    pub(super) fn take_changes(&mut self) -> Option<Vec<Rectangle>> {
++        self.changes.replace(Vec::new())
++    }
++
++    /// Add what the current frame changed, of `size` bytes of metadata: the rectangles redrawn
++    /// and those moved to. The first picture, and one that does not say, changed everything.
++    fn note_changes(&mut self, size: u32) {
++        let Some(mut changes) = self.changes.take() else {
++            return;
++        };
++        if !self.pictured || size == 0 {
++            return;
++        }
++        let mut moves = vec![
++            DXGI_OUTDUPL_MOVE_RECT::default();
++            size as usize / size_of::<DXGI_OUTDUPL_MOVE_RECT>() + 1
++        ];
++        let mut dirty = vec![RECT::default(); size as usize / size_of::<RECT>() + 1];
++        let (mut moved, mut redrawn) = (0u32, 0u32);
++        // SAFETY: each buffer holds the bytes it is said to, and the counts are valid for the calls.
++        let read = unsafe {
++            self.dup
++                .GetFrameMoveRects(
++                    size_of_val(&moves[..]) as u32,
++                    moves.as_mut_ptr(),
++                    &mut moved,
++                )
++                .and_then(|()| {
++                    self.dup.GetFrameDirtyRects(
++                        size_of_val(&dirty[..]) as u32,
++                        dirty.as_mut_ptr(),
++                        &mut redrawn,
++                    )
++                })
++        };
++        if read.is_err() {
++            return;
++        }
++        moves.truncate(moved as usize / size_of::<DXGI_OUTDUPL_MOVE_RECT>());
++        dirty.truncate(redrawn as usize / size_of::<RECT>());
++        if changes.len() + moves.len() + dirty.len() > MAX_CHANGES {
++            return;
++        }
++        changes.extend(
++            moves
++                .iter()
++                .map(|m| m.DestinationRect)
++                .chain(dirty)
++                .map(|r| Rectangle {
++                    loc: (r.left, r.top).into(),
++                    size: (r.right - r.left, r.bottom - r.top).into(),
++                }),
++        );
++        self.changes = Some(changes);
++    }
++
+     /// Copy the shape the current frame carries, `size` bytes, out of the duplication.
+     fn read_shape(&mut self, size: u32) {
+         let mut buf = vec![0u8; size as usize];
+@@ -431,6 +501,10 @@ impl Dda {
+         let cursor = cursor && !self.overlay_failed;
+         let toggled = cursor != self.composited;
+         self.composited = cursor;
++        // The drawn pointer changes the picture where the duplication reports nothing.
++        if toggled || (cursor && (picture || pointer)) {
++            self.changes = None;
++        }
+         if !cursor {
+             return if picture || toggled {
+                 DdaFrame::New
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index a88410ad..1d1ad802 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -105,9 +105,11 @@ mod hdr;
+ pub(crate) mod priority;
+ mod scale;
+ mod software;
++mod still_screen;
+ 
+ use geometry::{Geometry, Size};
+ use software::SoftwareEncoder;
++use still_screen::StillScreen;
+ 
+ /// How long the capture loop sleeps when the frame pool holds no frame: the screen has not
+ /// changed, so nothing is due but the next poll.
+@@ -148,6 +150,10 @@ fn gop_frames(settings: &CaptureSettings) -> u32 {
+ pub struct Controls {
+     pub stop: AtomicBool,
+     pub force_idr: AtomicBool,
++    /// Every tile of a still screen is asked for again without a key frame.
++    pub still_wanted: AtomicBool,
++    /// Where the tiles go; the capture thread takes it at its start. None where none are wanted.
++    pub still_sink: Mutex<Option<crate::still::StillSink>>,
+     /// What the consumers said of the frames, in order, for the capture thread to apply ahead of
+     /// its next encode.
+     pub reference_reports: Mutex<Vec<ReferenceReport>>,
+@@ -186,6 +192,8 @@ impl Controls {
+             report: crate::report::StreamReport::new("wgc"),
+             stop: AtomicBool::new(false),
+             force_idr: AtomicBool::new(false),
++            still_wanted: AtomicBool::new(false),
++            still_sink: Mutex::new(None),
+             reference_reports: Mutex::new(Vec::new()),
+             source_width: AtomicI32::new(0),
+             source_height: AtomicI32::new(0),
+@@ -1703,6 +1711,12 @@ where
+     let mut pace = crate::pace::FramePace::windowed();
+     let mut live = settings.clone();
+     let mut dda_pending = false;
++    let mut still = controls
++        .still_sink
++        .lock()
++        .unwrap()
++        .take()
++        .map(StillScreen::new);
+     // When a consumer lost a frame no later one has gone out after.
+     let mut lost_at: Option<std::time::Instant> = None;
+     let mut rechecked = std::time::Instant::now();
+@@ -1789,6 +1803,16 @@ where
+                         if dda_pending
+                             || (!first && controls.force_idr.load(Ordering::Acquire)) => {}
+                     dda::DdaFrame::Unchanged => {
++                        // Tiles lie over the video pixel for pixel, which a scaled one is not,
++                        // and a full-color one needs none.
++                        if let (Some(still), Some(active)) = (&mut still, &*dda)
++                            && !first
++                            && geometry.output == geometry.source
++                            && !live.video_fullcolor
++                        {
++                            let again = controls.still_wanted.swap(false, Ordering::Relaxed);
++                            still.idle(context, active.texture(), geometry.output, again);
++                        }
+                         thread::sleep(IDLE_POLL);
+                         continue;
+                     }
+@@ -1896,14 +1920,18 @@ where
+             thread::sleep(IDLE_POLL);
+             continue;
+         }
+-        let texture = match (&wgc_frame, &source) {
++        let mut changed = None;
++        let texture = match (&wgc_frame, &mut source) {
+             (Some(frame), _) => frame_texture(frame)?,
+             (
+                 None,
+                 Source::Dda {
+                     dda: Some(active), ..
+                 },
+-            ) => active.texture().clone(),
++            ) => {
++                changed = active.take_changes();
++                active.texture().clone()
++            }
+             _ => continue,
+         };
+         dda_pending = false;
+@@ -1924,6 +1952,12 @@ where
+             capture_ns,
+         )?;
+         drop(wgc_frame.take());
++        if let Some(still) = &mut still {
++            // A scaled picture's rectangles are not the video's.
++            let changed = changed.filter(|_| geometry.output == geometry.source);
++            let again = controls.still_wanted.swap(false, Ordering::Relaxed) || force_idr;
++            still.coded(geometry.output, changed.as_deref(), again);
++        }
+         let readback = matches!(encoder, CaptureEncoder::Software(_));
+         if readback != software_encoder {
+             software_encoder = readback;
+diff --git a/crates/pixelflux/src/windows/software.rs b/crates/pixelflux/src/windows/software.rs
+index e3ee6784..2fcdf75a 100644
+--- a/crates/pixelflux/src/windows/software.rs
++++ b/crates/pixelflux/src/windows/software.rs
+@@ -230,9 +230,41 @@ impl SoftwareEncoder {
+     }
+ }
+ 
++/// A software D3D11 device, for tests on a machine without a GPU.
++#[cfg(test)]
++pub(super) fn warp_device() -> ID3D11Device {
++    use windows::Win32::Foundation::HMODULE;
++    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
++    use windows::Win32::Graphics::Direct3D11::{
++        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
++    };
++
++    let mut device = None;
++    unsafe {
++        D3D11CreateDevice(
++            None,
++            D3D_DRIVER_TYPE_WARP,
++            HMODULE::default(),
++            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
++            None,
++            D3D11_SDK_VERSION,
++            Some(&mut device),
++            None,
++            None,
++        )
++    }
++    .expect("WARP D3D11 device");
++    device.expect("WARP device object")
++}
++
+ /// A test texture filled with its caller's BGRA pixels.
+ #[cfg(test)]
+-fn test_texture(device: &ID3D11Device, width: u32, height: u32, pixels: &[u8]) -> ID3D11Texture2D {
++pub(super) fn test_texture(
++    device: &ID3D11Device,
++    width: u32,
++    height: u32,
++    pixels: &[u8],
++) -> ID3D11Texture2D {
+     use windows::Win32::Graphics::Direct3D11::{D3D11_SUBRESOURCE_DATA, D3D11_USAGE_DEFAULT};
+ 
+     let desc = D3D11_TEXTURE2D_DESC {
+@@ -264,32 +296,9 @@ fn test_texture(device: &ID3D11Device, width: u32, height: u32, pixels: &[u8]) -
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use windows::Win32::Foundation::HMODULE;
+-    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+-    use windows::Win32::Graphics::Direct3D11::{
+-        D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION,
+-        D3D11CreateDevice,
+-    };
+-
+     #[test]
+     fn warp_readback_packs_bgra_rows_without_changing_the_pixels() {
+-        let flags = D3D11_CREATE_DEVICE_FLAG(D3D11_CREATE_DEVICE_BGRA_SUPPORT.0);
+-        let mut device = None;
+-        unsafe {
+-            D3D11CreateDevice(
+-                None,
+-                D3D_DRIVER_TYPE_WARP,
+-                HMODULE::default(),
+-                flags,
+-                None,
+-                D3D11_SDK_VERSION,
+-                Some(&mut device),
+-                None,
+-                None,
+-            )
+-        }
+-        .expect("WARP D3D11 device");
+-        let device = device.expect("WARP device object");
++        let device = warp_device();
+         let expected: Vec<u8> = (0..8 * 3 * 4).map(|i| (i as u8).wrapping_mul(29)).collect();
+         let texture = test_texture(&device, 8, 3, &expected);
+         let pipeline_settings = CaptureSettings {
+diff --git a/crates/pixelflux/src/windows/still_screen.rs b/crates/pixelflux/src/windows/still_screen.rs
+new file mode 100644
+index 00000000..e1abe936
+--- /dev/null
++++ b/crates/pixelflux/src/windows/still_screen.rs
+@@ -0,0 +1,239 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! The exact pixels of a still Windows screen, for [`StillRefresh`]. Duplication delivers nothing
++//! while the screen holds still, so the capture loop asks here on its idle turns, and the picture
++//! the duplication last copied is read back once. The copy and its reading take two turns: the
++//! reading never waits for the GPU, which a change arriving meanwhile would wait for too.
++
++use std::time::Instant;
++
++use windows::Win32::Graphics::Direct3D11::{
++    D3D11_CPU_ACCESS_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
++    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11DeviceContext, ID3D11Texture2D,
++};
++use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
++
++use super::geometry::Size;
++use crate::still::{Rectangle, StillPixels, StillRefresh, StillSink};
++
++pub(super) struct StillScreen {
++    refresh: StillRefresh,
++    sink: StillSink,
++    staging: Option<(ID3D11Texture2D, Size)>,
++    /// Whether `staging` holds, or is about to hold, the picture on screen.
++    copied: bool,
++    /// The readback failed once; the video alone carries still screens from then on.
++    failed: bool,
++}
++
++impl StillScreen {
++    pub(super) fn new(sink: StillSink) -> Self {
++        Self {
++            refresh: StillRefresh::default(),
++            sink,
++            staging: None,
++            copied: false,
++            failed: false,
++        }
++    }
++
++    /// A frame of `size` was coded that changed `changed` (`None` for all of it); `again` where
++    /// every tile is asked for. Goes ahead of the frame, whose consumer drops what it reaches.
++    pub(super) fn coded(&mut self, size: Size, changed: Option<&[Rectangle]>, again: bool) {
++        self.copied = false;
++        self.hand(size, changed, None, again);
++    }
++
++    /// Nothing changed since the last coded frame, whose picture `texture` holds.
++    pub(super) fn idle(
++        &mut self,
++        ctx: &ID3D11DeviceContext,
++        texture: &ID3D11Texture2D,
++        size: Size,
++        again: bool,
++    ) {
++        if again {
++            self.copied = false;
++        }
++        if self.failed || again || !self.refresh.wants_pixels(Instant::now()) {
++            self.hand(size, Some(&[]), None, again);
++            return;
++        }
++        if let Err(error) = self.read(ctx, texture, size) {
++            eprintln!("[Windows] still screen not read back ({error}); the video alone carries it");
++            self.failed = true;
++        }
++    }
++
++    fn hand(
++        &mut self,
++        size: Size,
++        changed: Option<&[Rectangle]>,
++        pixels: Option<StillPixels<'_>>,
++        again: bool,
++    ) {
++        let updates = self.refresh.frame(
++            size.width as i32,
++            size.height as i32,
++            changed,
++            pixels,
++            again,
++            Instant::now(),
++        );
++        if !updates.is_empty() {
++            (self.sink)(updates);
++        }
++    }
++
++    fn read(
++        &mut self,
++        ctx: &ID3D11DeviceContext,
++        texture: &ID3D11Texture2D,
++        size: Size,
++    ) -> Result<(), String> {
++        let staging = match &self.staging {
++            Some((staging, held)) if *held == size => staging.clone(),
++            _ => {
++                let staging = staging_like(ctx, texture)?;
++                self.staging = Some((staging.clone(), size));
++                self.copied = false;
++                staging
++            }
++        };
++        if !self.copied {
++            // SAFETY: both textures are the capture device's, of one size and format.
++            unsafe {
++                ctx.CopyResource(&staging, texture);
++                ctx.Flush();
++            }
++            self.copied = true;
++            return Ok(());
++        }
++        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
++        // SAFETY: a staging texture made for reading; `mapped` is valid for the call.
++        match unsafe {
++            ctx.Map(
++                &staging,
++                0,
++                D3D11_MAP_READ,
++                D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
++                Some(&mut mapped),
++            )
++        } {
++            Ok(()) => {}
++            Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(()),
++            Err(e) => return Err(format!("Map: {e}")),
++        }
++        let stride = mapped.RowPitch as usize;
++        // SAFETY: the mapping holds `RowPitch` bytes for each of the texture's rows until Unmap.
++        let data = unsafe {
++            std::slice::from_raw_parts(
++                mapped.pData.cast::<u8>(),
++                stride * (size.height as usize - 1) + size.width as usize * 4,
++            )
++        };
++        let pixels = StillPixels {
++            data,
++            stride,
++            rgba: false,
++        };
++        self.hand(size, Some(&[]), Some(pixels), false);
++        // SAFETY: mapped above, and the refresh copied what it reads.
++        unsafe { ctx.Unmap(&staging, 0) };
++        self.copied = false;
++        Ok(())
++    }
++}
++
++fn staging_like(
++    ctx: &ID3D11DeviceContext,
++    texture: &ID3D11Texture2D,
++) -> Result<ID3D11Texture2D, String> {
++    let mut desc = D3D11_TEXTURE2D_DESC::default();
++    // SAFETY: `desc` is valid for the call.
++    unsafe { texture.GetDesc(&mut desc) };
++    desc.Usage = D3D11_USAGE_STAGING;
++    desc.BindFlags = 0;
++    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
++    desc.MiscFlags = 0;
++    let mut staging = None;
++    // SAFETY: `desc` describes a plain 2D texture with no initial data.
++    unsafe {
++        ctx.GetDevice()
++            .map_err(|e| format!("GetDevice: {e}"))?
++            .CreateTexture2D(&desc, None, Some(&mut staging))
++    }
++    .map_err(|e| format!("CreateTexture2D: {e}"))?;
++    staging.ok_or_else(|| "CreateTexture2D returned no texture".to_string())
++}
++
++#[cfg(test)]
++mod tests {
++    use std::sync::{Arc, Mutex};
++    use std::time::Duration;
++
++    use super::*;
++    use crate::still::StillUpdate;
++
++    /// A screen that holds still is sent once in tiles; a change in one corner clears that corner
++    /// alone, and only what changed is sent again.
++    #[test]
++    fn a_still_screen_is_read_back_once_and_cleared_where_it_changes() {
++        let size = Size {
++            width: 320,
++            height: 160,
++        };
++        let device = super::super::software::warp_device();
++        let pixels = vec![0x40; (size.width * size.height * 4) as usize];
++        let texture =
++            super::super::software::test_texture(&device, size.width, size.height, &pixels);
++        // SAFETY: the device is live.
++        let ctx = unsafe { device.GetImmediateContext() }.expect("context");
++        let seen: Arc<Mutex<Vec<StillUpdate>>> = Arc::default();
++        let out = seen.clone();
++        let mut still = StillScreen::new(Box::new(move |u| out.lock().unwrap().extend(u)));
++        let wait = |still: &mut StillScreen| {
++            let end = Instant::now() + Duration::from_secs(5);
++            while Instant::now() < end {
++                still.idle(&ctx, &texture, size, false);
++                let done = seen
++                    .lock()
++                    .unwrap()
++                    .iter()
++                    .any(|u| matches!(u, StillUpdate::Tile { more: false, .. }));
++                if done {
++                    return std::mem::take(&mut *seen.lock().unwrap());
++                }
++                std::thread::sleep(Duration::from_millis(5));
++            }
++            panic!("no tiles of a still screen: {:?}", seen.lock().unwrap());
++        };
++        let area = |updates: &[StillUpdate]| -> u32 {
++            updates
++                .iter()
++                .filter_map(|u| match u {
++                    StillUpdate::Tile { rect, .. } => Some(u32::from(rect[2]) * u32::from(rect[3])),
++                    _ => None,
++                })
++                .sum()
++        };
++        still.coded(size, None, true);
++        assert_eq!(area(&wait(&mut still)), size.width * size.height);
++        let corner = Rectangle {
++            loc: (0, 0).into(),
++            size: (16, 16).into(),
++        };
++        still.coded(size, Some(&[corner]), false);
++        let after = wait(&mut still);
++        assert!(
++            matches!(&after[0], StillUpdate::Clear { rects, .. } if rects == &[[0, 0, 16, 16]]),
++            "{:?}",
++            after[0]
++        );
++        assert!(area(&after) < size.width * size.height);
++    }
++}
+-- 
+2.53.0
+

@@ -213,6 +213,8 @@ pub fn build_engine_spec(
     env.insert("SELKIES_RATE_CONTROL_MODE".into(), "cbr".into());
     let paint = s.get("use_paint_over_quality") != Some(&Value::Bool(false));
     env.insert("SELKIES_USE_PAINT_OVER_QUALITY".into(), paint.to_string());
+    // The exact pixels of a still screen, laid over a video that carries color at half its size.
+    env.insert("SELKIES_VIDEO_LOSSLESS_STILL".into(), "true".into());
     // Off unless asked: 4:4:4 costs bandwidth, and a GPU without it encodes in software.
     env.insert(
         "SELKIES_VIDEO_FULLCOLOR".into(),
@@ -436,6 +438,7 @@ mod tests {
         assert_eq!(sp.env["SELKIES_RATE_CONTROL_MODE"], "cbr");
         assert_eq!(sp.env["SELKIES_VIDEO_STREAMING_MODE"], "false");
         assert_eq!(sp.env["SELKIES_USE_PAINT_OVER_QUALITY"], "true");
+        assert_eq!(sp.env["SELKIES_VIDEO_LOSSLESS_STILL"], "true");
         assert_eq!(sp.env["SELKIES_VIDEO_FULLCOLOR"], "false");
         assert_eq!(sp.env["SELKIES_VIDEO_PAINTOVER_CRF"], "8");
         assert!(!sp.env.contains_key("SELKIES_VIDEO_CRF"));
