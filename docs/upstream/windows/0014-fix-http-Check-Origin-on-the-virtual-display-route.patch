@@ -1,0 +1,47 @@
+From 9a067563e820089e61c527ab083fef7418a35205 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 03:15:22 -0500
+Subject: [PATCH 14/16] fix(http): Check Origin on the virtual display route
+
+A page of another site could change the virtual displays with the login a
+browser replays: the route now takes the check its siblings have.
+---
+ crates/selkies/src/http/auth.rs        | 1 +
+ crates/selkies/src/http/route_tests.rs | 9 +++++++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/crates/selkies/src/http/auth.rs b/crates/selkies/src/http/auth.rs
+index 1c936d6c..368b447c 100644
+--- a/crates/selkies/src/http/auth.rs
++++ b/crates/selkies/src/http/auth.rs
+@@ -655,6 +655,7 @@ fn authorize(state: &AppState, request: &Request, access: Access) -> Verdict {
+         || is_route("/api/session")
+         || ((method == Method::POST || method == Method::DELETE)
+             && (is_route("/api/recording")
++                || is_route("/api/displays/vdd")
+                 || route.is_some_and(|r| r.starts_with("/api/sessions/"))));
+     if secure && is_control_path && carries_master_token(headers, &config.master_token) {
+         return Verdict::Pass(Principal::operator());
+diff --git a/crates/selkies/src/http/route_tests.rs b/crates/selkies/src/http/route_tests.rs
+index 7621a427..82542bf0 100644
+--- a/crates/selkies/src/http/route_tests.rs
++++ b/crates/selkies/src/http/route_tests.rs
+@@ -1343,6 +1343,15 @@ async fn switch_origin_cases() {
+     )
+     .await;
+     let h = b(&[("origin", "https://evil.example")]);
++    run(
++        basic_cfg(),
++        &hdrs(&h),
++        403,
++        "virtual displays: Basic auth, cross-site Origin refused",
++        "POST",
++        "/api/displays/vdd",
++    )
++    .await;
+     run(
+         basic_cfg(),
+         &hdrs(&h),
+-- 
+2.53.0
+

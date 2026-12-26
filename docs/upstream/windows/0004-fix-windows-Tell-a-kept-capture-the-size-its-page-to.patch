@@ -1,0 +1,171 @@
+From 5a8f5e5c2eba9a7497b7f765a3938426775adf39 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 02:51:04 -0500
+Subject: [PATCH 04/16] fix(windows): Tell a kept capture the size its page
+ took
+
+A WebSockets resize keeps the capture of a monitor and records the size asked
+for as the one it runs with, so nothing told the capture itself: it went on
+fitting the monitor into the size it was started with, and a page that grew
+got a picture no larger than its first.
+---
+ crates/pixelflux/src/windows/capture.rs | 18 ++++++++++++------
+ crates/pixelflux/src/windows/run.rs     | 19 +++++++++++++++++++
+ crates/selkies/src/ws/server.rs         | 14 ++++++++++++--
+ crates/selkies/src/ws/server_tests.rs   | 19 +++++++++++++++++++
+ 4 files changed, 62 insertions(+), 8 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/capture.rs b/crates/pixelflux/src/windows/capture.rs
+index c48b05f2..552c5832 100644
+--- a/crates/pixelflux/src/windows/capture.rs
++++ b/crates/pixelflux/src/windows/capture.rs
+@@ -283,18 +283,24 @@ impl ScreenCapture {
+         Ok(())
+     }
+ 
++    /// Show the monitor at `width` x `height` from here on. The capture is of the whole monitor,
++    /// wherever it is, and follows its mode by itself, but never streams more than this size.
++    ///
+     /// # Errors
+-    /// Always: a capture is of a whole monitor, and follows its mode by itself.
++    /// There is no size: a Windows capture has no root to follow.
+     pub fn update_capture_region(
+         &self,
+         _x: i32,
+         _y: i32,
+-        _width: i32,
+-        _height: i32,
++        width: i32,
++        height: i32,
+     ) -> Result<(), Error> {
+-        Err(Error::Capture(
+-            "update_capture_region is X11-only; a Windows capture is of a whole monitor".into(),
+-        ))
++        if width <= 0 || height <= 0 {
++            return Err(Error::Capture(
++                "a Windows capture is of a monitor and takes no region without a size".into(),
++            ));
++        }
++        self.tell(|c| *c.size.lock().unwrap() = Some((width, height)))
+     }
+ 
+     /// Whether the capture delivers what its monitor shows: false once it stopped, failed, or has
+diff --git a/crates/pixelflux/src/windows/run.rs b/crates/pixelflux/src/windows/run.rs
+index 296ae46a..bb360063 100644
+--- a/crates/pixelflux/src/windows/run.rs
++++ b/crates/pixelflux/src/windows/run.rs
+@@ -65,6 +65,8 @@ pub(super) struct Controls {
+     pub tunables: Mutex<Option<LiveTunables>>,
+     /// Whether the pointer is to be drawn into the pictures, where the consumer changed its mind.
+     pub cursor_rendering: Mutex<Option<bool>>,
++    /// The size the consumer shows the monitor at now, where it changed while the capture ran.
++    pub size: Mutex<Option<(i32, i32)>>,
+     /// Every tile of a still screen is wanted again.
+     pub still_wanted: AtomicBool,
+     /// The codec the pipeline streams, as `Codec::id`; `u32::MAX` until one stands.
+@@ -87,6 +89,7 @@ impl Controls {
+             link_kbps: AtomicI32::new(s.video_link_kbps),
+             tunables: Mutex::default(),
+             cursor_rendering: Mutex::default(),
++            size: Mutex::default(),
+             still_wanted: AtomicBool::new(false),
+             codec: AtomicU32::new(u32::MAX),
+             report: crate::report::StreamReport::new("windows"),
+@@ -159,9 +162,20 @@ struct Run {
+ }
+ 
+ impl Run {
++    /// Take the size the consumer last asked for; whether the capture had another.
++    fn resized(&mut self) -> bool {
++        let Some(size) = self.controls.size.lock().unwrap().take() else {
++            return false;
++        };
++        let had = (self.settings.width, self.settings.height);
++        (self.settings.width, self.settings.height) = size;
++        had != size
++    }
++
+     /// Open the source on the display `device`, and have the encoder follow it.
+     fn open(&mut self, device: &str) -> Result<(), String> {
+         self.controls.read_rate(&mut self.settings);
++        self.resized();
+         let secure = secure().is_some();
+         if std::mem::replace(&mut self.secure, secure) != secure {
+             self.controls.force_idr.store(true, Ordering::Release);
+@@ -502,6 +516,11 @@ pub(super) fn run(
+             recovery = Recovery::default();
+             recovery.lost(now);
+         }
++        if run.source.is_some() && run.resized() {
++            run.close(&Lost::source("its page has another size"));
++            recovery = Recovery::default();
++            recovery.lost(now);
++        }
+         let outcome = if run.source.is_none() {
+             controls.gone.store(recovery.gone(now), Ordering::Release);
+             let left = recovery
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index 846e34a4..76ec50c1 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -5239,8 +5239,9 @@ impl WsService {
+         }
+     }
+ 
+-    /// Give every display the size its monitor took, and stop the captures of those whose size
+-    /// changed: the settings a kept one runs with name the size asked for.
++    /// Give every display the size its monitor took, and stop the captures of those that took
++    /// another than asked, which the settings a kept one runs with name. A capture that is kept is
++    /// told the size, which it otherwise streams no more than it was started with.
+     async fn take_monitor_sizes(&self, layouts: &Layouts, keep: &mut HashSet<String>) {
+         for (display_id, layout) in layouts {
+             let captured = {
+@@ -5259,6 +5260,15 @@ impl WsService {
+             {
+                 self.stop_capture_for_display(display_id).await;
+             }
++            if keep.contains(display_id)
++                && let Some(capture) = self.capture_of(display_id)
++                && let Err(e) =
++                    capture.update_capture_region(layout.x, layout.y, layout.w, layout.h)
++            {
++                warn!(target: "ws", "Live re-target failed for '{display_id}' ({e}); restarting it.");
++                keep.remove(display_id);
++                self.stop_capture_for_display(display_id).await;
++            }
+         }
+     }
+ 
+diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
+index 528c9b3b..2b206e2b 100644
+--- a/crates/selkies/src/ws/server_tests.rs
++++ b/crates/selkies/src/ws/server_tests.rs
+@@ -3564,6 +3564,25 @@ async fn a_duplicate_mirrors_the_primary() {
+     assert_eq!(monitor, Some(0));
+ }
+ 
++/// A capture is kept as its monitor takes the size the page asked for, and streams at that size
++/// from then on rather than at the one it was started with.
++#[tokio::test]
++async fn a_kept_capture_of_a_monitor_is_told_its_new_size() {
++    let rig = monitors(1);
++    let _owner = rig.owner("a").await;
++    settle().await;
++    let capture = rig.primary_capture();
++    rig.service
++        .handle_resize("1920x1080", PRIMARY_DISPLAY)
++        .await;
++    assert!(rig.primary_capture().is_capturing_now());
++    assert!(
++        capture.has("region 0 0 1920 1080"),
++        "{:?}",
++        capture.calls.lock()
++    );
++}
++
+ /// Three monitors stream at once, each beside the one before, and the pages are told how many
+ /// there are to choose from.
+ #[tokio::test]
+-- 
+2.53.0
+

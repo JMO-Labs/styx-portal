@@ -25,7 +25,7 @@ async function open(phone) {
   // pointer in the picture can only be the server's.
   await p.evaluate(() => {
     self.__sent = [];
-    const keep = (d) => { if (typeof d === 'string' && /^(SET_NATIVE_CURSOR_RENDERING|p,|m2?,)/.test(d)) self.__sent.push(d); };
+    const keep = (d) => { if (typeof d === 'string' && /^(SET_NATIVE_CURSOR_RENDERING|p,|m2?,|tc,)/.test(d)) self.__sent.push(d); };
     const ws = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { keep(d); return ws.apply(this, arguments); };
     const wk = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m) { keep(m && m.data); return wk.apply(this, arguments); };
     const dc = self.RTCDataChannel && RTCDataChannel.prototype.send;
@@ -58,6 +58,26 @@ async function pointerDrawn(p, at, away, move) {
   const gone = await p.screenshot({ clip });
   const d = await diff(p, here, gone);
   return { drawn: d > 6, diff: +d.toFixed(1) };
+}
+
+/** A server that gives the session a touchscreen takes the fingers themselves, and draws no pointer for them. */
+const contacts = (p) => p.evaluate(() => !!window.webrtcInput.touch);
+
+/** What a finger does to the desktop: it opens a menu where it rests, or swipes the lock screen away. */
+async function fingerLands(p) {
+  const clip = { x: 250, y: 100, width: 400, height: 350 };
+  const touch = await p.context().newCDPSession(p);
+  const send = (type, ...touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const before = await p.screenshot({ clip });
+  await send('touchStart', { x: 450, y: 250 }); await p.waitForTimeout(1500);
+  await send('touchEnd'); await p.waitForTimeout(1500);
+  const menu = await diff(p, before, await p.screenshot({ clip }));
+  if (menu > 3) { await p.touchscreen.tap(60, 500); return { landed: true, menu: +menu.toFixed(1) }; }
+  await send('touchStart', { x: 450, y: 500 });
+  for (let y = 480; y >= 60; y -= 20) { await send('touchMove', { x: 450, y }); await p.waitForTimeout(16); }
+  await send('touchEnd'); await p.waitForTimeout(2000);
+  const swiped = await diff(p, before, await p.screenshot({ clip }));
+  return { landed: swiped > 6, menu: +menu.toFixed(1), swiped: +swiped.toFixed(1) };
 }
 
 const CASES = {
@@ -126,6 +146,7 @@ const CASES = {
   async 'touch-cursor'() {
     const { b, p } = await open(true);
     try {
+      if (await contacts(p)) { const r = await fingerLands(p); return { pass: r.landed, ...r }; }
       const tap = (q) => p.touchscreen.tap(q.x, q.y);
       const r = await pointerDrawn(p, { x: 450, y: 300 }, { x: 150, y: 450 }, tap);
       const asks = (await p.evaluate(() => self.__sent)).filter((m) => m.startsWith('SET_NATIVE')).length;
@@ -141,6 +162,11 @@ const CASES = {
       await p.touchscreen.tap(300, 200); await p.waitForTimeout(600); await p.touchscreen.tap(600, 400); await p.waitForTimeout(800);
       const sent = await p.evaluate(() => self.__sent);
       const locked = await p.evaluate(() => !!document.pointerLockElement);
+      const at = (m) => m.split(',').slice(3, 5).join(',');
+      if (await contacts(p)) {
+        const down = new Set(sent.filter((m) => m.startsWith('tc,') && at(m)).map(at));
+        return { pass: !locked && down.size >= 2 && !sent.some((m) => m.startsWith('m2,')), locked, contacts: [...down] };
+      }
       const abs = new Set(sent.filter((m) => m.startsWith('m,')).map((m) => m.split(',').slice(1, 3).join(',')));
       return { pass: !locked && abs.size >= 2 && !sent.some((m) => m.startsWith('m2,')), locked, positions: [...abs] };
     } finally { await b.close(); }

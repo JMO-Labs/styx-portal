@@ -2,24 +2,31 @@ name: windows-release
 on: workflow_dispatch
 
 jobs:
-  release:
-    runs-on: windows-latest
+  engine:
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - name: Cross-build the engine
+        run: MEM=14g scripts/build_selkies_windows.sh "$RUNNER_TEMP/engine"
+      - uses: actions/upload-artifact@v4
         with:
-          path: C:\vcpkg\installed
-          key: vcpkg-x64-windows-${{ hashFiles('scripts/build_selkies_windows.ps1') }}
-      - name: vcpkg libraries
-        shell: pwsh
-        run: |
-          & C:\vcpkg\vcpkg.exe install --triplet x64-windows pkgconf x264 x265 libvpx svt-av1 dav1d libde265 opus
-          if ($LASTEXITCODE) { throw 'vcpkg install failed' }
-          choco install nasm -y --no-progress
+          name: styx-windows-engine
+          path: ${{ runner.temp }}/engine/*.zip
+
+  release:
+    needs: engine
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: styx-windows-engine
+          path: ${{ runner.temp }}/engine
       - name: WiX
         shell: pwsh
         run: |
@@ -28,8 +35,8 @@ jobs:
           wix extension add -g WixToolset.Util.wixext/5.0.2
       - name: Release
         shell: pwsh
-        run: ./scripts/build_windows_release.ps1 -Out "$env:RUNNER_TEMP\release" -Work "$env:RUNNER_TEMP\engine"
+        run: ./scripts/build_windows_release.ps1 -EngineZip (Get-Item "$env:RUNNER_TEMP\engine\*.zip").FullName -Out "$env:RUNNER_TEMP\release"
       - uses: actions/upload-artifact@v4
         with:
           name: styx-windows-release
-          path: ${{ runner.temp }}\release
+          path: ${{ runner.temp }}/release

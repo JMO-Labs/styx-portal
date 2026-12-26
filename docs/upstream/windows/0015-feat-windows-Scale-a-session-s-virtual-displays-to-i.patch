@@ -1,0 +1,340 @@
+From 0a76010fddf0af3910f8031ff24225fc5f4ff47a Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 03:15:25 -0500
+Subject: [PATCH 15/16] feat(windows): Scale a session's virtual displays to
+ its density
+
+---
+ crates/selkies/src/display/dpi_win.rs   |  33 +++-
+ crates/selkies/src/display/geometry.rs  |  13 +-
+ crates/selkies/src/display/mod.rs       |   9 +-
+ crates/selkies/src/display/win32_dpi.rs | 195 ++++++++++++++++++++++++
+ crates/selkies/src/settings/mod.rs      |   4 +-
+ 5 files changed, 241 insertions(+), 13 deletions(-)
+ create mode 100644 crates/selkies/src/display/win32_dpi.rs
+
+diff --git a/crates/selkies/src/display/dpi_win.rs b/crates/selkies/src/display/dpi_win.rs
+index b49354eb..9034490c 100644
+--- a/crates/selkies/src/display/dpi_win.rs
++++ b/crates/selkies/src/display/dpi_win.rs
+@@ -5,11 +5,21 @@
+  */
+ 
+ //! The display-density names on Windows, whose desktop has a density of its own for each monitor. Its
+-//! user sets it in the display settings, and no interface of Windows lets a program do so for a
+-//! running desktop, so what is asked for here is refused and what is told is the desktop's own.
++//! user sets a physical one's in the display settings, so what is asked for here goes to the
++//! virtual displays of the session alone (`win32_dpi`) and is refused where there is none.
+ 
+-/// The density in effect: the primary monitor's at the user's sign-in.
++use std::sync::atomic::{AtomicI32, Ordering};
++
++/// The density the session's virtual displays were last given; zero before the first.
++static GIVEN: AtomicI32 = AtomicI32::new(0);
++
++/// The density in effect: the one the session's displays were given, else the primary monitor's at
++/// the user's sign-in.
+ pub fn applied_dpi() -> Option<i32> {
++    let given = GIVEN.load(Ordering::Relaxed);
++    if given > 0 {
++        return Some(given);
++    }
+     // SAFETY: takes no arguments and returns a plain number.
+     unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }
+         .try_into()
+@@ -33,9 +43,20 @@ pub async fn restore_dpi(configured: i32, locked: bool) -> i32 {
+     applied_dpi().unwrap_or(configured)
+ }
+ 
+-/// Refused: the scale of a monitor is its user's.
+-pub async fn set_dpi(_dpi: i32) -> bool {
+-    false
++/// Scale the session's virtual displays to `dpi`; refused where there is none, since the scale of a
++/// physical monitor is its user's.
++pub async fn set_dpi(dpi: i32) -> bool {
++    if dpi <= 0 {
++        return false;
++    }
++    let applied =
++        tokio::task::spawn_blocking(move || super::win32_dpi::apply_to_virtual_outputs(dpi))
++            .await
++            .unwrap_or(false);
++    if applied {
++        GIVEN.store(dpi, Ordering::Relaxed);
++    }
++    applied
+ }
+ 
+ /// The cursor size is a Windows accessibility setting; the session does not change it.
+diff --git a/crates/selkies/src/display/geometry.rs b/crates/selkies/src/display/geometry.rs
+index 0e6cded0..8bfd3100 100644
+--- a/crates/selkies/src/display/geometry.rs
++++ b/crates/selkies/src/display/geometry.rs
+@@ -69,10 +69,19 @@ pub fn cursor_size_for_dpi(dpi: f64, base_size: i32) -> i32 {
+ /// What a secondary display's DPI sync is refused with on X11.
+ pub const DPI_FOLLOWS_PRIMARY: &str = "the desktop DPI follows the primary display";
+ 
++/// Whether the desktop is Windows' and none of its monitors is a virtual one of the session, the only
++/// kind whose scale is the session's to set.
++pub fn dpi_is_windows_own() -> bool {
++    #[cfg(windows)]
++    return !super::win32_dpi::has_virtual_output();
++    #[cfg(not(windows))]
++    false
++}
++
+ /// Why no page's DPI sync reaches the desktop, where none does: the operator set the density, or the
+-/// desktop is Windows', whose user sets it for each monitor and which gives a program no way to.
++/// desktop is of physical Windows monitors alone, whose user sets it for each.
+ pub fn dpi_fixed() -> Option<&'static str> {
+-    if cfg!(windows) {
++    if dpi_is_windows_own() {
+         Some("Windows' own settings scale each monitor")
+     } else if crate::settings::settings().was_provided("scaling_dpi") {
+         Some("scaling_dpi is operator-overridden")
+diff --git a/crates/selkies/src/display/mod.rs b/crates/selkies/src/display/mod.rs
+index 2b92d239..925620d2 100644
+--- a/crates/selkies/src/display/mod.rs
++++ b/crates/selkies/src/display/mod.rs
+@@ -97,6 +97,9 @@ mod vdd_driver;
+ pub mod wayland;
+ #[cfg(windows)]
+ pub mod win32_display;
++/// The Windows display scale of the virtual displays a session streams.
++#[cfg(target_os = "windows")]
++pub mod win32_dpi;
+ #[cfg(target_os = "linux")]
+ pub mod x11;
+ #[cfg(target_os = "linux")]
+@@ -113,9 +116,9 @@ pub use capture::{
+ pub use dpi::{applied_dpi, desktop_dpi, restore_dpi, set_cursor_size, set_dpi};
+ pub use geometry::{
+     DPI_FOLLOWS_PRIMARY, RealizedFit, accepts_dpi_sync, align_dims_16, clamp_primary_feedback,
+-    compute_dual_layout, cursor_size_for_dpi, dpi_fixed, duplicate_layout, fit_res,
+-    is_duplicate_layout, layout_extent, layouts_literal, output_layout_stage, parse_resize_dims,
+-    reconcile_realized_layout, surrounding_layout, window_moves,
++    compute_dual_layout, cursor_size_for_dpi, dpi_fixed, dpi_is_windows_own, duplicate_layout,
++    fit_res, is_duplicate_layout, layout_extent, layouts_literal, output_layout_stage,
++    parse_resize_dims, reconcile_realized_layout, surrounding_layout, window_moves,
+ };
+ pub use monitors::{
+     MultiMonitorWindowManager, announce_monitor_change, apply_monitor_layout,
+diff --git a/crates/selkies/src/display/win32_dpi.rs b/crates/selkies/src/display/win32_dpi.rs
+new file mode 100644
+index 00000000..4d93b983
+--- /dev/null
++++ b/crates/selkies/src/display/win32_dpi.rs
+@@ -0,0 +1,195 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! A session's density as the Windows display scale of the virtual displays it streams.
++//!
++//! Windows scales per monitor, chosen in the display settings from a fixed ladder (100%, 125%, …
++//! 500%), and stores the choice as a step relative to the monitor's recommended scale. The
++//! display-configuration API that the settings page uses reads that step and its bounds
++//! (`DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE`, type -3) and writes it
++//! (`DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE`, type -4). Both are absent from the SDK headers,
++//! so their packets are declared here. A density becomes the ladder step nearest `dpi / 96`.
++//!
++//! Only virtual-display outputs ([`super::win32_display::is_dynamic_output`]) are changed: they
++//! exist for the session, so their scale is the session's. A physical monitor's scale is the
++//! user's own setting and is left alone, as `set_dpi` has always left it.
++
++use windows::Win32::Devices::Display::{
++    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
++    DISPLAYCONFIG_DEVICE_INFO_TYPE, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
++    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, DisplayConfigSetDeviceInfo,
++    GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
++};
++use windows::Win32::Foundation::ERROR_SUCCESS;
++
++/// The scales the display settings offer, in percent.
++const LADDER: [i32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
++
++/// `DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE`: the current step and its bounds, relative to the
++/// recommended scale.
++#[repr(C)]
++struct GetScale {
++    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
++    min_rel: i32,
++    cur_rel: i32,
++    max_rel: i32,
++}
++
++/// `DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE`: the step to apply, relative to the recommended.
++#[repr(C)]
++struct SetScale {
++    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
++    rel: i32,
++}
++
++/// The ladder index nearest a density (96 is 100%).
++fn ladder_index(dpi: i32) -> usize {
++    let percent = dpi * 100 / 96;
++    (0..LADDER.len())
++        .min_by_key(|&i| (LADDER[i] - percent).abs())
++        .unwrap_or(0)
++}
++
++/// The relative step that reaches ladder index `want` on a monitor whose bounds are `min_rel` and
++/// `max_rel`: the recommended scale sits `-min_rel` steps up the ladder.
++fn relative_step(want: usize, min_rel: i32, max_rel: i32) -> i32 {
++    (want as i32 + min_rel).clamp(min_rel, max_rel)
++}
++
++/// Set every active virtual-display output to the scale nearest `dpi`; true when one was set.
++pub fn apply_to_virtual_outputs(dpi: i32) -> bool {
++    let want = ladder_index(dpi);
++    let mut applied = false;
++    for path in active_paths() {
++        let source = path.sourceInfo;
++        let Some(name) = gdi_name(&source) else {
++            continue;
++        };
++        if !super::win32_display::is_dynamic_output(&name) {
++            continue;
++        }
++        let mut get = GetScale {
++            header: header(-3, size_of::<GetScale>(), &source),
++            min_rel: 0,
++            cur_rel: 0,
++            max_rel: 0,
++        };
++        // SAFETY: a correctly sized packet whose header names an active source.
++        if unsafe { DisplayConfigGetDeviceInfo(&mut get.header) } != ERROR_SUCCESS.0 as i32 {
++            continue;
++        }
++        let rel = relative_step(want, get.min_rel, get.max_rel);
++        if rel == get.cur_rel {
++            applied = true;
++            continue;
++        }
++        let set = SetScale {
++            header: header(-4, size_of::<SetScale>(), &source),
++            rel,
++        };
++        // SAFETY: as above.
++        let ok = unsafe { DisplayConfigSetDeviceInfo(&set.header) } == ERROR_SUCCESS.0 as i32;
++        log::info!(target: "display", "{name} scale {}% ({})", LADDER[want], if ok { "set" } else { "refused" });
++        applied |= ok;
++    }
++    applied
++}
++
++/// Whether an active output is one whose scale is the session's.
++pub fn has_virtual_output() -> bool {
++    active_paths()
++        .iter()
++        .filter_map(|path| gdi_name(&path.sourceInfo))
++        .any(|name| super::win32_display::is_dynamic_output(&name))
++}
++
++fn header(
++    kind: i32,
++    size: usize,
++    source: &windows::Win32::Devices::Display::DISPLAYCONFIG_PATH_SOURCE_INFO,
++) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
++    DISPLAYCONFIG_DEVICE_INFO_HEADER {
++        r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(kind),
++        size: size as u32,
++        adapterId: source.adapterId,
++        id: source.id,
++    }
++}
++
++fn active_paths() -> Vec<DISPLAYCONFIG_PATH_INFO> {
++    let (mut np, mut nm) = (0u32, 0u32);
++    // SAFETY: valid out pointers.
++    if unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) }
++        != ERROR_SUCCESS
++    {
++        return Vec::new();
++    }
++    let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
++    let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
++    // SAFETY: buffers sized by the call above; counts updated to what was written.
++    let r = unsafe {
++        QueryDisplayConfig(
++            QDC_ONLY_ACTIVE_PATHS,
++            &mut np,
++            paths.as_mut_ptr(),
++            &mut nm,
++            modes.as_mut_ptr(),
++            None,
++        )
++    };
++    if r != ERROR_SUCCESS {
++        return Vec::new();
++    }
++    paths.truncate(np as usize);
++    paths
++}
++
++/// The GDI device name (`\\.\DISPLAYn`) of a path's source.
++fn gdi_name(
++    source: &windows::Win32::Devices::Display::DISPLAYCONFIG_PATH_SOURCE_INFO,
++) -> Option<String> {
++    let mut packet = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
++        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
++            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
++            size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
++            adapterId: source.adapterId,
++            id: source.id,
++        },
++        ..Default::default()
++    };
++    // SAFETY: a correctly sized packet for an active source.
++    if unsafe { DisplayConfigGetDeviceInfo(&mut packet.header) } != ERROR_SUCCESS.0 as i32 {
++        return None;
++    }
++    let name = &packet.viewGdiDeviceName;
++    let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
++    Some(String::from_utf16_lossy(&name[..end]))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn densities_map_to_the_nearest_ladder_step() {
++        assert_eq!(LADDER[ladder_index(96)], 100);
++        assert_eq!(LADDER[ladder_index(120)], 125);
++        assert_eq!(LADDER[ladder_index(144)], 150);
++        assert_eq!(LADDER[ladder_index(192)], 200);
++        assert_eq!(LADDER[ladder_index(288)], 300);
++        assert_eq!(LADDER[ladder_index(10)], 100);
++        assert_eq!(LADDER[ladder_index(2000)], 500);
++    }
++
++    #[test]
++    fn the_step_is_relative_to_the_recommended_scale_and_clamped() {
++        // Recommended 100% (min_rel 0): 200% is four steps up the ladder.
++        assert_eq!(relative_step(4, 0, 6), 4);
++        // Recommended 150% (min_rel -2): 100% is two steps below it.
++        assert_eq!(relative_step(0, -2, 4), -2);
++        assert_eq!(relative_step(11, -2, 4), 4);
++    }
++}
+diff --git a/crates/selkies/src/settings/mod.rs b/crates/selkies/src/settings/mod.rs
+index b6ef3db0..7f4fa5b1 100644
+--- a/crates/selkies/src/settings/mod.rs
++++ b/crates/selkies/src/settings/mod.rs
+@@ -1569,8 +1569,8 @@ impl Settings {
+             }
+             let overridden = self.overridden.contains(def.name);
+             entry.insert("overridden".into(), json!(overridden));
+-            // On Windows the density is the desktop's own, set or not (`display::dpi_fixed`).
+-            if OPERATOR_LOCKED_WHEN_OVERRIDDEN.contains(&def.name) && (overridden || cfg!(windows))
++            if OPERATOR_LOCKED_WHEN_OVERRIDDEN.contains(&def.name)
++                && (overridden || crate::display::dpi_is_windows_own())
+             {
+                 entry.insert("locked".into(), json!(true));
+             }
+-- 
+2.53.0
+

@@ -1,0 +1,113 @@
+From 6f36120a18ae5e6f03a1fa12f0928f52ea3285f8 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 02:51:03 -0500
+Subject: [PATCH 03/16] fix(windows): Show the desktops Windows keeps for
+ itself only where asked
+
+A server of SYSTEM's followed the input to the lock screen and to the prompts
+for administrator rights by itself. It now stays on the user's desktop unless
+whoever starts it sets PIXELFLUX_SECURE_DESKTOP, and asks for the rights a
+capture needs of a desktop rather than all of them.
+---
+ crates/pixelflux/src/windows/desktop.rs | 46 ++++++++++++++++++++++---
+ crates/pixelflux/src/windows/source.rs  |  2 +-
+ 2 files changed, 42 insertions(+), 6 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/desktop.rs b/crates/pixelflux/src/windows/desktop.rs
+index 1f8a6fc1..0d62315c 100644
+--- a/crates/pixelflux/src/windows/desktop.rs
++++ b/crates/pixelflux/src/windows/desktop.rs
+@@ -10,17 +10,34 @@
+ //! user's `Default`. Capture, injection and cursor reads see only the desktop their thread is
+ //! attached to, so each such thread re-attaches to the input desktop whenever it changes.
+ //! Only a process with the rights of SYSTEM can open the secure desktops; for any other
+-//! process the call fails without changing anything.
++//! process the call fails without changing anything. One that may is still kept to the user's
++//! desktop unless whoever started it set [`SECURE_DESKTOP`]: who sees the lock screen and the
++//! prompts for administrator rights is for the host's administrator to say.
+ 
+ use std::cell::RefCell;
+ 
+ use windows::Win32::System::StationsAndDesktops::{
+-    CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, GetThreadDesktop,
+-    GetUserObjectInformationW, HDESK, OpenInputDesktop, SetThreadDesktop, UOI_NAME,
++    CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
++    DESKTOP_WRITEOBJECTS, GetThreadDesktop, GetUserObjectInformationW, HDESK, OpenInputDesktop,
++    SetThreadDesktop, UOI_NAME,
+ };
+ use windows::Win32::System::Threading::GetCurrentThreadId;
+ 
+-const GENERIC_ALL: u32 = 0x1000_0000;
++/// What a capture needs of the desktop its thread is on: to read what is there, the pointer among
++/// it, and to draw from it.
++const CAPTURE_ACCESS: u32 = DESKTOP_READOBJECTS.0 | DESKTOP_WRITEOBJECTS.0;
++
++/// The variable that lets a server of SYSTEM's show the desktops Windows keeps for itself, `true`
++/// where it does.
++const SECURE_DESKTOP: &str = "PIXELFLUX_SECURE_DESKTOP";
++
++/// The user's own desktop, the one shown where nothing else is.
++const USERS: &str = "Default";
++
++/// Whether a thread may move to the desktop `name`.
++fn may_show(name: &str, secure: bool) -> bool {
++    secure || name.eq_ignore_ascii_case(USERS)
++}
+ 
+ thread_local! {
+     /// The desktop handle this thread is attached to. A thread's desktop handle must stay open
+@@ -59,7 +76,7 @@ pub fn follow_input_desktop() -> Result<bool, String> {
+         let input = OpenInputDesktop(
+             DESKTOP_CONTROL_FLAGS(0),
+             false,
+-            DESKTOP_ACCESS_FLAGS(GENERIC_ALL),
++            DESKTOP_ACCESS_FLAGS(CAPTURE_ACCESS),
+         )
+         .map_err(|e| format!("OpenInputDesktop: {e}"))?;
+         let current = GetThreadDesktop(GetCurrentThreadId()).ok();
+@@ -71,6 +88,11 @@ pub fn follow_input_desktop() -> Result<bool, String> {
+             let _ = CloseDesktop(input);
+             return Ok(false);
+         }
++        let secure = std::env::var(SECURE_DESKTOP).is_ok_and(|v| v == "true");
++        if !desktop_name(input).is_ok_and(|name| may_show(&name, secure)) {
++            let _ = CloseDesktop(input);
++            return Err("it is one Windows keeps for itself".into());
++        }
+         if let Err(e) = SetThreadDesktop(input) {
+             let _ = CloseDesktop(input);
+             return Err(format!("SetThreadDesktop: {e}"));
+@@ -119,3 +141,17 @@ pub fn running_as_system() -> bool {
+         system
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_desktops_windows_keeps_are_shown_only_where_asked() {
++        assert!(may_show("Default", false) && may_show("Default", true));
++        for kept in ["Winlogon", "Screen-saver", ""] {
++            assert!(!may_show(kept, false), "{kept}");
++            assert!(may_show(kept, true), "{kept}");
++        }
++    }
++}
+diff --git a/crates/pixelflux/src/windows/source.rs b/crates/pixelflux/src/windows/source.rs
+index d96209d7..0b3048a0 100644
+--- a/crates/pixelflux/src/windows/source.rs
++++ b/crates/pixelflux/src/windows/source.rs
+@@ -132,7 +132,7 @@ impl Source {
+         // the user's, whichever is shown now.
+         let system = desktop::running_as_system();
+         if system && let Err(why) = desktop::follow_input_desktop() {
+-            eprintln!("[Windows] The desktop shown now is not followed: {why}.");
++            return Err(format!("the desktop shown now is not captured: {why}"));
+         }
+         let monitor = monitors::on(device).ok_or_else(|| format!("{device} shows no monitor"))?;
+         let factory = adapters::factory()?;
+-- 
+2.53.0
+
