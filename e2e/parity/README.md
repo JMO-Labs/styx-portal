@@ -26,7 +26,7 @@ logs in `out/logs/` (both gitignored).
 | case | passes when |
 |---|---|
 | connect | first frame within 3 s of the socket opening |
-| resize | 7 rounds of 2556x1290 / 1272x1278 / 1914x948, 2 s apart: first frame after each reconnect <= 3 s |
+| resize | 7 rounds of 2556x1290 / 1272x1278 / 1914x948, 2 s apart: picture at the new size <= 3 s, in place or over a new socket |
 | busy | a second browser (after input in the first) is closed with 4003; the first stays up |
 | viewer | `#shared` tab gets frames; its resizes leave the seat size alone |
 | idle | harness runs `--idle 20`: socket closed 4001 and never reopened |
