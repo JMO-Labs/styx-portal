@@ -12,6 +12,10 @@
 | `0010`, `0011` | Stream size by codec, sooner after a resize; host monitor sizing on Wayland (no effect on Windows). | Yes. |
 | `0013` Origin | The virtual display route takes the Origin check its siblings have. | Yes. |
 | `0015` clipboard | A copy made while Windows holds the clipboard shut, as the lock screen does, is made up once it opens, both ways. | Yes. |
+| `0016`, `0020` black first picture | A desktop that is black because Windows has not drawn it yet is no first picture for 1.5 s: no black flash when a capture restarts, no second of black on a first connect. Once the stream has shown a picture, a capture that opens again waits 0.25 s. | Yes. |
+| `0017` swinging path | Where cuts land far apart within 30 s, the climb holds under the lower rate instead of overrunning it again and again. | Yes. |
+| `0018`, `0019` stalls over WebSockets | Frames left out while a lost segment held the path are no queue once it has room, so a stall cuts nothing; a cut that cleared a full path is not taken back. | Yes. |
+| `0021` WebTransport | Not offered by an engine on the loopback, which no page's UDP reaches. | Yes. |
 
 The agent also passes `--gamepad-driver=vigembus`: upstream uses ViGEmBus only where it is named.
 

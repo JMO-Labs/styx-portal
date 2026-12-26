@@ -1,0 +1,42 @@
+From 8a76e86099798ce1522c7411d432824e1fd3182e Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 16:47:24 -0500
+Subject: [PATCH 18/21] fix(ws): Count no frame left out during a stall once
+ the path has room
+
+---
+ crates/selkies/src/ws/relay.rs | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/crates/selkies/src/ws/relay.rs b/crates/selkies/src/ws/relay.rs
+index af9b8b6bf..dd1c01b10 100644
+--- a/crates/selkies/src/ws/relay.rs
++++ b/crates/selkies/src/ws/relay.rs
+@@ -1416,8 +1416,14 @@ impl VideoRelay {
+ 
+     /// The owner's frames left out for want of room on its paced path within `span` seconds:
+     /// stream that stands behind the path as what waits here does, to the display's steer.
++    /// None once the path has had room for `VIDEO_RELAY_LEFT_OUT_SECONDS`: what a lost segment
++    /// held up is through by then, and the frames left out meanwhile stand behind nothing.
+     pub fn left_out_frames(&self, span: f64) -> usize {
+-        self.inner.lock().left_out_since(now(), span)
++        let (mut inner, at) = (self.inner.lock(), now());
++        if inner.left_out_since(at, VIDEO_RELAY_LEFT_OUT_SECONDS) == 0 {
++            return 0;
++        }
++        inner.left_out_since(at, span)
+     }
+ 
+     pub fn lost_first(&self) -> Option<u16> {
+@@ -2120,6 +2126,11 @@ mod tests {
+         r.drained();
+         assert!(r.relay.waits(), "which is stream waiting, to the writer");
+         advance(VIDEO_RELAY_LEFT_OUT_SECONDS + 0.01);
++        assert_eq!(
++            r.relay.left_out_frames(1.0),
++            0,
++            "the path has had room since"
++        );
+         assert!(!r.relay.waits(), "until none was left out for a while");
+     }
+ 
