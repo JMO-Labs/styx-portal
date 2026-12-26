@@ -1,8 +1,8 @@
-From d216f542dcb7a34d6426ca3a161ebc4133a08a4b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Wed, 23 Dec 2026 03:29:06 -0500
-Subject: [PATCH 13/16] fix(ws): open a page that takes a display over at its
- own rate
+Subject: [PATCH] fix(ws): open a page that takes a display over at its own
+ rate
 
 A page that claims a running display kept the rate the page before it had reached: 50 Mbit/s
 into a 10 Mbit/s path put its picture nine seconds behind. It now opens as a fresh display does,
@@ -14,10 +14,10 @@ at the rate it remembers or the default start, and climbs.
  3 files changed, 65 insertions(+)
 
 diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
-index 2f0e6890..fb5e61fc 100644
+index f89236330..7689337c3 100644
 --- a/crates/selkies/src/ws/handler.rs
 +++ b/crates/selkies/src/ws/handler.rs
-@@ -1259,6 +1259,7 @@ impl Connection {
+@@ -1243,6 +1243,7 @@ impl Connection {
                  if let Some(link) = service.link(display_id) {
                      link.lock().forget_path();
                  }
@@ -26,10 +26,10 @@ index 2f0e6890..fb5e61fc 100644
              }
              self.client
 diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
-index 76ec50c1..c0e66195 100644
+index 9b9a709a9..0c0773754 100644
 --- a/crates/selkies/src/ws/server.rs
 +++ b/crates/selkies/src/ws/server.rs
-@@ -1340,6 +1340,30 @@ impl WsService {
+@@ -1355,6 +1355,30 @@ impl WsService {
          }
      }
  
@@ -61,10 +61,10 @@ index 76ec50c1..c0e66195 100644
      /// the server's `enable_rate_control` lock and a stopped display's start gating.
      pub async fn handle_opcode_rate_control(&self, mode: &str, display_id: &str) {
 diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
-index 2b206e2b..e8ff0385 100644
+index 9ba71d259..2432f03f1 100644
 --- a/crates/selkies/src/ws/server_tests.rs
 +++ b/crates/selkies/src/ws/server_tests.rs
-@@ -1821,6 +1821,46 @@ async fn a_viewer_gone_after_the_owner_leaves_the_grace_to_run() {
+@@ -1848,6 +1848,46 @@ async fn a_viewer_gone_after_the_owner_leaves_the_grace_to_run() {
      assert!(!*rig.audio.capturing.lock() && !paced());
  }
  

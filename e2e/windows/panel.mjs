@@ -108,7 +108,7 @@ await step('clipboard text', async () => { await p.locator('#dashboardClipboardT
 await section('Gamepads', '#touchGamepadToggle'); await p.waitForTimeout(500); await twice('touch gamepad', toggle('#touchGamepadToggle')); await twice('rumble', button(/Vibrate|Rumble/));
 await section('Shortcuts', '#keyboardShortcutsToggle'); await twice('shortcuts active', toggle('#keyboardShortcutsToggle'));
 
-for (const n of ['Audio Stream', 'Microphone', 'Webcam', 'Gamepad Input']) await twice(n, button(new RegExp(`(Enable|Disable) ${n}`)), 4000);
-await step('video stream off', async () => { await button(/Disable Video Stream/)(); await p.waitForTimeout(3000); return button(/Enable Video Stream/)(); }, 5000);
+for (const n of ['Audio Stream', 'Microphone', 'Webcam', 'Gamepad Input']) await twice(n, button(new RegExp(`^${n}$`)), 4000);
+await step('video stream off', async () => { const said = await button(/^Video Stream$/)(); await p.waitForTimeout(3000); return said || button(/^Video Stream$/)(); }, 5000);
 console.log(`${rows.filter(Boolean).length}/${rows.length}`);
 await b.close(); process.exit(rows.every(Boolean) ? 0 : 1);

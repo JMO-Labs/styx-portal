@@ -5,7 +5,7 @@
   and the agent, and packs all three with agent-rs\installer\build-msi.ps1. Everything lands in -Out:
   styx-agent-<v>-x64.msi, styx-agent-windows.version.
   Prerequisites: see build-msi.ps1 (Rust, WiX v5 + extensions), and VS Build Tools with the WDK for the driver.
-.EXAMPLE   .\scripts\build_windows_release.ps1 -EngineZip C:\build\selkies-e0de415-styx-x86_64-pc-windows-gnu.zip -Out C:\build\out
+.EXAMPLE   .\scripts\build_windows_release.ps1 -EngineZip C:\build\selkies-edbf31c-styx-x86_64-pc-windows-gnu.zip -Out C:\build\out
 #>
 param(
     [Parameter(Mandatory)][string]$EngineZip,

@@ -1,8 +1,8 @@
-From 6f36120a18ae5e6f03a1fa12f0928f52ea3285f8 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:51:03 -0500
-Subject: [PATCH 03/16] fix(windows): Show the desktops Windows keeps for
- itself only where asked
+Subject: [PATCH] fix(windows): Show the desktops Windows keeps for itself only
+ where asked
 
 A server of SYSTEM's followed the input to the lock screen and to the prompts
 for administrator rights by itself. It now stays on the user's desktop unless
@@ -14,7 +14,7 @@ capture needs of a desktop rather than all of them.
  2 files changed, 42 insertions(+), 6 deletions(-)
 
 diff --git a/crates/pixelflux/src/windows/desktop.rs b/crates/pixelflux/src/windows/desktop.rs
-index 1f8a6fc1..0d62315c 100644
+index 1f8a6fc19..0d62315c9 100644
 --- a/crates/pixelflux/src/windows/desktop.rs
 +++ b/crates/pixelflux/src/windows/desktop.rs
 @@ -10,17 +10,34 @@
@@ -96,7 +96,7 @@ index 1f8a6fc1..0d62315c 100644
 +    }
 +}
 diff --git a/crates/pixelflux/src/windows/source.rs b/crates/pixelflux/src/windows/source.rs
-index d96209d7..0b3048a0 100644
+index d96209d75..0b3048a09 100644
 --- a/crates/pixelflux/src/windows/source.rs
 +++ b/crates/pixelflux/src/windows/source.rs
 @@ -132,7 +132,7 @@ impl Source {

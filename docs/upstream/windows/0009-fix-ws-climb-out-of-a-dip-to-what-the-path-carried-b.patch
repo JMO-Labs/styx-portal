@@ -1,8 +1,8 @@
-From b0a30a868fff2a78e96f8bb8d161b33930814c69 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 03:33:43 -0500
-Subject: [PATCH 10/16] fix(ws): climb out of a dip to what the path carried
- before it
+Subject: [PATCH] fix(ws): climb out of a dip to what the path carried before
+ it
 
 A dip of a second or two overwrote the capacity the path had shown, and
 once the path delivered past the dip's rate the target climbed by half a
@@ -14,7 +14,7 @@ measured as it nears any capacity, and probes gently past it.
  1 file changed, 79 insertions(+), 2 deletions(-)
 
 diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
-index 78e51387..77da8941 100644
+index 78e513878..77da89417 100644
 --- a/crates/selkies/src/ws/steer.rs
 +++ b/crates/selkies/src/ws/steer.rs
 @@ -73,7 +73,8 @@ pub struct SteerTick {

@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-AGENT_VERSION = "1.5.3"
+AGENT_VERSION = "1.5.4"
 HOME = Path.home()
 INSTALL_DIR = HOME / ".local/share/styx-agent"
 CONFIG_PATH = HOME / ".config/styx-agent/config.json"
@@ -85,6 +85,16 @@ def _write_state(d: dict) -> None:
     STATE_PATH.write_text(json.dumps(d))
 
 
+def open_log(path: Path, limit: int = 10 << 20):
+    """`path` for appending; past `limit` bytes it first moves to `<name>.old`."""
+    try:
+        if path.stat().st_size > limit:
+            path.replace(f"{path}.old")
+    except OSError:       # none yet, or it stays and grows on
+        pass
+    return open(path, "ab", buffering=0)
+
+
 def run(cfg: dict) -> int:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     resource_use()   # the reading the first heartbeat's CPU use is taken against
@@ -95,9 +105,9 @@ def run(cfg: dict) -> int:
     bin_dir = str(INSTALL_DIR / "bin")
     if bin_dir not in os.environ.get("PATH", "").split(os.pathsep):
         os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
-    selkies_log = open(LOG_DIR / "selkies.log", "ab", buffering=0)
-    gateway_log = open(LOG_DIR / "gateway.log", "ab", buffering=0)
-    seat_log = open(LOG_DIR / "seat.log", "ab", buffering=0)
+    selkies_log = open_log(LOG_DIR / "selkies.log")
+    gateway_log = open_log(LOG_DIR / "gateway.log")
+    seat_log = open_log(LOG_DIR / "seat.log")
 
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     shell_kind = pick_seat_shell(cfg)

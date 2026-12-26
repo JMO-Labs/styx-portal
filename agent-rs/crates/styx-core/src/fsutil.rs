@@ -54,6 +54,16 @@ pub fn now_unix() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Move a log past `max` bytes aside as `<name>.old`, over the one before, so a log takes at most
+/// about twice that. Best effort: a log someone holds open just grows on.
+pub fn roll_log(path: &Path, max: u64) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > max) {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".old");
+        let _ = std::fs::rename(path, old);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +89,21 @@ mod tests {
             std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn a_long_log_moves_aside_and_a_short_one_stays() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, old) = (d.path().join("e.log"), d.path().join("e.log.old"));
+        roll_log(&p, 3); // none yet
+        std::fs::write(&p, "abc").unwrap();
+        roll_log(&p, 3);
+        assert!(p.exists() && !old.exists());
+        std::fs::write(&old, "older").unwrap();
+        std::fs::write(&p, "abcd").unwrap();
+        roll_log(&p, 3);
+        assert!(!p.exists());
+        assert_eq!(std::fs::read(&old).unwrap(), b"abcd");
     }
 
     #[test]

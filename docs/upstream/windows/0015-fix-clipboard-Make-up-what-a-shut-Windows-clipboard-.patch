@@ -1,8 +1,7 @@
-From 30794a5ec0d460a0709100acd5ca404902240d08 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 04:45:04 -0500
-Subject: [PATCH 16/16] fix(clipboard): Make up what a shut Windows clipboard
- missed
+Subject: [PATCH] fix(clipboard): Make up what a shut Windows clipboard missed
 
 The lock screen holds the clipboard shut, and so may any program for a
 moment. A page's copy sent then was dropped, and the session's own was not
@@ -17,7 +16,7 @@ Claude-Session: https://claude.ai/code/session_011K7jrW2mU57FAs9deEZ82k
  1 file changed, 182 insertions(+), 33 deletions(-)
 
 diff --git a/crates/selkies/src/clipboard/x11_win.rs b/crates/selkies/src/clipboard/x11_win.rs
-index 52cfe24d..d65e8074 100644
+index 52cfe24dc..d65e8074e 100644
 --- a/crates/selkies/src/clipboard/x11_win.rs
 +++ b/crates/selkies/src/clipboard/x11_win.rs
 @@ -11,6 +11,9 @@

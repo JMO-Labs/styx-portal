@@ -1,8 +1,8 @@
-From 0a76010fddf0af3910f8031ff24225fc5f4ff47a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:15:25 -0500
-Subject: [PATCH 15/16] feat(windows): Scale a session's virtual displays to
- its density
+Subject: [PATCH] feat(windows): Scale a session's virtual displays to its
+ density
 
 ---
  crates/selkies/src/display/dpi_win.rs   |  33 +++-
@@ -14,7 +14,7 @@ Subject: [PATCH 15/16] feat(windows): Scale a session's virtual displays to
  create mode 100644 crates/selkies/src/display/win32_dpi.rs
 
 diff --git a/crates/selkies/src/display/dpi_win.rs b/crates/selkies/src/display/dpi_win.rs
-index b49354eb..9034490c 100644
+index b49354eb7..9034490c2 100644
 --- a/crates/selkies/src/display/dpi_win.rs
 +++ b/crates/selkies/src/display/dpi_win.rs
 @@ -5,11 +5,21 @@
@@ -67,7 +67,7 @@ index b49354eb..9034490c 100644
  
  /// The cursor size is a Windows accessibility setting; the session does not change it.
 diff --git a/crates/selkies/src/display/geometry.rs b/crates/selkies/src/display/geometry.rs
-index 0e6cded0..8bfd3100 100644
+index d3f26e0b9..46f6dbc17 100644
 --- a/crates/selkies/src/display/geometry.rs
 +++ b/crates/selkies/src/display/geometry.rs
 @@ -69,10 +69,19 @@ pub fn cursor_size_for_dpi(dpi: f64, base_size: i32) -> i32 {
@@ -93,7 +93,7 @@ index 0e6cded0..8bfd3100 100644
      } else if crate::settings::settings().was_provided("scaling_dpi") {
          Some("scaling_dpi is operator-overridden")
 diff --git a/crates/selkies/src/display/mod.rs b/crates/selkies/src/display/mod.rs
-index 2b92d239..925620d2 100644
+index 00c5347f8..6c8f730c5 100644
 --- a/crates/selkies/src/display/mod.rs
 +++ b/crates/selkies/src/display/mod.rs
 @@ -97,6 +97,9 @@ mod vdd_driver;
@@ -110,18 +110,18 @@ index 2b92d239..925620d2 100644
  pub use dpi::{applied_dpi, desktop_dpi, restore_dpi, set_cursor_size, set_dpi};
  pub use geometry::{
      DPI_FOLLOWS_PRIMARY, RealizedFit, accepts_dpi_sync, align_dims_16, clamp_primary_feedback,
--    compute_dual_layout, cursor_size_for_dpi, dpi_fixed, duplicate_layout, fit_res,
--    is_duplicate_layout, layout_extent, layouts_literal, output_layout_stage, parse_resize_dims,
--    reconcile_realized_layout, surrounding_layout, window_moves,
-+    compute_dual_layout, cursor_size_for_dpi, dpi_fixed, dpi_is_windows_own, duplicate_layout,
-+    fit_res, is_duplicate_layout, layout_extent, layouts_literal, output_layout_stage,
-+    parse_resize_dims, reconcile_realized_layout, surrounding_layout, window_moves,
+-    cursor_size_for_dpi, dpi_fixed, extended_layout, fit_res, is_duplicate_layout, layout_extent,
+-    layouts_literal, output_layout_stage, parse_resize_dims, reconcile_realized_layout,
+-    window_moves,
++    cursor_size_for_dpi, dpi_fixed, dpi_is_windows_own, extended_layout, fit_res,
++    is_duplicate_layout, layout_extent, layouts_literal, output_layout_stage, parse_resize_dims,
++    reconcile_realized_layout, window_moves,
  };
  pub use monitors::{
      MultiMonitorWindowManager, announce_monitor_change, apply_monitor_layout,
 diff --git a/crates/selkies/src/display/win32_dpi.rs b/crates/selkies/src/display/win32_dpi.rs
 new file mode 100644
-index 00000000..4d93b983
+index 000000000..4d93b9832
 --- /dev/null
 +++ b/crates/selkies/src/display/win32_dpi.rs
 @@ -0,0 +1,195 @@
@@ -321,7 +321,7 @@ index 00000000..4d93b983
 +    }
 +}
 diff --git a/crates/selkies/src/settings/mod.rs b/crates/selkies/src/settings/mod.rs
-index b6ef3db0..7f4fa5b1 100644
+index b6ef3db08..7f4fa5b1f 100644
 --- a/crates/selkies/src/settings/mod.rs
 +++ b/crates/selkies/src/settings/mod.rs
 @@ -1569,8 +1569,8 @@ impl Settings {
