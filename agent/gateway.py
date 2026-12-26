@@ -133,7 +133,7 @@ def create_app(user: str, password: str,
     # GNOME seat refit (refit.py): rebuild at the browser size once resizing settles.
     size_file = os.path.join(seat_dir, "seat-size") if seat_dir else ""
     refit_file = os.path.join(seat_dir, "refit-request") if seat_dir else ""
-    last_refit = {"ts": float("-inf")}
+    last_refit = {"ts": float("-inf"), "for": None}
     scale_file = os.path.join(seat_dir, "seat-scale") if seat_dir else ""
     size_owner = refit.SizeOwner()
     viewers = Viewers()     # per styx_vid: sockets, last size/dpi, timers
@@ -188,14 +188,23 @@ def create_app(user: str, password: str,
     def fire_refit(rec):
         if rec.size is None or size_owner.owner != rec.vid:
             return                  # a stale timer of a previous owner
-        target = refit.decide(rec.size, refit.read_size(size_file),
-                              last_refit["ts"], time.time(), grid())
+        live = refit.read_size(size_file)
+        if live_resize and refit.page_capped(rec.size, live):
+            return
+        target = refit.decide(rec.size, live, last_refit["ts"], time.time(), grid())
+        if target is None:
+            last_refit["for"] = None
         if target is None or not any(not w.closed for w in rec.socks):
             return
         if isinstance(target, float):      # too soon: keep the size, retry later
             rec.timer = asyncio.get_running_loop().call_later(target, fire_refit, rec)
             return
-        last_refit["ts"] = time.time()
+        if live_resize and last_refit["for"] == (rec.vid, target):
+            # The engine came back from that refit at a size of its own: another one would only
+            # cut the stream again, and every time after.
+            log(f"refit to {target[0]}x{target[1]} did not hold; the stream keeps its size")
+            return
+        last_refit["ts"], last_refit["for"] = time.time(), (rec.vid, target)
         refit.request(refit_file, *target)
         # Every viewer's upstream socket dies with the old selkies: cut each
         # client socket so selkies 2.1 reconnects in place (it reloads on a clean close).

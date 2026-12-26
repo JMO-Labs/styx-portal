@@ -99,6 +99,17 @@ def differs(req, current, grid: int = GRID_PX) -> bool:
             or abs(w - current[0]) > TOLERANCE_PX or abs(h - current[1]) > TOLERANCE_PX)
 
 
+def page_capped(req, current) -> bool:
+    """Whether the live size is the browser's scaled down by the page itself: a WebRTC page
+    keeps its stream inside H.264's limits (a side of 4080, 36864 macroblocks), and the engine
+    sized the monitor to that."""
+    if not current:
+        return False
+    (w, h), (cw, ch) = req, current
+    at_limit = max(cw, ch) >= 4080 - TOLERANCE_PX or cw * ch >= 0.97 * 36864 * 256
+    return at_limit and cw < w and ch < h and abs(cw * h / w - ch) <= TOLERANCE_PX
+
+
 def read_size(path) -> tuple[int, int] | None:
     try:
         m = _SIZE.fullmatch(Path(path).read_text().strip())
