@@ -80,7 +80,7 @@ function pageProbe(wsProbeFn, workerPrefix) {
   if (W && self.VideoFrame) {
     const write = W.prototype.write;
     W.prototype.write = function (c) {
-      if (c instanceof VideoFrame && c.timestamp !== self.__ts) { self.__ts = c.timestamp; self.__n++; self.__last = Date.now(); }
+      if (c instanceof VideoFrame && c.timestamp !== self.__ts) { self.__ts = c.timestamp; self.__n++; self.__last = Date.now(); self.__size = [c.displayWidth, c.displayHeight]; }
       return write.apply(this, arguments);
     };
   }
@@ -124,6 +124,17 @@ async function reconnectAfter(page, since, waitS = 4) {
   }
   return since;
 }
+// seconds until a decoded frame has the size asked for, resized in place or over a new socket, or
+// null. The canvas's size will not do: the page sets it before a picture comes.
+async function sizeAfter(page, since, w, h, limitS = 12) {
+  const end = Date.now() + limitS * 1000;
+  while (Date.now() < end) {
+    const s = await ev(page, () => self.__size);
+    if (s && s[0] === w && s[1] === h) return (await lastFrame(page) - since) / 1000;
+    await sleep(20);
+  }
+  return null;
+}
 const r2 = x => (x == null ? null : +x.toFixed(2));
 
 async function rtcStats(page) {
@@ -161,9 +172,9 @@ const cases = {
         await sleep(GAP_MS);
         const t = Date.now();
         await page.setViewportSize({ width: w, height: h });
-        const o = await reconnectAfter(page, t);
-        const f = await frameAfter(page, o, 12);
-        rec.push({ size: `${w}x${h}`, reconnect: o !== t, to_frame_s: r2(f) });
+        const f = await sizeAfter(page, t, w, h);
+        const reconnect = (await wsLog(page)).some(x => x.open > t);
+        rec.push({ size: `${w}x${h}`, reconnect, to_frame_s: r2(f) });
         log('resize', w, h, JSON.stringify(rec.at(-1)));
       }
     }
