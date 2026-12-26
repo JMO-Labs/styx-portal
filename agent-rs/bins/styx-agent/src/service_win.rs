@@ -58,9 +58,7 @@ fn init_log(dir: &std::path::Path) {
     let logs = dir.join("logs");
     let _ = std::fs::create_dir_all(&logs);
     let path = logs.join("agent.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MAX) {
-        let _ = std::fs::remove_file(&path);
-    }
+    styx_core::fsutil::roll_log(&path, LOG_MAX);
     if let Ok(f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

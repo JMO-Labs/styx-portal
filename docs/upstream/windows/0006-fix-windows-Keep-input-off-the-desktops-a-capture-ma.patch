@@ -1,8 +1,8 @@
-From 65195e055e58a399fe5f4e4f859313d617032746 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:01:36 -0500
-Subject: [PATCH 06/16] fix(windows): Keep input off the desktops a capture may
- not show
+Subject: [PATCH] fix(windows): Keep input off the desktops a capture may not
+ show
 
 The input followed SYSTEM's thread to the lock screen whether or not the
 capture might show it. Both now ask one policy, before they look at which
@@ -16,7 +16,7 @@ its own account.
  4 files changed, 45 insertions(+), 20 deletions(-)
 
 diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
-index d9296c20..f872d75f 100644
+index d9296c201..f872d75f6 100644
 --- a/crates/pixelflux/src/lib.rs
 +++ b/crates/pixelflux/src/lib.rs
 @@ -178,8 +178,8 @@ pub use wayland::compositor::{
@@ -31,7 +31,7 @@ index d9296c20..f872d75f 100644
  #[cfg(target_os = "linux")]
  use std::sync::OnceLock;
 diff --git a/crates/pixelflux/src/windows/desktop.rs b/crates/pixelflux/src/windows/desktop.rs
-index 0d62315c..fc9fbdd1 100644
+index 0d62315c9..fc9fbdd1a 100644
 --- a/crates/pixelflux/src/windows/desktop.rs
 +++ b/crates/pixelflux/src/windows/desktop.rs
 @@ -15,6 +15,7 @@
@@ -94,7 +94,7 @@ index 0d62315c..fc9fbdd1 100644
              let _ = CloseDesktop(input);
              return Err(format!("SetThreadDesktop: {e}"));
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index 8b8a8637..dbe9895e 100644
+index 8b8a86373..dbe9895ef 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
 @@ -49,6 +49,7 @@ mod wgc;
@@ -106,10 +106,10 @@ index 8b8a8637..dbe9895e 100644
  pub use monitors::{Display, OutputDesc, displays};
  pub use recording::{recording_status, start_recording, start_recording_screens, stop_recording};
 diff --git a/crates/selkies/src/input/windows_link.rs b/crates/selkies/src/input/windows_link.rs
-index d4f227b6..a8fe86eb 100644
+index a603f4db5..07377f15a 100644
 --- a/crates/selkies/src/input/windows_link.rs
 +++ b/crates/selkies/src/input/windows_link.rs
-@@ -200,8 +200,8 @@ fn desktop_name(desktop: HDESK) -> Option<Vec<u16>> {
+@@ -205,8 +205,8 @@ fn desktop_name(desktop: HDESK) -> Option<Vec<u16>> {
  
  impl AttachedDesktop {
      /// Attach the thread to the desktop that has the input, closing the handle of the one it
@@ -120,7 +120,7 @@ index d4f227b6..a8fe86eb 100644
          // SAFETY: the handle opened here is closed on every path that does not attach the thread to
          // it, and the one it replaces only once the thread has left it. `GetThreadDesktop` hands
          // out a handle that is not to be closed.
-@@ -210,6 +210,10 @@ impl AttachedDesktop {
+@@ -215,6 +215,10 @@ impl AttachedDesktop {
              let Ok(input) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, access) else {
                  return Follow::Closed;
              };
@@ -131,7 +131,7 @@ index d4f227b6..a8fe86eb 100644
              let current = GetThreadDesktop(GetCurrentThreadId()).ok();
              let here = current.and_then(desktop_name);
              if here.is_some() && here == desktop_name(input) {
-@@ -246,8 +250,18 @@ impl Drop for AttachedDesktop {
+@@ -251,8 +255,18 @@ impl Drop for AttachedDesktop {
  /// Attach the calling thread to the desktop that has the input: `GetCursorPos` and `SendInput` act
  /// on the desktop of their thread, and Windows shows a sign-in, a locked
  /// session, and an elevation prompt on one of their own.
@@ -151,7 +151,7 @@ index d4f227b6..a8fe86eb 100644
  }
  
  /// The name of the desktop Windows shows the sign-in, the locked session, and the prompt for
-@@ -263,7 +277,7 @@ pub fn follow_to_secure_desktop() -> bool {
+@@ -268,7 +282,7 @@ pub fn follow_to_secure_desktop() -> bool {
  /// [`follow_to_secure_desktop`], `leaving` running on the desktop the thread is attached to before it
  /// is attached to another.
  pub fn follow_to_secure_desktop_after(leaving: impl FnOnce()) -> bool {
@@ -160,7 +160,7 @@ index d4f227b6..a8fe86eb 100644
          // SAFETY: the call hands out the thread's desktop, which is not to be closed.
          && unsafe { GetThreadDesktop(GetCurrentThreadId()) }
              .ok()
-@@ -280,9 +294,11 @@ pub fn input_is_out_of_reach() -> bool {
+@@ -285,9 +299,11 @@ pub fn input_is_out_of_reach() -> bool {
      let access = DESKTOP_ACCESS_FLAGS(GENERIC_ALL);
      // SAFETY: the handle is closed at once.
      unsafe {

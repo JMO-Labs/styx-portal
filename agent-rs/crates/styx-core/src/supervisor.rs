@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 /// A viewer without a frame this long means the engine is wedged.
 pub const FRAME_START_TIMEOUT: Duration = Duration::from_secs(15);
 pub const TERMINATE_GRACE: Duration = Duration::from_secs(10);
+const ENGINE_LOG_MAX: u64 = 10 << 20;
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 
@@ -80,8 +81,10 @@ impl Supervisor {
         }
         let spec = build_engine_spec(settings, self.port, &self.state_dir, &*self.platform);
         let logs = self.state_dir.join("logs");
-        let res = std::fs::create_dir_all(&logs)
-            .and_then(|_| self.platform.spawn_engine(&spec, &logs.join("selkies.log")));
+        let log = logs.join("selkies.log");
+        crate::fsutil::roll_log(&log, ENGINE_LOG_MAX); // only here is no engine writing to it
+        let res =
+            std::fs::create_dir_all(&logs).and_then(|_| self.platform.spawn_engine(&spec, &log));
         match res {
             Ok(p) => {
                 self.proc = Some(p);

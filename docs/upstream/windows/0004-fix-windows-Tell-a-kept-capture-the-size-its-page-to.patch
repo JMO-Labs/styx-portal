@@ -1,8 +1,7 @@
-From 5a8f5e5c2eba9a7497b7f765a3938426775adf39 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:51:04 -0500
-Subject: [PATCH 04/16] fix(windows): Tell a kept capture the size its page
- took
+Subject: [PATCH] fix(windows): Tell a kept capture the size its page took
 
 A WebSockets resize keeps the capture of a monitor and records the size asked
 for as the one it runs with, so nothing told the capture itself: it went on
@@ -16,7 +15,7 @@ got a picture no larger than its first.
  4 files changed, 62 insertions(+), 8 deletions(-)
 
 diff --git a/crates/pixelflux/src/windows/capture.rs b/crates/pixelflux/src/windows/capture.rs
-index c48b05f2..552c5832 100644
+index c48b05f29..552c5832a 100644
 --- a/crates/pixelflux/src/windows/capture.rs
 +++ b/crates/pixelflux/src/windows/capture.rs
 @@ -283,18 +283,24 @@ impl ScreenCapture {
@@ -51,7 +50,7 @@ index c48b05f2..552c5832 100644
  
      /// Whether the capture delivers what its monitor shows: false once it stopped, failed, or has
 diff --git a/crates/pixelflux/src/windows/run.rs b/crates/pixelflux/src/windows/run.rs
-index 296ae46a..bb360063 100644
+index 296ae46a4..bb3600633 100644
 --- a/crates/pixelflux/src/windows/run.rs
 +++ b/crates/pixelflux/src/windows/run.rs
 @@ -65,6 +65,8 @@ pub(super) struct Controls {
@@ -105,10 +104,10 @@ index 296ae46a..bb360063 100644
              controls.gone.store(recovery.gone(now), Ordering::Release);
              let left = recovery
 diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
-index 846e34a4..76ec50c1 100644
+index 4c27c598e..9b9a709a9 100644
 --- a/crates/selkies/src/ws/server.rs
 +++ b/crates/selkies/src/ws/server.rs
-@@ -5239,8 +5239,9 @@ impl WsService {
+@@ -5286,8 +5286,9 @@ impl WsService {
          }
      }
  
@@ -120,7 +119,7 @@ index 846e34a4..76ec50c1 100644
      async fn take_monitor_sizes(&self, layouts: &Layouts, keep: &mut HashSet<String>) {
          for (display_id, layout) in layouts {
              let captured = {
-@@ -5259,6 +5260,15 @@ impl WsService {
+@@ -5306,6 +5307,15 @@ impl WsService {
              {
                  self.stop_capture_for_display(display_id).await;
              }
@@ -137,10 +136,10 @@ index 846e34a4..76ec50c1 100644
      }
  
 diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
-index 528c9b3b..2b206e2b 100644
+index d07416cad..9ba71d259 100644
 --- a/crates/selkies/src/ws/server_tests.rs
 +++ b/crates/selkies/src/ws/server_tests.rs
-@@ -3564,6 +3564,25 @@ async fn a_duplicate_mirrors_the_primary() {
+@@ -3586,6 +3586,25 @@ async fn a_duplicate_mirrors_the_primary() {
      assert_eq!(monitor, Some(0));
  }
  

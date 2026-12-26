@@ -1,15 +1,15 @@
-From 6298173321c6dd2f60b996fcdaf73a23e0989490 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 11:11:20 -0500
-Subject: [PATCH 12/16] feat(wayland): let a display size the host's virtual
- monitor over its open stream
+Subject: [PATCH] feat(wayland): let a display size the host's virtual monitor
+ over its open stream
 
 ---
  crates/pixelflux/src/wayland/host.rs | 76 ++++++++++++++++++++++++----
  1 file changed, 67 insertions(+), 9 deletions(-)
 
 diff --git a/crates/pixelflux/src/wayland/host.rs b/crates/pixelflux/src/wayland/host.rs
-index 5c7ac0bd..891bf61e 100644
+index 5c7ac0bda..891bf61ed 100644
 --- a/crates/pixelflux/src/wayland/host.rs
 +++ b/crates/pixelflux/src/wayland/host.rs
 @@ -2784,17 +2784,27 @@ pub(crate) struct OutputGeom {

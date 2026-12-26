@@ -1,8 +1,8 @@
-From 376c3379447e39f9b2a214a75c605d3325e56a26 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:51:04 -0500
-Subject: [PATCH 05/16] feat(windows): Stream on the Styx virtual display at
- the page's exact size
+Subject: [PATCH] feat(windows): Stream on the Styx virtual display at the
+ page's exact size
 
 ---
  crates/pixelflux/src/windows/monitors.rs    | 88 ++++++++++++++++++---
@@ -11,7 +11,7 @@ Subject: [PATCH 05/16] feat(windows): Stream on the Styx virtual display at
  3 files changed, 161 insertions(+), 28 deletions(-)
 
 diff --git a/crates/pixelflux/src/windows/monitors.rs b/crates/pixelflux/src/windows/monitors.rs
-index 8dfc9bd4..57421545 100644
+index 8dfc9bd49..57421545e 100644
 --- a/crates/pixelflux/src/windows/monitors.rs
 +++ b/crates/pixelflux/src/windows/monitors.rs
 @@ -41,6 +41,8 @@ pub(crate) struct Monitor {
@@ -157,10 +157,10 @@ index 8dfc9bd4..57421545 100644
      #[test]
      fn a_display_is_captured_until_its_last_capture_ends() {
 diff --git a/crates/selkies/src/display/resize_win.rs b/crates/selkies/src/display/resize_win.rs
-index 1f27ff5e..bdeed03f 100644
+index 8535633df..cd9be9622 100644
 --- a/crates/selkies/src/display/resize_win.rs
 +++ b/crates/selkies/src/display/resize_win.rs
-@@ -158,6 +158,10 @@ pub async fn resize_display(
+@@ -166,6 +166,10 @@ pub async fn resize_display(
          if super::win32_display::set_client_mode_transient(&name, w, h, refresh) {
              return realized(&name);
          }
@@ -171,7 +171,7 @@ index 1f27ff5e..bdeed03f 100644
          let (fit_w, fit_h) = super::win32_display::fit_mode(&name, w, h, refresh)?;
          if super::win32_display::set_mode_transient(&name, fit_w, fit_h, refresh, None, None) {
              log::info!(target: "display", "Virtual Display Driver output {name} snapped browser size {w}x{h} to advertised mode {fit_w}x{fit_h}");
-@@ -258,10 +262,20 @@ pub async fn apply_extended_layout(
+@@ -271,10 +275,20 @@ pub async fn apply_extended_layout(
          return true;
      }
  
@@ -196,11 +196,11 @@ index 1f27ff5e..bdeed03f 100644
      .await;
      let Ok((applied, realized)) = applied else {
 diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
-index 26918260..56e5337a 100644
+index 7f34fea2e..46463a5c1 100644
 --- a/crates/selkies/src/display/win32_display.rs
 +++ b/crates/selkies/src/display/win32_display.rs
-@@ -26,7 +26,7 @@ use windows::Win32::Graphics::Gdi::{
-     DM_POSITION, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplaySettingsExW,
+@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Gdi::{
+     EnumDisplayDevicesW, EnumDisplaySettingsExW,
  };
  use windows::Win32::UI::WindowsAndMessaging::{
 -    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_DISPLAYCHANGE,
@@ -208,7 +208,7 @@ index 26918260..56e5337a 100644
  };
  use windows::core::PCWSTR;
  
-@@ -161,7 +161,7 @@ pub fn modes(name: Option<&str>) -> Vec<String> {
+@@ -175,7 +175,7 @@ pub fn modes(name: Option<&str>) -> Vec<String> {
  /// browser size is rarely available; choosing among the real modes is what makes a resize work.
  /// The stream's frame rate does not constrain that choice: it is independent of monitor refresh.
  pub fn fit_mode(name: &str, width: i32, height: i32, _refresh: Option<f64>) -> Option<(i32, i32)> {
@@ -217,7 +217,7 @@ index 26918260..56e5337a 100644
          return None;
      }
      let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-@@ -223,7 +223,46 @@ pub fn set_mode_transient(
+@@ -224,7 +224,46 @@ pub fn fit_mode(name: &str, width: i32, height: i32, _refresh: Option<f64>) -> O
  /// refuses an output this answers `false` for, physical and other drivers' alike, a monitor
  /// SudoVDA made for another program among them.
  pub fn is_dynamic_output(name: &str) -> bool {
@@ -265,7 +265,7 @@ index 26918260..56e5337a 100644
  }
  
  /// Whether `name` is an output of the user-installed Virtual Display Driver, identified by its
-@@ -290,6 +329,9 @@ pub fn set_client_mode_transient(
+@@ -291,6 +330,9 @@ pub fn set_client_mode_transient(
      if width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0 {
          return false;
      }
@@ -275,7 +275,7 @@ index 26918260..56e5337a 100644
      let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
      let Some(mut mode) = current_settings(name) else {
          debug!(target: "display", "Current mode for {name} could not be read before {width}x{height}");
-@@ -417,6 +459,9 @@ fn set_mode_inner(
+@@ -422,6 +464,9 @@ pub fn set_mode_transient(
      if width <= 0 || height <= 0 {
          return false;
      }
@@ -285,7 +285,7 @@ index 26918260..56e5337a 100644
      let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
      let mut mode = DEVMODEW {
          dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-@@ -495,19 +540,12 @@ fn mode_is_realized(name: &str, width: i32, height: i32, x: Option<i32>, y: Opti
+@@ -496,19 +541,12 @@ fn mode_is_realized(name: &str, width: i32, height: i32, x: Option<i32>, y: Opti
      matches
  }
  
@@ -310,7 +310,7 @@ index 26918260..56e5337a 100644
  }
  
  /// Parse a `WxH` string into a size.
-@@ -581,6 +619,19 @@ pub fn apply_layout(layouts: &mut Layouts, refresh: Option<f64>) -> bool {
+@@ -586,6 +624,19 @@ pub fn apply_layout(layouts: &mut Layouts, refresh: Option<f64>) -> bool {
              ) {
                  changed = true;
                  Layout::new(layout.x, layout.y, fit_w, fit_h)

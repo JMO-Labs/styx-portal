@@ -1,8 +1,8 @@
-From c32f47121ae10e6d142abdb7d65885b0b978d033 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 01:54:20 -0500
-Subject: [PATCH 09/16] fix(webrtc): restore the rate a stall cut without
- waiting out seconds
+Subject: [PATCH] fix(webrtc): restore the rate a stall cut without waiting out
+ seconds
 
 The target a stall cut returns after two ticks in a row that read a
 clear path, a second apart each, behind the one that still counts the
@@ -18,7 +18,7 @@ least. The restore still takes both clean ticks.
  4 files changed, 87 insertions(+), 17 deletions(-)
 
 diff --git a/crates/selkies/src/webrtc/engine.rs b/crates/selkies/src/webrtc/engine.rs
-index b4365679..b564edd9 100644
+index e667a2b0c..3e58a252e 100644
 --- a/crates/selkies/src/webrtc/engine.rs
 +++ b/crates/selkies/src/webrtc/engine.rs
 @@ -77,8 +77,8 @@ use crate::stats::stats_request;
@@ -53,7 +53,7 @@ index b4365679..b564edd9 100644
          }
          out
 diff --git a/crates/selkies/src/webrtc/peer.rs b/crates/selkies/src/webrtc/peer.rs
-index 15786151..2e2f44e5 100644
+index 15786151e..2e2f44e5d 100644
 --- a/crates/selkies/src/webrtc/peer.rs
 +++ b/crates/selkies/src/webrtc/peer.rs
 @@ -38,7 +38,7 @@ use selkies_rtc::rtp::pacer::PacerEvent;
@@ -117,7 +117,7 @@ index 15786151..2e2f44e5 100644
              Command::Rtt(reply) => {
                  let _ = reply.send(self.video.rtt());
 diff --git a/crates/selkies/src/webrtc/tunables.rs b/crates/selkies/src/webrtc/tunables.rs
-index 974611b3..39d15b70 100644
+index 974611b3e..39d15b707 100644
 --- a/crates/selkies/src/webrtc/tunables.rs
 +++ b/crates/selkies/src/webrtc/tunables.rs
 @@ -23,7 +23,7 @@ use serde_json::{Value as Json, json};
@@ -222,7 +222,7 @@ index 974611b3..39d15b70 100644
      /// with what their probe read (`queues_crossed`).
      async fn congestion_tick(
 diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
-index b4f2ba8b..78e51387 100644
+index b4f2ba8bf..78e513878 100644
 --- a/crates/selkies/src/ws/steer.rs
 +++ b/crates/selkies/src/ws/steer.rs
 @@ -665,6 +665,11 @@ impl CongestionSteer {

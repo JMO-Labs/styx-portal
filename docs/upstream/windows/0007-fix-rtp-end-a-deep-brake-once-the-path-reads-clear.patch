@@ -1,7 +1,7 @@
-From 6024d1585f8f15904fc949959f49d46dc7feef9c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 04:18:21 -0500
-Subject: [PATCH 08/16] fix(rtp): end a deep brake once the path reads clear
+Subject: [PATCH] fix(rtp): end a deep brake once the path reads clear
 
 A brake sizes the pace from what the path delivered while it was cut and
 then recovers 25% a second. After a stall of a fraction of a second the
@@ -16,7 +16,7 @@ buffer and recovers as before.
  1 file changed, 61 insertions(+)
 
 diff --git a/crates/selkies-rtc/src/rtp/pacer.rs b/crates/selkies-rtc/src/rtp/pacer.rs
-index 9f02f175..ee5b4f78 100644
+index 9f02f1750..ee5b4f781 100644
 --- a/crates/selkies-rtc/src/rtp/pacer.rs
 +++ b/crates/selkies-rtc/src/rtp/pacer.rs
 @@ -78,6 +78,8 @@
