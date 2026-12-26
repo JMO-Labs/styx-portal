@@ -137,3 +137,11 @@ def test_live_settings_fit_the_size_a_page_opens_at():
     assert got == {"initialClientWidth": 2560, "initialClientHeight": 4352, "x": 1}
     for odd in ({}, {"initialClientWidth": None, "initialClientHeight": 5}, {"initialClientWidth": "a"}):
         assert refit.live_settings(odd, 2) == odd
+
+
+def test_a_webrtc_page_that_scaled_its_stream_down_keeps_it():
+    """2026-12-26: a 4112 px wide window streamed at 4080 and was refitted every 3 s."""
+    assert refit.page_capped((4112, 2338), (4080, 2318))
+    assert refit.page_capped((3840, 2560), (3760, 2506))            # by the picture's area
+    for current in (None, (4112, 2338), (2560, 1456), (4080, 2000), (1920, 1092)):
+        assert not refit.page_capped((4112, 2338), current)

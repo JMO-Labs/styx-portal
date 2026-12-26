@@ -95,7 +95,16 @@ setTimeout(() => {
     setTimeout(() => {
       assert.strictEqual(refits()[2][1].dpi, 192);
       dc.send('s,192');                                    // unchanged: no new beacon
-      setTimeout(() => { assert.strictEqual(refits().length, 3); console.log('ok'); process.exit(0) }, 350);
+      setTimeout(() => {
+        assert.strictEqual(refits().length, 3);
+        assert.deepStrictEqual([refits()[2][1].w, refits()[2][1].dpr], [1100, 2]);
+        dc.send('r,1920x1080');                            // the size the page asks for is the one told
+        setTimeout(() => {
+          const {w, h, dpr} = refits()[3][1];
+          assert.deepStrictEqual([w, h, dpr], [1920, 1080, 1]);
+          console.log('ok'); process.exit(0);
+        }, 350);
+      }, 350);
     }, 350);
   }, 350);
 }, 350);

@@ -439,6 +439,17 @@ async def test_live_resize_reaches_the_engine_and_refits_only_when_it_does_nothi
         await a.send_str("r,1600x900,primary")              # nothing sizes the monitor
         await _aborted(a)
         assert (tmp_path / "refit-request").read_text() == "1600x900"
+        # The engine comes back at a size of its own: the same refit again would never end.
+        monkeypatch.setattr(gateway.refit, "MIN_INTERVAL_S", 0)
+        (tmp_path / "refit-request").unlink()
+        (tmp_path / "seat-size").write_text("1200x700")
+        a = await _vid_ws(client, "A", hdr)
+        await a.send_str("r,1600x900,primary")
+        await _silent(a, 0.6)
+        assert not (tmp_path / "refit-request").exists()
+        await a.send_str("r,1800x900,primary")              # another size is another matter
+        await _aborted(a)
+        assert (tmp_path / "refit-request").read_text() == "1800x900"
     finally:
         await client.close()
         await up.close()
