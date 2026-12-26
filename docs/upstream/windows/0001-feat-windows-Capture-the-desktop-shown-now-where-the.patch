@@ -1,0 +1,203 @@
+From e32690bf5f3e0043f715381a0bb21cbdffd0347e Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 02:15:31 -0500
+Subject: [PATCH 01/16] feat(windows): Capture the desktop shown now where the
+ server is SYSTEM's
+
+SYSTEM may open every desktop, the lock screen's among them, but a thread
+sees only the one it is on. A capture now moves its thread to the desktop
+shown each time it opens its source, and passes over
+Windows.Graphics.Capture, which serves no process of SYSTEM's.
+---
+ crates/pixelflux/src/windows/desktop.rs | 121 ++++++++++++++++++++++++
+ crates/pixelflux/src/windows/mod.rs     |   2 +
+ crates/pixelflux/src/windows/source.rs  |  11 +++
+ 3 files changed, 134 insertions(+)
+ create mode 100644 crates/pixelflux/src/windows/desktop.rs
+
+diff --git a/crates/pixelflux/src/windows/desktop.rs b/crates/pixelflux/src/windows/desktop.rs
+new file mode 100644
+index 00000000..1f8a6fc1
+--- /dev/null
++++ b/crates/pixelflux/src/windows/desktop.rs
+@@ -0,0 +1,121 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! Attaching a thread to the desktop that receives input.
++//!
++//! Winlogon, the lock screen's password prompt, and UAC consent run on desktops other than the
++//! user's `Default`. Capture, injection and cursor reads see only the desktop their thread is
++//! attached to, so each such thread re-attaches to the input desktop whenever it changes.
++//! Only a process with the rights of SYSTEM can open the secure desktops; for any other
++//! process the call fails without changing anything.
++
++use std::cell::RefCell;
++
++use windows::Win32::System::StationsAndDesktops::{
++    CloseDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS, GetThreadDesktop,
++    GetUserObjectInformationW, HDESK, OpenInputDesktop, SetThreadDesktop, UOI_NAME,
++};
++use windows::Win32::System::Threading::GetCurrentThreadId;
++
++const GENERIC_ALL: u32 = 0x1000_0000;
++
++thread_local! {
++    /// The desktop handle this thread is attached to. A thread's desktop handle must stay open
++    /// while the thread uses it, so the previous one is closed only after the next is attached.
++    static ATTACHED: RefCell<Option<HDESK>> = const { RefCell::new(None) };
++}
++
++/// The name of `desktop`, as `Default`, `Winlogon` or `Screen-saver`.
++fn desktop_name(desktop: HDESK) -> Result<String, String> {
++    let mut buffer = [0u16; 128];
++    let mut needed = 0u32;
++    // SAFETY: the buffer and its byte length describe the same allocation.
++    unsafe {
++        GetUserObjectInformationW(
++            windows::Win32::Foundation::HANDLE(desktop.0),
++            UOI_NAME,
++            Some(buffer.as_mut_ptr().cast()),
++            u32::try_from(std::mem::size_of_val(&buffer)).unwrap_or(0),
++            Some(&mut needed),
++        )
++    }
++    .map_err(|e| format!("GetUserObjectInformationW: {e}"))?;
++    let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
++    Ok(String::from_utf16_lossy(&buffer[..len]))
++}
++
++/// Attach the calling thread to the current input desktop. Returns `Ok(true)` when the thread
++/// moved to a different desktop than it was on, `Ok(false)` when it already was on it.
++///
++/// A thread with windows or hooks on its current desktop cannot move; that failure is an
++/// error, as is a process without the rights to open the input desktop.
++pub fn follow_input_desktop() -> Result<bool, String> {
++    // SAFETY: the opened handle is either stored in the thread-local, which closes the one it
++    // replaces, or closed right here; none is used after being closed.
++    unsafe {
++        let input = OpenInputDesktop(
++            DESKTOP_CONTROL_FLAGS(0),
++            false,
++            DESKTOP_ACCESS_FLAGS(GENERIC_ALL),
++        )
++        .map_err(|e| format!("OpenInputDesktop: {e}"))?;
++        let current = GetThreadDesktop(GetCurrentThreadId()).ok();
++        let same = match (current, desktop_name(input)) {
++            (Some(current), Ok(wanted)) => desktop_name(current).is_ok_and(|have| have == wanted),
++            _ => false,
++        };
++        if same {
++            let _ = CloseDesktop(input);
++            return Ok(false);
++        }
++        if let Err(e) = SetThreadDesktop(input) {
++            let _ = CloseDesktop(input);
++            return Err(format!("SetThreadDesktop: {e}"));
++        }
++        ATTACHED.with(|slot| {
++            if let Some(previous) = slot.borrow_mut().replace(input) {
++                let _ = CloseDesktop(previous);
++            }
++        });
++        Ok(true)
++    }
++}
++
++/// Whether this process runs as LocalSystem, the one account that can open the secure desktops
++/// and the one Windows.Graphics.Capture refuses.
++pub fn running_as_system() -> bool {
++    use windows::Win32::Foundation::{CloseHandle, HANDLE};
++    use windows::Win32::Security::{
++        GetTokenInformation, IsWellKnownSid, TOKEN_QUERY, TOKEN_USER, TokenUser, WinLocalSystemSid,
++    };
++    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
++    // SAFETY: the buffer is sized by the first GetTokenInformation call and holds a TOKEN_USER
++    // whose SID points into the same buffer; the token handle is closed before returning.
++    unsafe {
++        let mut token = HANDLE::default();
++        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
++            return false;
++        }
++        let mut needed = 0u32;
++        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
++        let mut buffer = vec![0u64; (needed as usize).div_ceil(8).max(1)];
++        let system = GetTokenInformation(
++            token,
++            TokenUser,
++            Some(buffer.as_mut_ptr().cast()),
++            needed,
++            &mut needed,
++        )
++        .is_ok()
++            && IsWellKnownSid(
++                (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid,
++                WinLocalSystemSid,
++            )
++            .as_bool();
++        let _ = CloseHandle(token);
++        system
++    }
++}
+diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
+index a217f286..8b8a8637 100644
+--- a/crates/pixelflux/src/windows/mod.rs
++++ b/crates/pixelflux/src/windows/mod.rs
+@@ -14,6 +14,7 @@
+ //! | `run` | The thread of one capture, from its start to its stop |
+ //! | `source` | One open capture of a monitor: which way in, on which adapter |
+ //! | `wgc`, `dda`, `gdi` | The ways in, each a `capturer::Capturer` |
++//! | `desktop` | The desktop a thread of SYSTEM's looks at |
+ //! | `secure` | The desktop Windows keeps for itself, captured by another process |
+ //! | `stage`, `draw` | A texture on its way to the encoder: scaled, mapped to 8 bits, read back |
+ //! | `adapters`, `monitors` | What the machine has |
+@@ -33,6 +34,7 @@ pub(crate) mod awake;
+ mod capture;
+ mod cursor;
+ mod dda;
++pub mod desktop;
+ mod draw;
+ pub(crate) mod gdi;
+ pub(crate) mod monitors;
+diff --git a/crates/pixelflux/src/windows/source.rs b/crates/pixelflux/src/windows/source.rs
+index 043411a4..d96209d7 100644
+--- a/crates/pixelflux/src/windows/source.rs
++++ b/crates/pixelflux/src/windows/source.rs
+@@ -20,6 +20,7 @@ use windows::core::Interface;
+ 
+ use super::adapters::{self, Gpu, Listed};
+ use super::dda::Dda;
++use super::desktop;
+ use super::gdi::Gdi;
+ use super::monitors::{self, Monitor};
+ use super::secure::{Order, secure};
+@@ -127,6 +128,12 @@ impl Source {
+         kept: Option<Gpu>,
+         skipped: usize,
+     ) -> Result<Self, String> {
++        // SYSTEM may look at any desktop, and sees the one its thread is on: the lock screen's or
++        // the user's, whichever is shown now.
++        let system = desktop::running_as_system();
++        if system && let Err(why) = desktop::follow_input_desktop() {
++            eprintln!("[Windows] The desktop shown now is not followed: {why}.");
++        }
+         let monitor = monitors::on(device).ok_or_else(|| format!("{device} shows no monitor"))?;
+         let factory = adapters::factory()?;
+         let listed = adapters::list();
+@@ -193,6 +200,10 @@ impl Source {
+         };
+         let named = std::env::var("PIXELFLUX_WINDOWS_CAPTURE").unwrap_or_default();
+         for way in ways(&named, skipped) {
++            // Windows.Graphics.Capture serves the user who is signed in, never SYSTEM.
++            if system && way == Way::Wgc {
++                continue;
++            }
+             let name = match way {
+                 Way::Wgc => "Windows.Graphics.Capture",
+                 Way::Dda => "Desktop Duplication",
+-- 
+2.53.0
+

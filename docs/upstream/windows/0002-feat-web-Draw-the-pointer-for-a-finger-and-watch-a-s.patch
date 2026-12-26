@@ -1,0 +1,584 @@
+From fdd44916f1f3d403716ef7064824eb98f59f21d8 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 02:15:57 -0500
+Subject: [PATCH 02/16] feat(web): Draw the pointer for a finger and watch a
+ socket's path on Windows too
+
+---
+ tests/tools/socket_worker_path_audit.ts |  97 ++++++++++++++++++++
+ web/selkies-web-core/lib/input.ts       |  70 ++++++++------
+ web/selkies-web-core/selkies-wr-core.ts | 116 ++++++++++++++++++------
+ web/selkies-web-core/selkies-ws-core.ts |  47 ++++++++--
+ 4 files changed, 270 insertions(+), 60 deletions(-)
+ create mode 100644 tests/tools/socket_worker_path_audit.ts
+
+diff --git a/tests/tools/socket_worker_path_audit.ts b/tests/tools/socket_worker_path_audit.ts
+new file mode 100644
+index 00000000..cbd4b73e
+--- /dev/null
++++ b/tests/tools/socket_worker_path_audit.ts
+@@ -0,0 +1,97 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++/**
++ * The socket worker ends a socket whose path died without closing it.
++ *
++ * The worker source the WebSockets core starts runs over a stand-in WebSocket
++ * and hand-driven timers. Pinned: silence is answered with one echo request and
++ * then a close the page reconnects on; an echo, any other message, or a
++ * draining send buffer keeps the socket; nothing is due before the stream's
++ * first binary message.
++ *
++ * Prints one PASS/FAIL line per check and exits non-zero if any failed.
++ * @module
++ */
++import { CORE, post, readSource, startWorker, workerSource, type WorkerScope } from './core_source.ts';
++
++let passed = 0;
++let failed = 0;
++
++/** Prints one check's line and counts it. */
++function check(label: string, ok: boolean, detail: unknown = ''): void {
++  if (ok) passed++;
++  else failed++;
++  console.log(`${ok ? 'PASS' : 'FAIL'}  [socket-worker-path] ${label}  ${JSON.stringify(detail)}`);
++}
++
++/** The one-second timers running, by id. */
++const seconds = new Map<number, () => void>();
++let timers = 0;
++Object.assign(globalThis, {
++  setInterval: (fn: () => void, ms: number): number => { if (ms === 1000) seconds.set(++timers, fn); return timers; },
++  clearInterval: (id: number): void => { seconds.delete(id); },
++});
++
++/** Lets `n` seconds pass. */
++function tick(n: number): void {
++  for (let i = 0; i < n; i++) for (const fn of [...seconds.values()]) fn();
++}
++
++/** The worker's socket: it keeps what is sent. */
++class FakeWebSocket {
++  static last: FakeWebSocket;
++  readyState = 1;
++  bufferedAmount = 0;
++  sent: unknown[] = [];
++  closed = false;
++  onmessage: ((event: { data: unknown }) => void) | null = null;
++  constructor() { FakeWebSocket.last = this; }
++  send(d: unknown): void { this.sent.push(d); }
++  close(): void { this.closed = true; }
++}
++Object.assign(globalThis, { WebSocket: FakeWebSocket });
++
++let told: { type: string; code?: number }[] = [];
++const scope: WorkerScope = { postMessage: (m: unknown) => { told.push(m as { type: string }); }, onmessage: null };
++startWorker(workerSource(readSource(CORE), 'SOCKET_WORKER_SRC'), 'socket-worker.js', scope);
++
++/** Opens a socket, `streaming` once its first binary message came. */
++function open(streaming: boolean): FakeWebSocket {
++  told = [];
++  seconds.clear();
++  post(scope, { type: 'open', url: 'ws://stub', primary: true });
++  if (streaming) FakeWebSocket.last.onmessage!({ data: new ArrayBuffer(8) });
++  return FakeWebSocket.last;
++}
++const closes = (): { code?: number }[] => told.filter((m) => m.type === 'close');
++
++let s = open(true);
++tick(5);
++check('silence is answered with one echo request', s.sent.length === 1 && /^_sent,\d+$/.test(String(s.sent[0])), s.sent);
++check('the socket is kept meanwhile', !s.closed && closes().length === 0);
++tick(1);
++check('a path silent past it is closed, and the page told once', s.closed && closes().length === 1 && closes()[0].code === 1006, told);
++tick(20);
++check('no timer outlives the socket', seconds.size === 0 && closes().length === 1, seconds.size);
++
++s = open(true);
++for (let i = 0; i < 10; i++) { tick(4); s.onmessage!({ data: String(s.sent.at(-1)) }); }
++check('a still screen whose echoes come back stays open', !s.closed && s.sent.length === 10, s.sent.length);
++
++s = open(true);
++s.bufferedAmount = 1e6;
++for (let i = 0; i < 30; i++) { s.bufferedAmount -= 1e4; tick(1); }
++check('a send buffer that drains keeps the socket', !s.closed);
++tick(6);
++check('one that stopped does not', s.closed);
++
++s = open(false);
++tick(60);
++check('a page the server holds before its stream is left waiting', !s.closed && s.sent.length === 0, s.sent);
++
++console.log(`[socket-worker-path] ${passed} passed, ${failed} failed`);
++process.exit(failed ? 1 : 0);
+diff --git a/web/selkies-web-core/lib/input.ts b/web/selkies-web-core/lib/input.ts
+index af811c69..54ffd1f2 100644
+--- a/web/selkies-web-core/lib/input.ts
++++ b/web/selkies-web-core/lib/input.ts
+@@ -2077,8 +2077,8 @@ export class Input {
+     _TAP_THRESHOLD_DISTANCE_SQ!: number;
+     _touchScrollMode!: boolean;
+     _trackpadMode!: boolean;
+-    /** Whether the server streams a Windows desktop, where the cursor is drawn from shape updates and never composited into the frames. */
+-    _serverWindows!: boolean;
++    /** Whether the last pointer pressed or moved was a finger, which has no cursor of its own and takes no pointer lock. */
++    _fingerLast!: boolean;
+     /** Whether the server presses the numeric pad's own keys (`setKeypadKeys`). */
+     _keypadKeys!: boolean;
+     _trackpadTouches!: Map<number, TrackpadTouch>;
+@@ -2343,7 +2343,8 @@ export class Input {
+         /** Whether a one-finger drag in direct touch scrolls rather than drags (`setTouchScrollMode`). */
+         this._touchScrollMode = false;
+         this._trackpadMode = false;
+-        this._serverWindows = false;
++        this._fingerLast = typeof matchMedia === 'function'
++            && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
+         this._keypadKeys = false;
+         this._trackpadTouches = new Map();
+         this._trackpadGestureMode = null;
+@@ -5454,6 +5455,8 @@ export class Input {
+             this._stopPointerEcho();
+         }
+ 
++        this._pointerLock();
++
+         if (this._trackpadMode) {
+             this.element.style.setProperty('cursor', 'none', 'important');
+             this.element.style.cursor = 'default';
+@@ -5489,13 +5492,6 @@ export class Input {
+         if (this._trackpadMode) this._startPointerEcho();
+     }
+ 
+-    /**
+-     * @param windows Whether the server streams a Windows desktop.
+-     */
+-    setServerWindows(windows: boolean): void {
+-        this._serverWindows = windows;
+-    }
+-
+     /**
+      * @param own Whether the server presses the numeric pad's own keys, as its
+      *     `keypad_keys` says; without it they arrive as the main keys.
+@@ -5513,9 +5509,9 @@ export class Input {
+      * would move with no cursor drawn at all.
+      */
+     resumePointerLock(): void {
+-        if (!this._isStreamLocked()) return;
++        if (!this._serverDrawsCursor()) return;
+         this.send("p,1");
+-        if (!this._serverWindows) this.send("SET_NATIVE_CURSOR_RENDERING,1");
++        this.send("SET_NATIVE_CURSOR_RENDERING,1");
+     }
+ 
+     /**
+@@ -7064,19 +7060,38 @@ export class Input {
+     _pointerLock(): void {
+         this._relCarryX = 0;
+         this._relCarryY = 0;
+-        if (this._isStreamLocked()) {
+-            this.send("p,1");
+-            if (this._serverWindows) {
+-                this.cursorDiv.style.visibility = 'visible';
+-            } else {
+-                this.send("SET_NATIVE_CURSOR_RENDERING,1");
+-                this.cursorDiv.style.visibility = 'hidden';
+-            }
+-        } else {
+-            this.send("p,0");
+-            this.send("SET_NATIVE_CURSOR_RENDERING,0");
+-            this.cursorDiv.style.visibility = 'visible';
++        const drawn = this._serverDrawsCursor() ? 1 : 0;
++        this.send(`p,${drawn}`);
++        this.send(`SET_NATIVE_CURSOR_RENDERING,${drawn}`);
++        this.cursorDiv.style.visibility = this._isStreamLocked() ? 'hidden' : 'visible';
++    }
++
++    /**
++     * Whether the server composites the cursor into the video: while the
++     * stream holds pointer lock, and while a finger drives a pointer the page
++     * draws no cursor for (outside trackpad mode, whose echo draws one).
++     */
++    _serverDrawsCursor(): boolean {
++        return this._isStreamLocked() || (this._fingerLast && !this._trackpadMode);
++    }
++
++    /**
++     * Follows whether a finger or a mouse/pen drives the pointer, so a phone
++     * gets the composited cursor and never takes pointer lock (a locked tap
++     * reaches the server as a zero delta, clicking where the pointer was
++     * rather than where the finger landed), and a mouse taking over again
++     * gets the page's cursor back. A touch-only device starts as a finger.
++     * @param event
++     */
++    _notePointerType(event: PointerEvent): void {
++        const finger = event.pointerType === 'touch';
++        if (finger === this._fingerLast) return;
++        this._fingerLast = finger;
++        if (finger && this._isStreamLocked()) {
++            document.exitPointerLock();
++            return;
+         }
++        this._pointerLock();
+     }
+ 
+     /**
+@@ -7328,7 +7343,6 @@ export class Input {
+      * @param onFailure
+      */
+     _requestPointerLock(element: Element, again: () => void, onFailure: (err: Error) => void): void {
+-        if (this._serverWindows) return;
+         const askRaw = Input._asksRawMotion();
+         const lockPromise: Promise<void> | undefined = askRaw
+             ? element.requestPointerLock({ unadjustedMovement: true })
+@@ -7361,7 +7375,7 @@ export class Input {
+      */
+     _armPointerLock(attempt: number = 0, frames: number = 0): void {
+         if (!this.inputAttached || !this.gamingMode || !this._isStreamFullscreen()) return;
+-        if (this._isStreamLocked()) return;
++        if (this._isStreamLocked() || this._fingerLast) return;
+         if (frames < LOCK_SETTLE_FRAMES && !Input._viewportSettled()) {
+             requestAnimationFrame((): void => this._armPointerLock(attempt, frames + 1));
+             return;
+@@ -7462,6 +7476,8 @@ export class Input {
+         this._focusCompositionHost();
+         this.listeners.push(addListener(this.element, 'resize', this._windowMath, this));
+         this.listeners.push(addListener(document, 'pointerlockchange', this._pointerLock, this));
++        this.listeners.push(addListener(window, 'pointerdown', this._notePointerType, this, true));
++        this.listeners.push(addListener(window, 'pointermove', this._notePointerType, this, true));
+         this.listeners.push(addListener(document, 'fullscreenchange', this._onFullscreenChange, this));
+         this.listeners.push(addListener(window, 'resize', this._windowMath, this));
+         this.listeners.push(addListener(window, 'resize', this._placeEchoCursor, this));
+@@ -7808,7 +7824,7 @@ export class Input {
+         };
+         setTimeout(go, LOCK_GESTURE_WAIT_MS);
+         const el = this.element;
+-        if (!this.inputAttached || !el || this._isStreamLocked()) {
++        if (!this.inputAttached || !el || this._isStreamLocked() || this._fingerLast) {
+             go();
+             return;
+         }
+diff --git a/web/selkies-web-core/selkies-wr-core.ts b/web/selkies-web-core/selkies-wr-core.ts
+index d564667d..7e3402d4 100644
+--- a/web/selkies-web-core/selkies-wr-core.ts
++++ b/web/selkies-web-core/selkies-wr-core.ts
+@@ -422,10 +422,13 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 	 * How long a peer connection may stay `failed` or `disconnected` before a
+ 	 * new session replaces it: `failed` is final, and its short grace only lets
+ 	 * a signaling drop arriving with it take the reconnect instead;
+-	 * `disconnected` heals by itself when the path comes back in time.
++	 * `disconnected` heals by itself when the path comes back in time. Where
++	 * the server answers a request meanwhile, the network is up: a path that
++	 * came back with it heals within a second, and one that does not is gone.
+ 	 */
+ 	const PC_FAILED_GRACE_MS = 400;
+ 	const PC_DISCONNECTED_GRACE_MS = 8000;
++	const PC_HEALING_GRACE_MS = 1000;
+ 	/**
+ 	 * Sessions that ended `failed` in a row while the signaling socket stayed
+ 	 * up, and whether one ever connected. A socket to this page's server that
+@@ -453,7 +456,7 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 	let statusDisplayElement: HTMLDivElement | null = null;
+ 	let rtime: Date | null = null;
+ 	/** Resize debounce delay in milliseconds. */
+-	let rdelta = 500;
++	let rdelta = 150;
+ 	let rtimeout = false;
+ 	let manualWidth: number | null, manualHeight: number | null = 0;
+ 	window.manualResolution = false;
+@@ -1020,6 +1023,16 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 	let resumeWatchdogAttempts = 0;
+ 	const RESUME_WATCHDOG_MS = 3000;
+ 	const RESUME_WATCHDOG_MAX_ATTEMPTS = 3;
++	/**
++	 * The watchdog's step on a connection that healed from `disconnected`, which
++	 * gets one resend: what the server numbered while the path was cut can lie
++	 * so far ahead that this browser never takes the video again, however many
++	 * key frames follow, and only a new session brings the picture back. Video
++	 * packets it does take are a key frame on a slow path, which keeps the
++	 * usual steps.
++	 */
++	const HEALED_WATCHDOG_MS = 1500;
++	const ARRIVING_SAMPLE_MS = 300;
+ 
+ 	/** Cancels the resume watchdog. */
+ 	function clearResumeWatchdog(): void {
+@@ -1039,17 +1052,62 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 	 * no other: the resend's IDR is one. The element's playback clock is the
+ 	 * signal WebRTC has, so the check is whether it advanced past the mark taken
+ 	 * here with a picture to show: WebKit's player runs its clock with none.
++	 * @param healed Whether the connection just healed (HEALED_WATCHDOG_MS).
+ 	 */
+-	function armResumeWatchdog(): void {
++	function armResumeWatchdog(healed = false): void {
+ 		if (resumeWatchdogTimer !== null) clearTimeout(resumeWatchdogTimer);
+ 		const mark = videoElement ? videoElement.currentTime : 0;
+-		resumeWatchdogTimer = setTimeout((): void => checkResumed(mark), RESUME_WATCHDOG_MS);
++		resumeWatchdogTimer = setTimeout((): void => checkResumed(mark, healed), healed ? HEALED_WATCHDOG_MS : RESUME_WATCHDOG_MS);
++	}
++
++	/**
++	 * The video packets `pc` has taken so far, without the parity ones: those
++	 * are numbered apart, so they still count where no picture's packet does.
++	 */
++	async function videoPackets(pc: RTCPeerConnection): Promise<number> {
++		let packets = 0;
++		(await pc.getStats()).forEach((report: any): void => {
++			if (report.type !== 'inbound-rtp' || report.kind !== 'video') return;
++			packets += (report.packetsReceived || 0) - (report.fecPacketsReceived || 0);
++		});
++		return packets;
++	}
++
++	/**
++	 * Replaces a healed connection that takes no video packet; one that does
++	 * goes on with the watchdog's usual steps.
++	 */
++	async function replaceUnlessArriving(): Promise<void> {
++		const pc = webrtc?.peerConnection;
++		if (!pc) return;
++		let arriving = false;
++		try {
++			const before = await videoPackets(pc);
++			await new Promise((resolve): void => { setTimeout(resolve, ARRIVING_SAMPLE_MS); });
++			arriving = await videoPackets(pc) > before;
++		} catch (_) {}
++		if (webrtc?.peerConnection !== pc || resumeWatchdogTimer !== null) return;
++		if (arriving) {
++			resumeWatchdogAttempts = 1;
++			armResumeWatchdog();
++		} else {
++			replaceFrozenSession();
++		}
++	}
++
++	/** Reconnects in place, unless a fatal verdict or a mode switch forbids it. */
++	function replaceFrozenSession(): void {
++		resumeWatchdogAttempts = 0;
++		if (!webrtc || fatalConnectionHalt) return;
++		if (typeof window !== 'undefined' && window.__selkiesModeSwitching) return;
++		console.warn('[webrtc] no video after connecting or resuming; reconnecting in place.');
++		webrtc.signaling.reconnect();
+ 	}
+ 
+ 	/**
+ 	 * Watchdog tick: resends START_VIDEO while the playback clock has not moved
+-	 * past `mark`, up to RESUME_WATCHDOG_MAX_ATTEMPTS, then reconnects in place
+-	 * unless a fatal verdict or a mode switch forbids it. A tab
++	 * past `mark`, up to RESUME_WATCHDOG_MAX_ATTEMPTS (once on a connection
++	 * that healed and takes no video), then replaces the session. A tab
+ 	 * hidden again stands the watchdog down, the visibility path owning that
+ 	 * state, and so does a stream the server declined, which no resend brings
+ 	 * back, a play button waiting on the user's gesture, or video the page has
+@@ -1057,8 +1115,9 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 	 * also replays the element, since one the browser paused while the tab was
+ 	 * away plays nothing however much RTP arrives.
+ 	 * @param mark Playback time when the watchdog was armed.
++	 * @param healed Whether it was armed on a connection that healed.
+ 	 */
+-	function checkResumed(mark: number): void {
++	function checkResumed(mark: number, healed: boolean): void {
+ 		resumeWatchdogTimer = null;
+ 		if (document.hidden || !webrtc || videoDeclined || showStart || !isVideoPipelineActive) {
+ 			resumeWatchdogAttempts = 0;
+@@ -1071,17 +1130,15 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 		}
+ 		if (videoElement && videoElement.paused) videoElement.play().catch((): void => {});
+ 		resumeWatchdogAttempts++;
+-		if (resumeWatchdogAttempts <= RESUME_WATCHDOG_MAX_ATTEMPTS) {
+-			console.warn(`No video after connecting or resuming; resend attempt ${resumeWatchdogAttempts}/${RESUME_WATCHDOG_MAX_ATTEMPTS}.`);
++		const maxAttempts = healed ? 1 : RESUME_WATCHDOG_MAX_ATTEMPTS;
++		if (resumeWatchdogAttempts <= maxAttempts) {
++			console.warn(`No video after connecting or resuming; resend attempt ${resumeWatchdogAttempts}/${maxAttempts}.`);
+ 			try { webrtc.sendDataChannelMessage('START_VIDEO'); } catch (_) {}
+-			armResumeWatchdog();
++			armResumeWatchdog(healed);
+ 			return;
+ 		}
+-		resumeWatchdogAttempts = 0;
+-		if (fatalConnectionHalt) return;
+-		if (typeof window !== 'undefined' && window.__selkiesModeSwitching) return;
+-		console.warn('[webrtc] no video after connecting or resuming; reconnecting in place.');
+-		webrtc.signaling.reconnect();
++		if (healed) void replaceUnlessArriving();
++		else replaceFrozenSession();
+ 	}
+ 
+ 	/**
+@@ -3475,10 +3532,10 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 				}
+ 				return codecs;
+ 			};
+-			// And the size its first resize will ask for, which a primary's capture starts at
+-			// (`loadLastSessionSettings`); none where that resize is not sent.
++			// And the size its first resize will ask for, which a primary's capture and a second
++			// screen's layout start at (`loadLastSessionSettings`); none where that resize is not sent.
+ 			signaling.pageSize = (): [number, number] | null => {
+-				if (isSharedMode || window.manualResolution || storageDisplayId !== 'primary' || !input) return null;
++				if (isSharedMode || window.manualResolution || !input) return null;
+ 				const windowRes = input.getWindowResolution();
+ 				const [width, height] = streamResolution(windowRes[0], windowRes[1]);
+ 				return [width, height];
+@@ -3704,6 +3761,7 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 			 * not speak.
+ 			 */
+ 			webrtc.onconnectionstatechange = (state: string): void => {
++				const healed = videoConnected === "disconnected" && state === "connected";
+ 				videoConnected = state;
+ 				if (videoConnected === "connected") {
+ 					status = state;
+@@ -3728,7 +3786,7 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 					}
+ 					void requestWakeLock();
+ 					void applyOutputDevice();
+-					armResumeWatchdog();
++					armResumeWatchdog(healed);
+ 				} else if (state === "failed" || state === "disconnected") {
+ 					if (state === "failed") pagePings.closed();
+ 					if (input) input.stopRumble();
+@@ -3744,7 +3802,7 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 					}
+ 					if (!fatalConnectionHalt && pcRecoveryTimer === null) {
+ 						const graceMs = state === "failed" ? PC_FAILED_GRACE_MS : PC_DISCONNECTED_GRACE_MS;
+-						pcRecoveryTimer = setTimeout((): void => {
++						const replaceSession = (): void => {
+ 							pcRecoveryTimer = null;
+ 							const st = webrtc!.peerConnection && webrtc!.peerConnection.connectionState;
+ 							if (st === "connected" || fatalConnectionHalt) return;
+@@ -3752,7 +3810,16 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 							if (signaling.state !== 'connected') return;
+ 							console.warn(`[webrtc] connection ${st}; reconnecting in place.`);
+ 							signaling.reconnect();
+-						}, graceMs);
++						};
++						const timer = setTimeout(replaceSession, graceMs);
++						pcRecoveryTimer = timer;
++						if (state === "disconnected") {
++							void entryPageTag(sessionAuthHeaders()).then((tag: string | null): void => {
++								if (tag === null || pcRecoveryTimer !== timer || window.__selkiesModeSwitching) return;
++								clearTimeout(timer);
++								pcRecoveryTimer = setTimeout(replaceSession, PC_HEALING_GRACE_MS);
++							});
++						}
+ 					}
+ 				}
+ 				updateStatusDisplay();
+@@ -4181,10 +4248,7 @@ perms = parsed;
+ 				serverCommandEnabled = (ce && typeof ce.value === 'boolean') ? ce.value : true;
+ 				const so = obj.settings && obj.settings.server_os;
+ 				hostMonitors = so?.value === 'windows';
+-				if (input) {
+-					input.setServerWindows(hostMonitors);
+-					input.setKeypadKeys(obj.settings.keypad_keys?.value === true);
+-				}
++				input?.setKeypadKeys(obj.settings.keypad_keys?.value === true);
+ 				if (!startPolicyApplied) {
+ 					startPolicyApplied = true;
+ 					applyStartPolicy(obj.settings);
+@@ -4387,7 +4451,7 @@ perms = parsed;
+ 			playButtonElement = null;
+ 			statusDisplayElement = null;
+ 			rtime = null;
+-			rdelta = 500;
++			rdelta = 150;
+ 			rtimeout = false;
+ 			manualWidth = 0;
+ 			manualHeight = 0;
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index feca39a2..58f981d5 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -906,6 +906,15 @@ const BUFFERED_DRAIN_MS = 20;
+  */
+ const SENT_PROBE_BUSY_MS = 250;
+ const SENT_PROBE_RETRY_MS = 2000;
++/**
++ * The path watchdog, in one-second ticks of the socket worker in a row with
++ * nothing heard: how many before it asks the server for an echo, and how many
++ * before it takes the path for dead. A router or a tunnel that restarts closes
++ * no socket, and a browser waits minutes before it does; the server, which
++ * hears the page's acks no more, is gone within ten seconds.
++ */
++const PATH_ASK_TICKS = 2;
++const PATH_DEAD_TICKS = 6;
+ /**
+  * Raw bytes per clipboard chunk, before base64 expansion, and the socket
+  * backlog a transfer waits below before queueing the next.
+@@ -5908,7 +5917,7 @@ const initializeInput = (): void => {
+   // screen's scaling is in force before the stream is sized for it.
+   screenWatch?.stop();
+   screenWatch = watchScreen(followScreenScaling);
+-  originalWindowResizeHandler = debounce((): void => { screenWatch?.check(); maybeFollowDpr(); handleResizeUI(); }, 500);
++  originalWindowResizeHandler = debounce((): void => { screenWatch?.check(); maybeFollowDpr(); handleResizeUI(); }, 150);
+ 
+   /**
+    * Re-runs the automatic resize when devicePixelRatio changes. The stream
+@@ -7819,6 +7828,32 @@ function noteVideo(d) {
+   videoLastId = (head[2] << 8) | head[3];
+   videoLastIdAt = performance.now();
+ }
++// Ends a socket whose path died without closing it. A still screen is silent
++// too, so silence is first answered with a '_sent,<n>' the server echoes. Ticks
++// are counted, not time: a machine back from sleep gets its echo first. Nothing
++// is due before the first binary message, while a server may hold the page, nor
++// while the socket still drains, when the echo waits behind what it holds.
++let pathTimer = null, quietTicks = 0, queuedAtTick = 0;
++function watchPath() {
++  pathTimer = setInterval(() => {
++    if (!ws || ws.readyState !== 1 || !receivedBytes) return;
++    const queued = ws.bufferedAmount;
++    quietTicks = queued < queuedAtTick ? 0 : quietTicks + 1;
++    queuedAtTick = queued;
++    if (quietTicks === ${PATH_ASK_TICKS}) { try { send('_sent,' + (++sentSeq)); } catch (err) {} }
++    if (quietTicks < ${PATH_DEAD_TICKS}) return;
++    // A dead path answers no close either, so the page is told at once.
++    const dead = ws;
++    dead.onopen = dead.onerror = dead.onclose = dead.onmessage = null;
++    try { dead.close(); } catch (err) {}
++    socketClosed({ code: 1006, reason: 'path dead', wasClean: false });
++  }, 1000);
++}
++function socketClosed(ev) {
++  clearInterval(pathTimer);
++  ws = null;
++  self.postMessage({ type: 'close', code: ev.code, reason: ev.reason, wasClean: ev.wasClean });
++}
+ 
+ function syncVideoAckTimer() {
+   const want = videoDivert && videoAck;
+@@ -7952,16 +7987,16 @@ function attach() {
+     pings.clear();
+     ws.onopen = () => self.postMessage({ type: 'open' });
+     ws.onerror = () => self.postMessage({ type: 'error' });
+-    ws.onclose = (ev) => {
+-      self.postMessage({ type: 'close', code: ev.code, reason: ev.reason, wasClean: ev.wasClean });
+-      ws = null;
+-    };
++    ws.onclose = socketClosed;
+     if (apart) ws.onarrival = (d, newest) => {
+       receivedBytes += d.byteLength;
+       if (newest) noteVideo(d);
+     };
++    // A session over WebTransport watches its own path.
++    else watchPath();
+     ws.onmessage = (ev) => {
+       let d = ev.data;
++      quietTicks = 0;
+       if (d instanceof ArrayBuffer) {
+         if (!apart) receivedBytes += d.byteLength;
+         // A 0x09 piece: joined back into the message it cut (joinPiece).
+@@ -10072,8 +10107,6 @@ class WorkerWebSocket {
+               // for an unlocked bool keeps the client's persisted value.
+               const ce = obj.settings && obj.settings.command_enabled;
+               serverCommandEnabled = (ce && typeof ce.value === 'boolean') ? ce.value : true;
+-              const so = obj.settings && obj.settings.server_os;
+-              window.webrtcInput?.setServerWindows(so?.value === 'windows');
+               window.webrtcInput?.setKeypadKeys(obj.settings?.keypad_keys?.value === true);
+               // The start policy reads the server values (same reasoning as
+               // command_enabled) and runs before the held initial audio
+-- 
+2.53.0
+

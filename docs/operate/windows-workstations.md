@@ -96,7 +96,12 @@ An administrator can do the same from **Settings → Workstations**: *Release to
 
 The portal's **Update** button (or *Auto-update workstation agents*) tells the agent to fetch the newest MSI. The agent copies itself to `%ProgramData%\Styx\updater\`, runs `msiexec /i` on the downloaded MSI (log: `logs\msi-upgrade.log`) and waits up to 3 minutes for the new agent to report healthy. If it does not, the previous MSI (cached in `msi-cache\previous.msi`) is reinstalled (`logs\msi-rollback.log`) and the workstation shows **rolled back** with the log tail. The portal does not retry a version that rolled back.
 
-Build everything from source with `scripts/build_windows_release.ps1 -Out <dir> [-WebDist <selkies dist/web>]`: it fetches the pinned selkies commit, applies `docs/upstream/windows/*.patch`, builds the engine, then the MSI from that engine zip, and prints sha256 lines. A clean run took about 18 minutes on a 7-core VM. Copy `styx-agent-<v>-x64.msi` and `styx-agent-windows.version` into `ARTIFACT_CACHE_DIR` (or use `scripts/build_windows_agent.ps1 -Artifacts <dir>` for just the MSI). The same script runs in the manual `windows-release` GitHub workflow (not exercised locally). Needs VS Build Tools, Rust, vcpkg libraries, NASM, CMake, LLVM, Git, WiX v5 with the Firewall and Util extensions, and (without `-WebDist`) bash and Node.
+Build everything from source in two steps:
+
+1. On Linux, `scripts/build_selkies_windows.sh <dir>` fetches the pinned selkies commit, applies `docs/upstream/windows/*.patch` and cross-builds the engine in a container into one zip. The engine is a single `selkies.exe` with no DLLs beside it. Needs git, Node and Docker.
+2. On Windows, `scripts/build_windows_release.ps1 -EngineZip <zip> -Out <dir>` builds the driver, the agent and the MSI, and prints sha256 lines. Needs Rust, WiX v5 with the Firewall and Util extensions, and VS Build Tools with the WDK for the driver.
+
+Copy `styx-agent-<v>-x64.msi` and `styx-agent-windows.version` into `ARTIFACT_CACHE_DIR`. The manual `windows-release` GitHub workflow runs both steps (not exercised since the split). Where the driver cannot be built, the script warns and the MSI comes without it.
 
 ## Uninstall
 

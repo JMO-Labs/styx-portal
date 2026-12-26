@@ -1,0 +1,335 @@
+From 376c3379447e39f9b2a214a75c605d3325e56a26 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 02:51:04 -0500
+Subject: [PATCH 05/16] feat(windows): Stream on the Styx virtual display at
+ the page's exact size
+
+---
+ crates/pixelflux/src/windows/monitors.rs    | 88 ++++++++++++++++++---
+ crates/selkies/src/display/resize_win.rs    | 20 ++++-
+ crates/selkies/src/display/win32_display.rs | 81 +++++++++++++++----
+ 3 files changed, 161 insertions(+), 28 deletions(-)
+
+diff --git a/crates/pixelflux/src/windows/monitors.rs b/crates/pixelflux/src/windows/monitors.rs
+index 8dfc9bd4..57421545 100644
+--- a/crates/pixelflux/src/windows/monitors.rs
++++ b/crates/pixelflux/src/windows/monitors.rs
+@@ -41,6 +41,8 @@ pub(crate) struct Monitor {
+     pub primary: bool,
+     /// An output of the Virtual Display Driver.
+     pub virtual_display: bool,
++    /// A display of the Styx driver, which its host makes for the session.
++    pub made: bool,
+ }
+ 
+ impl Monitor {
+@@ -63,6 +65,8 @@ pub struct Display {
+     /// `(x, y, width, height)` on the desktop, in its own pixels.
+     pub bounds: (i32, i32, i32, i32),
+     pub primary: bool,
++    /// A display of the Styx driver, which its host makes for the session.
++    pub made: bool,
+ }
+ 
+ /// The displays the system knows, whether or not one shows a part of the desktop: the name of
+@@ -116,9 +120,27 @@ unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, data:
+     true.into()
+ }
+ 
+-/// Every monitor, the primary one first, then the outputs of the Virtual Display Driver, then the
+-/// others, each group in the system's order. A monitor's ID is its place here, so the second
+-/// screen of a session is the driver's second output and no console ahead of it.
++/// Whether a display is one of the Styx driver's, by its adapter's hardware ID or, where a
++/// root-enumerated adapter reports `ROOT\\DISPLAY\\NNNN`, by what the system calls it.
++fn is_made(adapter: &str, id: &str) -> bool {
++    id.to_ascii_lowercase().starts_with("root\\styx\\styxvda")
++        || adapter
++            .to_ascii_lowercase()
++            .contains("styx virtual display")
++}
++
++/// Where a monitor stands among the others: displays made for the session come first, the primary
++/// one of them or else the one at the desktop's origin ahead, since Windows can hand the primary
++/// role to a physical monitor for a moment while such a display is reshaped. Then the primary
++/// monitor, then the Virtual Display Driver's outputs.
++fn rank(m: &Monitor) -> (bool, bool, bool, bool) {
++    let origin = m.made && (m.bounds.left, m.bounds.top) == (0, 0);
++    (!m.made, !m.primary, !origin, !m.virtual_display)
++}
++
++/// Every monitor in the order of [`rank`], each group in the system's order. A monitor's ID is its
++/// place here, so the second screen of a session is the driver's second output and no console
++/// ahead of it.
+ pub(crate) fn list() -> Vec<Monitor> {
+     let _pixels = Physical::enter();
+     let mut handles: Vec<HMONITOR> = Vec::new();
+@@ -131,11 +153,11 @@ pub(crate) fn list() -> Vec<Monitor> {
+             LPARAM((&raw mut handles) as isize),
+         )
+     };
+-    let drivers: Vec<String> = devices()
+-        .into_iter()
+-        .filter(|(_, _, id)| id.to_ascii_lowercase().starts_with("root\\mttvdd"))
+-        .map(|(name, ..)| name)
+-        .collect();
++    let devices = devices();
++    let of = |device: &str, ours: fn(&str, &str) -> bool| {
++        let known = devices.iter().find(|(name, ..)| name == device);
++        known.is_some_and(|(_, adapter, id)| ours(adapter, id))
++    };
+     let mut monitors: Vec<Monitor> = handles
+         .into_iter()
+         .filter_map(|handle| {
+@@ -143,13 +165,16 @@ pub(crate) fn list() -> Vec<Monitor> {
+             Some(Monitor {
+                 handle,
+                 bounds,
+-                virtual_display: drivers.contains(&device),
++                virtual_display: of(&device, |_, id| {
++                    id.to_ascii_lowercase().starts_with("root\\mttvdd")
++                }),
++                made: of(&device, is_made),
+                 device,
+                 primary,
+             })
+         })
+         .collect();
+-    monitors.sort_by_key(|m| (!m.primary, !m.virtual_display));
++    monitors.sort_by_key(rank);
+     monitors
+ }
+ 
+@@ -182,6 +207,7 @@ pub fn displays() -> Vec<Display> {
+                 m.height() as i32,
+             ),
+             primary: m.primary,
++            made: m.made,
+             name: m.device,
+         })
+         .collect()
+@@ -320,6 +346,48 @@ pub(super) fn path(device: &str) -> Option<Path> {
+ mod tests {
+     use super::*;
+ 
++    /// A session stays on the display made for it while a physical monitor is primary for a moment.
++    #[test]
++    fn a_display_made_for_the_session_comes_first() {
++        let monitor = |device: &str, left, primary, made| Monitor {
++            handle: HMONITOR::default(),
++            bounds: RECT {
++                left,
++                ..Default::default()
++            },
++            device: device.into(),
++            primary,
++            virtual_display: false,
++            made,
++        };
++        let order = |mut monitors: Vec<Monitor>| -> Vec<String> {
++            monitors.sort_by_key(rank);
++            monitors.into_iter().map(|m| m.device).collect()
++        };
++        assert_eq!(
++            order(vec![
++                monitor("physical", 0, true, false),
++                monitor("second", 1300, false, true),
++                monitor("first", 0, false, true),
++            ]),
++            ["first", "second", "physical"]
++        );
++        assert_eq!(
++            order(vec![
++                monitor("second", 0, false, true),
++                monitor("first", 900, true, true),
++                monitor("physical", -800, false, false),
++            ]),
++            ["first", "second", "physical"]
++        );
++        assert!(is_made(
++            "Styx Virtual Display Adapter",
++            "ROOT\\DISPLAY\\0002"
++        ));
++        assert!(is_made("", "Root\\Styx\\StyxVDA"));
++        assert!(!is_made("Microsoft Basic Display Adapter", "PCI\\VEN_1234"));
++    }
++
+     /// A display stays captured until the last of its captures ends, a recorder's among them.
+     #[test]
+     fn a_display_is_captured_until_its_last_capture_ends() {
+diff --git a/crates/selkies/src/display/resize_win.rs b/crates/selkies/src/display/resize_win.rs
+index 1f27ff5e..bdeed03f 100644
+--- a/crates/selkies/src/display/resize_win.rs
++++ b/crates/selkies/src/display/resize_win.rs
+@@ -158,6 +158,10 @@ pub async fn resize_display(
+         if super::win32_display::set_client_mode_transient(&name, w, h, refresh) {
+             return realized(&name);
+         }
++        if super::win32_display::is_exact_output(&name) {
++            let size = super::win32_display::await_exact_size(w, h);
++            return Some(size.unwrap_or((current.width, current.height)));
++        }
+         let (fit_w, fit_h) = super::win32_display::fit_mode(&name, w, h, refresh)?;
+         if super::win32_display::set_mode_transient(&name, fit_w, fit_h, refresh, None, None) {
+             log::info!(target: "display", "Virtual Display Driver output {name} snapped browser size {w}x{h} to advertised mode {fit_w}x{fit_h}");
+@@ -258,10 +262,20 @@ pub async fn apply_extended_layout(
+         return true;
+     }
+ 
+-    let mut realized = layouts.clone();
++    let asked = layouts.clone();
++    // The Styx host makes or remakes a second screen's display as its page opens or resizes, which
++    // can land just after the server hears of it, so that display is waited for.
+     let applied = tokio::task::spawn_blocking(move || {
+-        let applied = super::win32_display::apply_layout(&mut realized, refresh);
+-        (applied, realized)
++        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
++        loop {
++            let mut realized = asked.clone();
++            let applied = super::win32_display::apply_layout(&mut realized, refresh);
++            let waits = pixelflux::displays().first().is_some_and(|d| d.made);
++            if (applied && realized == asked) || !waits || std::time::Instant::now() >= until {
++                return (applied, realized);
++            }
++            std::thread::sleep(std::time::Duration::from_millis(20));
++        }
+     })
+     .await;
+     let Ok((applied, realized)) = applied else {
+diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
+index 26918260..56e5337a 100644
+--- a/crates/selkies/src/display/win32_display.rs
++++ b/crates/selkies/src/display/win32_display.rs
+@@ -26,7 +26,7 @@ use windows::Win32::Graphics::Gdi::{
+     DM_POSITION, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW, EnumDisplaySettingsExW,
+ };
+ use windows::Win32::UI::WindowsAndMessaging::{
+-    HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_DISPLAYCHANGE,
++    HWND_BROADCAST, SendNotifyMessageW, WM_DISPLAYCHANGE,
+ };
+ use windows::core::PCWSTR;
+ 
+@@ -161,7 +161,7 @@ pub fn modes(name: Option<&str>) -> Vec<String> {
+ /// browser size is rarely available; choosing among the real modes is what makes a resize work.
+ /// The stream's frame rate does not constrain that choice: it is independent of monitor refresh.
+ pub fn fit_mode(name: &str, width: i32, height: i32, _refresh: Option<f64>) -> Option<(i32, i32)> {
+-    if width <= 0 || height <= 0 {
++    if width <= 0 || height <= 0 || is_exact_output(name) {
+         return None;
+     }
+     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+@@ -223,7 +223,46 @@ pub fn set_mode_transient(
+ /// refuses an output this answers `false` for, physical and other drivers' alike, a monitor
+ /// SudoVDA made for another program among them.
+ pub fn is_dynamic_output(name: &str) -> bool {
+-    super::sudovda_device::owns(name) || is_driver_output(name)
++    super::sudovda_device::owns(name) || is_driver_output(name) || is_exact_output(name)
++}
++
++/// Whether `name` is a Styx virtual display. Its host answers a size it does not offer by making
++/// it one of that size, so a mode is set on it only exactly, never the nearest it has.
++pub fn is_exact_output(name: &str) -> bool {
++    pixelflux::displays()
++        .iter()
++        .any(|display| display.made && same_device_name(&display.name, name))
++}
++
++/// The stream's Styx display once it shows `width` x `height`, waited for up to
++/// [`EXACT_SIZE_WAIT`]: a capture sized to the display being left would fit the new one into that
++/// stale box.
++pub fn await_exact_size(width: i32, height: i32) -> Option<(i32, i32)> {
++    let until = std::time::Instant::now() + EXACT_SIZE_WAIT;
++    while std::time::Instant::now() < until {
++        if pixelflux::displays().first().is_some_and(|display| {
++            display.made && (display.bounds.2, display.bounds.3) == (width, height)
++        }) {
++            return Some((width, height));
++        }
++        std::thread::sleep(std::time::Duration::from_millis(10));
++    }
++    None
++}
++
++/// How long a resize waits for the Styx host's display of the asked size.
++const EXACT_SIZE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
++
++/// Whether `name` is a Styx display that already shows this. Every mode set commits the display
++/// set again, and one that lands just as such a display was switched for another can bring the one
++/// switched off back.
++fn exact_already(name: &str, width: i32, height: i32, x: Option<i32>, y: Option<i32>) -> bool {
++    is_exact_output(name)
++        && current_mode(name).is_some_and(|now| {
++            (now.width, now.height) == (width, height)
++                && x.is_none_or(|x| now.x == x)
++                && y.is_none_or(|y| now.y == y)
++        })
+ }
+ 
+ /// Whether `name` is an output of the user-installed Virtual Display Driver, identified by its
+@@ -290,6 +329,9 @@ pub fn set_client_mode_transient(
+     if width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0 {
+         return false;
+     }
++    if exact_already(name, width, height, None, None) {
++        return true;
++    }
+     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+     let Some(mut mode) = current_settings(name) else {
+         debug!(target: "display", "Current mode for {name} could not be read before {width}x{height}");
+@@ -417,6 +459,9 @@ fn set_mode_inner(
+     if width <= 0 || height <= 0 {
+         return false;
+     }
++    if exact_already(name, width, height, x, y) {
++        return true;
++    }
+     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+     let mut mode = DEVMODEW {
+         dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+@@ -495,19 +540,12 @@ fn mode_is_realized(name: &str, width: i32, height: i32, x: Option<i32>, y: Opti
+     matches
+ }
+ 
+-/// Tell running applications the display set changed.
++/// Tell running applications the display set changed, without waiting for them: a sent broadcast
++/// waits on every window in turn, seconds on an ordinary desktop, and a second screen's first
++/// picture with it.
+ pub fn announce_change() {
+-    unsafe {
+-        let _ = SendMessageTimeoutW(
+-            HWND_BROADCAST,
+-            WM_DISPLAYCHANGE,
+-            WPARAM(0),
+-            LPARAM(0),
+-            SMTO_ABORTIFHUNG,
+-            1000,
+-            Some(&mut 0usize),
+-        );
+-    }
++    // SAFETY: a broadcast with no pointers in its parameters.
++    let _ = unsafe { SendNotifyMessageW(HWND_BROADCAST, WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0)) };
+ }
+ 
+ /// Parse a `WxH` string into a size.
+@@ -581,6 +619,19 @@ pub fn apply_layout(layouts: &mut Layouts, refresh: Option<f64>) -> bool {
+             ) {
+                 changed = true;
+                 Layout::new(layout.x, layout.y, fit_w, fit_h)
++            } else if key != crate::core::PRIMARY_DISPLAY
++                && is_exact_output(&output.name)
++                && set_mode_transient(
++                    &output.name,
++                    output.width,
++                    output.height,
++                    refresh,
++                    Some(layout.x),
++                    Some(layout.y),
++                )
++            {
++                // The size its host made it at, until the page has asked for its own.
++                Layout::new(layout.x, layout.y, output.width, output.height)
+             } else {
+                 debug!(
+                     target: "display",
+-- 
+2.53.0
+

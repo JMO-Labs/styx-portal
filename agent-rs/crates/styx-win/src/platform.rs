@@ -136,7 +136,13 @@ impl Platform for WinPlatform {
             .map(PathBuf::from)
             .unwrap_or_else(|| install_dir().join("engine").join("selkies.exe"));
         spec.env.insert("SELKIES_WIN_CAPTURE".into(), "auto".into());
+        // Whoever connects signs in at the lock screen, so the engine may show it and the prompts
+        // for administrator rights; without this it keeps to the user's own desktop.
+        spec.env
+            .insert("PIXELFLUX_SECURE_DESKTOP".into(), "true".into());
         unlock_devices(&mut spec.args);
+        // The installer brings ViGEmBus; the engine uses it only where it is named.
+        spec.args.push("--gamepad-driver=vigembus".into());
     }
     fn spawn_engine(&self, spec: &EngineSpec, log: &Path) -> io::Result<Box<dyn EngineProcess>> {
         Ok(Box::new(launch::spawn_in_console(spec, log)?))
