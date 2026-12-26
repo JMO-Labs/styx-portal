@@ -43,8 +43,10 @@ function post(path,body){try{fetch(path,{method:'POST',headers:{'Content-Type':'
 // The size the page asked the engine for (manual, or scaled to its limits), where it said one; else the window's.
 var dpi,ask;function refit(){if(rtc&&!sub)post('styx/refit',{sid:sid,w:ask?ask[0]:innerWidth,h:ask?ask[1]:innerHeight,dpr:ask?1:devicePixelRatio||1,dpi:dpi})}
 function asked(w,h){w=+w;h=+h;if(w>0&&h>0&&!(ask&&ask[0]===w&&ask[1]===h)){ask=[w,h];refitSoon()}}
+// refit.grid_for: a seat at 1.5x or 3x (seat_scale.scale_for_dpi) takes multiples of 6 only, and is rebuilt at any other size.
+function grid(){return dpi>=240||dpi>=120&&dpi<168?6:1}
 var rt;function refitSoon(){clearTimeout(rt);rt=setTimeout(refit,300)}
-var DC=window.RTCDataChannel;if(DC){var ds=DC.prototype.send;DC.prototype.send=function(m){try{if(typeof m==='string'){var z=/^r,(\d+)x(\d+)/.exec(m),o=m.indexOf('SETTINGS,')===0?JSON.parse(m.slice(9)):{};if(z)asked(z[1],z[2]);else asked(o.manual_width,o.manual_height);var v=m.indexOf('s,')===0?parseFloat(m.slice(2)):parseFloat(o.scaling_dpi);if(v>0&&v!==dpi){dpi=v;refitSoon()}}}catch(e){}return ds.apply(this,arguments)}}
+var DC=window.RTCDataChannel;if(DC){var ds=DC.prototype.send;DC.prototype.send=function(m){try{if(typeof m==='string'){var z=/^r,(\d+)x(\d+)/.exec(m),o=m.indexOf('SETTINGS,')===0?JSON.parse(m.slice(9)):{};if(z){var g=grid(),w=z[1]-z[1]%g,h=z[2]-z[2]%g;m='r,'+w+'x'+h+m.slice(z[0].length);asked(w,h)}else asked(o.manual_width,o.manual_height);var v=m.indexOf('s,')===0?parseFloat(m.slice(2)):parseFloat(o.scaling_dpi);if(v>0&&v!==dpi){dpi=v;refitSoon()}}}catch(e){}return ds.call(this,m)}}
 addEventListener('resize',refitSoon);document.addEventListener('fullscreenchange',refitSoon);
 var W=window.WebSocket;
 function SW(u,p){var s=String(u),sig=s.indexOf('/api/webrtc/signaling')>=0;

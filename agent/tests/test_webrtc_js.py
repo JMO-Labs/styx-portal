@@ -102,6 +102,10 @@ setTimeout(() => {
         setTimeout(() => {
           const {w, h, dpr} = refits()[3][1];
           assert.deepStrictEqual([w, h, dpr], [1920, 1080, 1]);
+          dc.send('r,2446x1450');                          // 2x: any size will do
+          dc.send('s,264'); dc.send('r,2446x1450,primary');  // 3x: one the seat can run it at
+          dc.send('s,120'); dc.send('r,1025x770');
+          assert.deepStrictEqual(sent.filter(m => m[0] === 'r').slice(-3), ['r,2446x1450', 'r,2442x1446,primary', 'r,1020x768']);
           console.log('ok'); process.exit(0);
         }, 350);
       }, 350);
