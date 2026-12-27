@@ -1,12 +1,21 @@
 # Linux engine patches
 
-Changes to selkies that the Linux agent's engine is built with and that are not upstream yet.
-They apply in order to selkies main at `246da556`. Windows has its own set in [`../windows`](../windows).
+The Linux agent's engine is built from the same source as the Windows one: selkies main at `edbf31cc`,
+then every patch in [`../windows`](../windows), then the ones here.
 
-| Patch | Applies to | What it does | Upstream |
-|---|---|---|---|
-| 0001 | engine | A resize sizes the seat's virtual monitor over the open stream (`PIXELFLUX_SIZE_HOST_MONITOR=1`) | Held back: needs a proper setting |
-| 0002 | web client | Asks for a resize after 250 ms; streams wider than 4096 where the codec allows | Not offered yet |
-| 0003 | engine | Sharpens a still screen captured from a host compositor | [#862](https://github.com/selkies-project/selkies/pull/862) |
-| 0004 | engine | Measures the path by pings the page answers | [#861](https://github.com/selkies-project/selkies/pull/861), [#863](https://github.com/selkies-project/selkies/pull/863) |
-| 0005 | engine | Review findings on the three upstream contributions | in the same three |
+```sh
+git worktree add ../styx-linux edbf31cc && cd ../styx-linux
+git am <this repo>/docs/upstream/windows/*.patch <this repo>/docs/upstream/linux/*.patch
+```
+
+What each shared patch does is in [`04-windows-engine.md`](../04-windows-engine.md). The Windows-only
+ones change no file a Linux build compiles.
+
+| Patch | What it does | Upstream |
+|---|---|---|
+| 0001 | Holds an AMD GPU at its peak clocks while the picture moves. Off unless `PIXELFLUX_AMD_PEAK_CLOCKS=1`. | Not offered yet |
+| 0002 | Carries the clipboard through Mutter where the desktop runs without X11 | Not offered yet |
+
+Up to 2026-12-26 this folder held five patches on an older selkies. Three are upstream
+([#861](https://github.com/selkies-project/selkies/pull/861), [#862](https://github.com/selkies-project/selkies/pull/862),
+[#863](https://github.com/selkies-project/selkies/pull/863)); the other two are `0010` and `0011` of the shared set.

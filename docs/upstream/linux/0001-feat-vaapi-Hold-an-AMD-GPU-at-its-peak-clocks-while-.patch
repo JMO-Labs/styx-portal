@@ -1,0 +1,409 @@
+From b2e1da6ad2021e5edd889d534853fe133dacb62d Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 13:40:56 -0500
+Subject: [PATCH 1/2] feat(vaapi): Hold an AMD GPU at its peak clocks while the
+ picture moves
+
+The driver picks clocks by load, and a stream is little load: each picture is
+coded at low clocks, and the slowest take twice the usual time. Where
+PIXELFLUX_AMD_PEAK_CLOCKS asks for it, the session holds the peak clocks from
+the first moments of motion until a second after it. The kernel ties the wish
+to a context of the render node's, so it ends with the process however that ends.
+---
+ crates/pixelflux/src/encoders/vaapi/clocks.rs | 253 ++++++++++++++++++
+ crates/pixelflux/src/encoders/vaapi/mod.rs    |  62 +++--
+ 2 files changed, 292 insertions(+), 23 deletions(-)
+ create mode 100644 crates/pixelflux/src/encoders/vaapi/clocks.rs
+
+diff --git a/crates/pixelflux/src/encoders/vaapi/clocks.rs b/crates/pixelflux/src/encoders/vaapi/clocks.rs
+new file mode 100644
+index 000000000..7086e1eed
+--- /dev/null
++++ b/crates/pixelflux/src/encoders/vaapi/clocks.rs
+@@ -0,0 +1,253 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++//! An AMD GPU held at its peak clocks while the picture moves, where `PIXELFLUX_AMD_PEAK_CLOCKS`
++//! asks for it.
++//!
++//! The driver picks clocks by load, and a stream of one picture every 16 ms is little load: it
++//! codes each at low clocks, and the slowest take twice the usual time. Peak clocks cost heat and
++//! power, so they are held only from the first moments of motion until it has been over for a
++//! while. The kernel takes the wish with a context of the render node's and drops it with that,
++//! however the process ends.
++
++use std::io::Error;
++use std::os::fd::{AsRawFd, OwnedFd};
++use std::sync::{Arc, Condvar, Mutex, PoisonError};
++use std::time::{Duration, Instant};
++
++/// Frames further apart than this are no motion: a caret blinks slower.
++const GAP: Duration = Duration::from_millis(100);
++/// How many frames in a row are.
++const RUN: u32 = 6;
++/// How long after the last motion the clocks are let go.
++const QUIET: Duration = Duration::from_secs(1);
++
++/// `DRM_IOCTL_AMDGPU_CTX` and what is asked of it, as `<drm/amdgpu_drm.h>` has them.
++const DRM_IOCTL_AMDGPU_CTX: u64 = 0xc010_6442;
++const CTX_OP_ALLOC: u32 = 1;
++const CTX_OP_FREE: u32 = 2;
++const CTX_OP_SET_STABLE_PSTATE: u32 = 6;
++const STABLE_PSTATE_PEAK: u32 = 4;
++
++/// Whether the environment asks for the peak clocks.
++pub(super) fn wanted() -> bool {
++    std::env::var_os("PIXELFLUX_AMD_PEAK_CLOCKS").is_some_and(|v| !v.is_empty() && v != "0")
++}
++
++/// Whether the picture moves, told from when its frames are coded.
++#[derive(Default)]
++struct Motion {
++    last: Option<Instant>,
++    run: u32,
++    /// The last frame that was part of a motion.
++    moved: Option<Instant>,
++}
++
++impl Motion {
++    fn frame(&mut self, now: Instant) {
++        let follows = self.last.is_some_and(|last| now - last <= GAP);
++        self.run = if follows { self.run + 1 } else { 1 };
++        self.last = Some(now);
++        if self.run >= RUN {
++            self.moved = Some(now);
++        }
++    }
++
++    /// How much longer the clocks are to be held; none where nothing moves.
++    fn hold(&self, now: Instant) -> Option<Duration> {
++        QUIET
++            .checked_sub(now.saturating_duration_since(self.moved?))
++            .filter(|left| !left.is_zero())
++    }
++}
++
++#[derive(Default)]
++struct State {
++    motion: Motion,
++    over: bool,
++}
++
++/// The holder of the clocks, on a thread of its own: the kernel waits for the GPU's firmware.
++pub(super) struct Clocks(Arc<(Mutex<State>, Condvar)>);
++
++impl Clocks {
++    /// `node` is an amdgpu render node, which reads the request as another driver would not.
++    pub(super) fn start(node: OwnedFd) -> Option<Self> {
++        Self::with(move |hold| set(&node, hold))
++    }
++
++    /// `set` raises the clocks, giving what holds them, and lets that go.
++    fn with(
++        mut set: impl FnMut(Option<u32>) -> Result<u32, Error> + Send + 'static,
++    ) -> Option<Self> {
++        let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
++        let theirs = Arc::clone(&shared);
++        std::thread::Builder::new()
++            .name("amd-clocks".into())
++            .spawn(move || {
++                let (state, woken) = &*theirs;
++                let mut held = None;
++                let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
++                loop {
++                    let hold = state.motion.hold(Instant::now()).filter(|_| !state.over);
++                    if hold.is_some() != held.is_some() {
++                        let over = state.over;
++                        drop(state);
++                        let done = set(held);
++                        state = theirs.0.lock().unwrap_or_else(PoisonError::into_inner);
++                        match done {
++                            Ok(context) => held = held.is_none().then_some(context),
++                            // Another program holds them, or the encoder before this one does yet.
++                            Err(e) if e.raw_os_error() == Some(libc::EBUSY) && !over => {
++                                state = woken
++                                    .wait_timeout_while(state, QUIET, |s| !s.over)
++                                    .unwrap_or_else(PoisonError::into_inner)
++                                    .0;
++                            }
++                            Err(e) => {
++                                eprintln!("[pixelflux] the GPU's clocks stay as they are: {e}.");
++                                return;
++                            }
++                        }
++                        continue;
++                    }
++                    if state.over {
++                        return;
++                    }
++                    state = match hold {
++                        Some(left) => {
++                            woken
++                                .wait_timeout_while(state, left, |s| !s.over)
++                                .unwrap_or_else(PoisonError::into_inner)
++                                .0
++                        }
++                        None => woken.wait(state).unwrap_or_else(PoisonError::into_inner),
++                    };
++                }
++            })
++            .ok()?;
++        Some(Self(shared))
++    }
++
++    /// A frame is about to be coded.
++    pub(super) fn frame(&self) {
++        let mut state = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
++        let now = Instant::now();
++        let held = state.motion.hold(now).is_some();
++        state.motion.frame(now);
++        if !held && state.motion.hold(now).is_some() {
++            self.0.1.notify_one();
++        }
++    }
++}
++
++impl Drop for Clocks {
++    fn drop(&mut self) {
++        self.0.0.lock().unwrap_or_else(PoisonError::into_inner).over = true;
++        self.0.1.notify_one();
++    }
++}
++
++/// Raise the clocks of `node`'s GPU with a new context, or let go of the one that `held` them.
++fn set(node: &OwnedFd, held: Option<u32>) -> Result<u32, Error> {
++    // The operation, its flags, the context, and its priority; the answer lies over them.
++    let ask = |op: u32, flags: u32, context: u32| {
++        let mut args = [op, flags, context, 0];
++        // SAFETY: the request reads and writes the 16 bytes it is handed.
++        match unsafe {
++            libc::ioctl(
++                node.as_raw_fd(),
++                DRM_IOCTL_AMDGPU_CTX as _,
++                args.as_mut_ptr(),
++            )
++        } {
++            0 => Ok(args[0]),
++            _ => Err(Error::last_os_error()),
++        }
++    };
++    if let Some(context) = held {
++        return ask(CTX_OP_FREE, 0, context);
++    }
++    let context = ask(CTX_OP_ALLOC, 0, 0)?;
++    if let Err(e) = ask(CTX_OP_SET_STABLE_PSTATE, STABLE_PSTATE_PEAK, context) {
++        let _ = ask(CTX_OP_FREE, 0, context);
++        return Err(e);
++    }
++    Ok(context)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::sync::mpsc::{RecvTimeoutError, channel};
++
++    #[test]
++    fn a_caret_is_no_motion_and_a_scroll_is_until_it_has_rested() {
++        let start = Instant::now();
++        let at = |ms| start + Duration::from_millis(ms);
++        let mut motion = Motion::default();
++        for blink in 0..20 {
++            motion.frame(at(blink * 500));
++            assert!(motion.hold(at(blink * 500)).is_none());
++        }
++        for frame in 0..u64::from(RUN) {
++            motion.frame(at(20_000 + frame * 16));
++        }
++        let end = 20_000 + u64::from(RUN - 1) * 16;
++        assert_eq!(motion.hold(at(end)), Some(QUIET));
++        motion.frame(at(end + 600));
++        assert!(motion.hold(at(end + 999)).is_some());
++        assert!(motion.hold(at(end + 1000)).is_none());
++    }
++
++    #[test]
++    fn the_clocks_are_held_once_and_let_go_with_the_encoder() {
++        let (told, tells) = channel();
++        let clocks = Clocks::with(move |held| {
++            told.send(held).unwrap();
++            Ok(7)
++        })
++        .unwrap();
++        let soon = Duration::from_secs(5);
++        clocks.frame();
++        assert_eq!(
++            tells.recv_timeout(Duration::from_millis(50)),
++            Err(RecvTimeoutError::Timeout)
++        );
++        for _ in 0..RUN * 3 {
++            clocks.frame();
++        }
++        assert_eq!(tells.recv_timeout(soon), Ok(None));
++        drop(clocks);
++        assert_eq!(tells.recv_timeout(soon), Ok(Some(7)));
++        assert_eq!(
++            tells.recv_timeout(soon),
++            Err(RecvTimeoutError::Disconnected)
++        );
++    }
++
++    #[test]
++    fn a_busy_gpu_is_asked_again_and_a_refusal_is_final() {
++        let (told, tells) = channel();
++        let mut errors = vec![libc::EACCES, libc::EBUSY];
++        let clocks = Clocks::with(move |held| {
++            told.send(held).unwrap();
++            Err(Error::from_raw_os_error(errors.pop().unwrap()))
++        })
++        .unwrap();
++        let end = Instant::now() + Duration::from_secs(10);
++        let mut asked = 0;
++        loop {
++            clocks.frame();
++            match tells.recv_timeout(Duration::from_millis(10)) {
++                Ok(_) => asked += 1,
++                Err(RecvTimeoutError::Disconnected) => break,
++                Err(RecvTimeoutError::Timeout) => assert!(Instant::now() < end),
++            }
++        }
++        assert_eq!(asked, 2);
++    }
++}
+diff --git a/crates/pixelflux/src/encoders/vaapi/mod.rs b/crates/pixelflux/src/encoders/vaapi/mod.rs
+index 6060a085c..1d5b62eab 100644
+--- a/crates/pixelflux/src/encoders/vaapi/mod.rs
++++ b/crates/pixelflux/src/encoders/vaapi/mod.rs
+@@ -39,6 +39,7 @@
+ //! frame it opens with.
+ 
+ mod av1;
++mod clocks;
+ mod h264;
+ mod h265;
+ #[cfg(test)]
+@@ -276,7 +277,7 @@ fn strip_zero_padding(out: &mut Vec<u8>, from: usize) {
+ pub(crate) struct Device {
+     api: VaApi,
+     display: VADisplay,
+-    _fd: OwnedFd,
++    fd: OwnedFd,
+     vendor: String,
+     /// Whether the device encodes H.264 on AMD's VCE (`amd_vce`).
+     vce: bool,
+@@ -315,11 +316,8 @@ fn skylake_or_broxton(device: u32) -> bool {
+     )
+ }
+ 
+-/// Whether the render node `fd` is an amdgpu device whose video encoder is VCE rather than VCN.
+-/// The kernel reports the video blocks a device carries (`AMDGPU_INFO_HW_IP_COUNT`, the query
+-/// Mesa reads to pick its encoder): a VCE-generation part answers for VCE and refuses the
+-/// query for VCN's encoder. Any other driver is not asked.
+-fn amd_vce(fd: c_int) -> bool {
++/// Whether the render node `fd` is an amdgpu device.
++fn is_amdgpu(fd: c_int) -> bool {
+     #[repr(C)]
+     struct Version {
+         major: c_int,
+@@ -332,20 +330,7 @@ fn amd_vce(fd: c_int) -> bool {
+         desc_len: usize,
+         desc: *mut c_char,
+     }
+-    #[repr(C)]
+-    struct Info {
+-        return_pointer: u64,
+-        return_size: u32,
+-        query: u32,
+-        ip_type: u32,
+-        ip_instance: u32,
+-        reserved: [u32; 2],
+-    }
+     const DRM_IOCTL_VERSION: u64 = 0xc040_6400;
+-    const DRM_IOCTL_AMDGPU_INFO: u64 = 0x4020_6445;
+-    const AMDGPU_INFO_HW_IP_COUNT: u32 = 0x03;
+-    const AMDGPU_HW_IP_VCE: u32 = 4;
+-    const AMDGPU_HW_IP_VCN_ENC: u32 = 7;
+     let mut name = [0u8; 16];
+     let mut version = Version {
+         major: 0,
+@@ -358,9 +343,30 @@ fn amd_vce(fd: c_int) -> bool {
+         desc_len: 0,
+         desc: ptr::null_mut(),
+     };
+-    if unsafe { libc::ioctl(fd, DRM_IOCTL_VERSION as _, &mut version as *mut Version) } != 0
+-        || name[..version.name_len.min(name.len())] != *b"amdgpu"
+-    {
++    let answered =
++        unsafe { libc::ioctl(fd, DRM_IOCTL_VERSION as _, &mut version as *mut Version) } == 0;
++    answered && name[..version.name_len.min(name.len())] == *b"amdgpu"
++}
++
++/// Whether the render node `fd` is an amdgpu device whose video encoder is VCE rather than VCN.
++/// The kernel reports the video blocks a device carries (`AMDGPU_INFO_HW_IP_COUNT`, the query
++/// Mesa reads to pick its encoder): a VCE-generation part answers for VCE and refuses the
++/// query for VCN's encoder. Any other driver is not asked.
++fn amd_vce(fd: c_int) -> bool {
++    #[repr(C)]
++    struct Info {
++        return_pointer: u64,
++        return_size: u32,
++        query: u32,
++        ip_type: u32,
++        ip_instance: u32,
++        reserved: [u32; 2],
++    }
++    const DRM_IOCTL_AMDGPU_INFO: u64 = 0x4020_6445;
++    const AMDGPU_INFO_HW_IP_COUNT: u32 = 0x03;
++    const AMDGPU_HW_IP_VCE: u32 = 4;
++    const AMDGPU_HW_IP_VCN_ENC: u32 = 7;
++    if !is_amdgpu(fd) {
+         return false;
+     }
+     let engines = |ip_type: u32| {
+@@ -448,7 +454,7 @@ impl Device {
+         Ok(Self {
+             api: *api,
+             display,
+-            _fd: fd,
++            fd,
+             vendor,
+             vce,
+             whole_picture_vdenc,
+@@ -1135,6 +1141,8 @@ pub struct VaapiEncoder {
+     codec: Codec,
+     input: Input,
+     device: Arc<Device>,
++    /// Holds the GPU's clocks up while the picture moves, where that is asked for.
++    clocks: Option<clocks::Clocks>,
+     config: VAConfigID,
+     context: VAContextID,
+     vpp_config: VAConfigID,
+@@ -1466,6 +1474,11 @@ impl VaapiEncoder {
+             codec,
+             input,
+             device: Arc::clone(device),
++            clocks: if clocks::wanted() && is_amdgpu(device.fd.as_raw_fd()) {
++                device.fd.try_clone().ok().and_then(clocks::Clocks::start)
++            } else {
++                None
++            },
+             config,
+             context: VA_INVALID_ID,
+             vpp_config: VA_INVALID_ID,
+@@ -2750,6 +2763,9 @@ impl VaapiEncoder {
+         crf: u32,
+         force_idr: bool,
+     ) -> Result<Vec<u8>, String> {
++        if let Some(clocks) = &self.clocks {
++            clocks.frame();
++        }
+         if !self.rate.cbr {
+             self.qp = self
+                 .codec
+-- 
+2.53.0
+
