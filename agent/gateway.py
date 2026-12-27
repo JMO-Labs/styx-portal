@@ -23,6 +23,7 @@ from pathlib import Path
 import aiohttp
 import favicon
 import liveness
+import pack
 import refit
 from codecpref import inject_codecpref
 from gamemode import GameMode
@@ -599,7 +600,9 @@ def create_app(user: str, password: str,
         html = inject_cursor_hide(html, bool(seat_dir))
         html = inject_touch_scroll(html)
         html = refit.inject_reload(html, bool(seat_dir))
-        return web.Response(text=html, content_type="text/html")
+        resp = web.Response(text=html, content_type="text/html")
+        resp.enable_compression()
+        return resp
 
     async def styx_favicon(_request):
         icon = favicon.read(Path(icon_dir)) if icon_dir else None
@@ -639,6 +642,14 @@ def create_app(user: str, password: str,
                            if k.lower() not in HOP)
                 if "Location" in out:
                     out["Location"] = _relative_location(request, out["Location"])
+                if r.status == 200 and request.path.startswith("/assets/"):
+                    # Named by their content, so a copy never goes stale.
+                    out["Cache-Control"] = "private, max-age=31536000, immutable"
+                if request.path.endswith(pack.SUFFIXES):
+                    out["Vary"] = "Accept-Encoding"
+                if pack.wanted(request, r.status, r.headers):
+                    return web.Response(body=await pack.pack(request.path, await r.read(), out),
+                                        headers=out)
                 resp = web.StreamResponse(status=r.status, headers=out)
                 await resp.prepare(request)
                 async for chunk in r.content.iter_chunked(64 * 1024):
