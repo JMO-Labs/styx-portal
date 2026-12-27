@@ -1,0 +1,63 @@
+From bdc5158b12e6de49242cb248e47027305c300457 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 17:46:42 -0500
+Subject: [PATCH 21/21] fix(server): Offer no WebTransport where no page can
+ reach it
+
+---
+ crates/selkies/src/server/stack.rs | 4 ++--
+ crates/selkies/src/wt/mod.rs       | 5 +++--
+ crates/selkies/src/wt/tests.rs     | 8 ++++++++
+ 3 files changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/crates/selkies/src/server/stack.rs b/crates/selkies/src/server/stack.rs
+index e5e217866..34258bedc 100644
+--- a/crates/selkies/src/server/stack.rs
++++ b/crates/selkies/src/server/stack.rs
+@@ -118,8 +118,8 @@ pub struct WsStreaming {
+ 
+ #[async_trait]
+ impl StreamingService for WsStreaming {
+-    /// WebTransport takes the addresses of a TCP listener, and a server on a Unix socket alone has
+-    /// none.
++    /// WebTransport takes the addresses of a TCP listener, and a server on a Unix socket or the
++    /// loopback alone has none that a page can reach.
+     fn offers(&self, mode: &str) -> bool {
+         mode != "webtransport" || self.webtransport.has_addrs()
+     }
+diff --git a/crates/selkies/src/wt/mod.rs b/crates/selkies/src/wt/mod.rs
+index cc9c5d48a..41616beb8 100644
+--- a/crates/selkies/src/wt/mod.rs
++++ b/crates/selkies/src/wt/mod.rs
+@@ -243,9 +243,10 @@ impl WebTransport {
+         *self.addrs.lock() = addrs;
+     }
+ 
+-    /// Whether there is an address to serve on.
++    /// Whether there is an address a page can reach. Behind a proxy that takes the pages' TCP the
++    /// listener is on the loopback, where no page's UDP arrives.
+     pub fn has_addrs(&self) -> bool {
+-        !self.addrs.lock().is_empty()
++        self.addrs.lock().iter().any(|a| !a.ip().is_loopback())
+     }
+ 
+     /// Bind UDP on those addresses and take sessions there until [`WebTransport::stop`]. A port
+diff --git a/crates/selkies/src/wt/tests.rs b/crates/selkies/src/wt/tests.rs
+index 2e44882b1..acebaab1b 100644
+--- a/crates/selkies/src/wt/tests.rs
++++ b/crates/selkies/src/wt/tests.rs
+@@ -506,6 +506,14 @@ async fn the_port_is_open_in_its_mode_alone() {
+     served.wt.beside(Vec::new());
+     assert!(!served.wt.has_addrs());
+     assert!(matches!(served.wt.open().await, Err(ServeError::Nowhere)));
++    for (addr, reachable) in [
++        ("127.0.0.1:8080", false),
++        ("[::1]:8080", false),
++        ("192.0.2.1:8080", true),
++    ] {
++        served.wt.beside(vec![addr.parse().unwrap()]);
++        assert_eq!(served.wt.has_addrs(), reachable, "{addr}");
++    }
+ }
+ 
+ /// Audio comes in datagrams, and bulk messages in shards of their own, numbered; a page is told

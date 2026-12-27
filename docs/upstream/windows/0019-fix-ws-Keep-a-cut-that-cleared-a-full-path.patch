@@ -1,0 +1,72 @@
+From b6b9397be0e4be7cd9a89d45aa5f80cf51a82a53 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 17:44:04 -0500
+Subject: [PATCH 19/21] fix(ws): Keep a cut that cleared a full path
+
+---
+ crates/selkies/src/ws/link.rs | 31 +++++++++++++++++++++++++++++--
+ 1 file changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/crates/selkies/src/ws/link.rs b/crates/selkies/src/ws/link.rs
+index 4336ae01c..57ffe0c95 100644
+--- a/crates/selkies/src/ws/link.rs
++++ b/crates/selkies/src/ws/link.rs
+@@ -1138,8 +1138,11 @@ impl DisplayLink {
+             // back count for a queue, or their round trips for one that builds, on a path whose
+             // least is at its floor. The next acks tell: the newest round trip is the path's own
+             // again, where a narrow path's stands. What was counted up to here is none of the next
+-            // queue, and a cut that follows soon stands.
+-            if let Some(cut) = held_cut.filter(|_| newest_ms <= allowed_ms) {
++            // queue, and a cut that follows soon stands. So does one after which less came
++            // through: a path that was full, and the cut is what cleared it.
++            if let Some(cut) =
++                held_cut.filter(|cut| newest_ms <= allowed_ms && delivered >= cut.delivered_bps)
++            {
+                 self.link_steer = Some(cut.steer);
+                 self.link_kbps = Some(cut.kbps);
+                 self.peak_settled = cut.peak_settled;
+@@ -1248,6 +1251,7 @@ impl DisplayLink {
+             steer: steer.clone(),
+             kbps: current,
+             peak_settled: self.peak_settled,
++            delivered_bps: measured_bps.unwrap_or(0.0),
+         });
+         // What a held segment lets go at once is no rate to climb to: the tick that takes a cut
+         // back does no more.
+@@ -1392,6 +1396,8 @@ struct HeldCut {
+     steer: CongestionSteer,
+     kbps: f64,
+     peak_settled: bool,
++    /// What came through over the window of the cut, in bits a second.
++    delivered_bps: f64,
+ }
+ 
+ /// What one steer tick tells the path probe.
+@@ -3341,6 +3347,27 @@ mod tests {
+         assert_eq!(s.current(), cut, "{:?}", s.rates());
+     }
+ 
++    #[test]
++    fn the_cut_of_a_target_far_past_a_full_path_is_not_taken_back() {
++        // A target of 10000 on a path of 3000: what comes through is little of the target, as a
++        // quiet stream's is. They rise behind it, and are at the floor once the cut is in.
++        let mut s = Steer::new();
++        s.target = 10_000.0;
++        s.state.link_kbps = Some(10_000.0);
++        let t = s.run(&|_| 20.0, 0.0, 10.0, plan(3000.0, 3000.0, 1));
++        s.state.link_kbps = Some(10_000.0);
++        let t = s.run(
++            &|at| 20.0 + 300.0 * (at - t),
++            t,
++            0.5,
++            plan(10_000.0, 3000.0, 1),
++        );
++        let cut = s.current();
++        assert!(cut < 3000.0, "{:?}", s.rates());
++        s.run(&|_| 20.0, t, 0.5, plan(cut, cut, 1));
++        assert!(s.current() < 4000.0, "{:?}", s.rates());
++    }
++
+     #[test]
+     fn a_path_the_writer_paces_delivers_the_steer_no_more_than_its_gauge_reads() {
+         // The same standing stream, on a path that has just narrowed to half: the frames
