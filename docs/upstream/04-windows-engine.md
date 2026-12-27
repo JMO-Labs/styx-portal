@@ -18,6 +18,7 @@
 | `0020` first picture | One log line per capture says how long its first picture took. | Maybe. |
 | `0021` slow start | The path to a page is opened by what the page has counted, so a 200 kbit/s link is not handed 40 s of video before the first ack. | Yes. |
 | `0022` kept decoder | Settings that change nothing no longer close the page's decoder, which froze the picture until the next key frame. | Yes. |
+| `0023` gamepad blue screen | The ViGEmBus driver is not asked to wait for a new controller: one that goes during that wait takes Windows down with a blue screen. | Yes. |
 
 Upstream has taken our kept capture size (957), shut clipboard (958), composited cursor (980), black first picture (981) and dead WebRTC path (988), so they are patches no more. The base holds the fixes of the 2.3.2 security release (GHSA-jw9g-cp92-g9m6).
 
