@@ -1,0 +1,282 @@
+From fd305ba1715b91e40611244a5f8b7f28e4359431 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 20:33:00 -0500
+Subject: [PATCH 2/2] fix(clipboard): Carry a portal-captured Mutter's
+ clipboard where no X server does
+
+---
+ crates/pixelflux/src/wayland/host.rs       | 19 +++++++++----
+ crates/pixelflux/src/wayland/mutterclip.rs | 25 +++++++++++++----
+ crates/pixelflux/src/wayland/portal.rs     | 32 ++++++++++++++++++++++
+ crates/selkies/src/input/handler.rs        | 28 +++++++++++++++++--
+ crates/selkies/src/input/tests.rs          | 24 ++++++++++++++++
+ 5 files changed, 113 insertions(+), 15 deletions(-)
+
+diff --git a/crates/pixelflux/src/wayland/host.rs b/crates/pixelflux/src/wayland/host.rs
+index 891bf61ed..88b164984 100644
+--- a/crates/pixelflux/src/wayland/host.rs
++++ b/crates/pixelflux/src/wayland/host.rs
+@@ -1361,9 +1361,12 @@ impl HostSession {
+                 .and_then(|()| portal::mutter_session_offered())
+                 .map_err(|why| format!("host compositor has no wl_output ({why})"))?;
+         }
+-        let clipboard = offers
+-            .carries_clipboard
+-            .then(Arc::<mutterclip::Hub>::default);
++        let carries_clipboard = if !direct_only && !native_capture && sizes_host_monitor() {
++            portal::mutter_session_offered().is_ok_and(|o| o.carries_clipboard)
++        } else {
++            offers.carries_clipboard
++        };
++        let clipboard = carries_clipboard.then(Arc::<mutterclip::Hub>::default);
+         let portal_devices = if state.vk_mgr.is_none() {
+             portal::DEVICE_KEYBOARD
+         } else {
+@@ -1377,7 +1380,11 @@ impl HostSession {
+             None
+         } else if !native_capture || portal_devices != 0 {
+             match PortalSession::probe() {
+-                Ok(()) => Some(PortalCtl::spawn(!native_capture, portal_devices)),
++                Ok(()) => Some(PortalCtl::spawn(
++                    !native_capture,
++                    portal_devices,
++                    clipboard.clone(),
++                )),
+                 Err(_) if native_capture => None,
+                 Err(why) => {
+                     return Err(format!(
+@@ -2987,8 +2994,8 @@ pub(crate) struct PortalCtl {
+ }
+ 
+ impl PortalCtl {
+-    fn spawn(capture: bool, devices: u32) -> Arc<Self> {
+-        Self::spawn_with(capture, devices, false, false, None)
++    fn spawn(capture: bool, devices: u32, clipboard: Option<Arc<mutterclip::Hub>>) -> Arc<Self> {
++        Self::spawn_with(capture, devices, false, false, clipboard)
+     }
+ 
+     /// A controller for a grown display: its session opens on the display's first Start and
+diff --git a/crates/pixelflux/src/wayland/mutterclip.rs b/crates/pixelflux/src/wayland/mutterclip.rs
+index b38ec0e1f..0d0f20c59 100644
+--- a/crates/pixelflux/src/wayland/mutterclip.rs
++++ b/crates/pixelflux/src/wayland/mutterclip.rs
+@@ -8,6 +8,10 @@
+ //! drives its input (`PortalSession::open_mutter`): such a Mutter offers its clients no
+ //! data-control protocol, so `dcclient` finds nothing on its socket.
+ //!
++//! A Mutter whose picture comes through a portal carries its clipboard the same way where its
++//! owner leaves it to this side (`PIXELFLUX_SIZE_HOST_MONITOR`): on a remote-desktop session of
++//! its own, with no device and no screen, open while the portal's is.
++//!
+ //! A [`Hub`] belongs to the host session whose Mutter offers the clipboard methods
+ //! (`portal::MutterOffers::carries_clipboard`), and outlives the remote-desktop sessions, which
+ //! open and close with the pages: what this side offers, what the desktop holds, the watch, and a
+@@ -52,7 +56,7 @@ use zbus::{Message, OwnedVariant, Proxy, Variant};
+ 
+ use crate::sink::SelectionWatch;
+ use crate::wayland::frontend::CLIPBOARD_SECRET_HINTS;
+-use crate::wayland::portal::PortalSession;
++use crate::wayland::portal::{self, PortalSession};
+ use crate::wayland::wlclient::{IO_TIMEOUT, READ_CAP_MAX, read_fd_within, write_fd_all};
+ 
+ /// One flavor of a selection: its mime and its bytes.
+@@ -249,10 +253,14 @@ impl Hub {
+         self.state.lock().unwrap_or_else(|e| e.into_inner())
+     }
+ 
+-    /// Have `session` carry the clipboard, where it is Mutter's own remote-desktop session. The
++    /// Have `session` carry the clipboard: Mutter's own remote-desktop session itself, and beside
++    /// a portal's one opened for the clipboard alone ([`portal::mutter_clipboard_session`]). The
+     /// worker does all that waits on Mutter, so this returns at once.
+     pub(crate) fn attach(self: &Arc<Self>, session: &PortalSession) -> Option<ClipboardLink> {
+-        let remote = session.mutter_remote()?;
++        let remote = session.mutter_remote();
++        if remote.is_none() && session.is_direct() {
++            return None;
++        }
+         let (hub, link) = (self.clone(), Arc::new(Link::default()));
+         hub.link(&link);
+         let held = ClipboardLink {
+@@ -261,9 +269,14 @@ impl Hub {
+         };
+         std::thread::Builder::new()
+             .name("pf-mutter-clip".into())
+-            .spawn(move || match MutterBus::new(remote) {
+-                Ok(bus) => carry(&hub, &link, bus),
+-                Err(e) => hub.refuse(&link, e),
++            .spawn(move || {
++                match remote
++                    .map_or_else(portal::mutter_clipboard_session, Ok)
++                    .and_then(MutterBus::new)
++                {
++                    Ok(bus) => carry(&hub, &link, bus),
++                    Err(e) => hub.refuse(&link, e),
++                }
+             })
+             .ok()?;
+         Some(held)
+diff --git a/crates/pixelflux/src/wayland/portal.rs b/crates/pixelflux/src/wayland/portal.rs
+index a067ac98d..6adb831d0 100644
+--- a/crates/pixelflux/src/wayland/portal.rs
++++ b/crates/pixelflux/src/wayland/portal.rs
+@@ -199,6 +199,33 @@ pub fn mutter_session_offered() -> Result<MutterOffers, String> {
+     })
+ }
+ 
++/// A remote-desktop session of Mutter's own that carries the clipboard and nothing else, started,
++/// as Mutter enables no clipboard before that. It ends with its connection, which the proxy holds.
++pub(crate) fn mutter_clipboard_session() -> Result<Proxy<'static>, String> {
++    zbus::block_on(async {
++        let conn = zbus::connection::Builder::session()
++            .method_timeout(crate::wayland::wlclient::IO_TIMEOUT)
++            .build()
++            .await
++            .map_err(|e| format!("session bus: {e}"))?;
++        let rd = Proxy::new(&conn, MUTTER_RD, MUTTER_RD_PATH, MUTTER_RD)
++            .await
++            .map_err(|e| e.to_string())?;
++        let path: OwnedObjectPath = rd
++            .call("CreateSession", &())
++            .await
++            .map_err(|e| format!("Mutter RemoteDesktop.CreateSession: {e}"))?;
++        let session = Proxy::new(&conn, MUTTER_RD, path, MUTTER_RD_SESSION)
++            .await
++            .map_err(|e| e.to_string())?;
++        session
++            .call::<_, _, ()>("Start", &())
++            .await
++            .map_err(|e| format!("Mutter Start: {e}"))?;
++        Ok(session)
++    })
++}
++
+ /// The introspection data of `path` on `dest`.
+ async fn introspect(conn: &Connection, dest: &str, path: &str) -> Result<String, String> {
+     let proxy = Proxy::new(conn, dest, path, "org.freedesktop.DBus.Introspectable")
+@@ -1182,6 +1209,11 @@ impl PortalSession {
+         self.direct.as_ref()?.remote.clone()
+     }
+ 
++    /// Whether this is Mutter's own session rather than a portal's.
++    pub(crate) fn is_direct(&self) -> bool {
++        self.direct.is_some()
++    }
++
+     /// Whether Mutter has ended a direct session, as its "stop" button in GNOME's top bar does:
+     /// the stream then only pauses, so nothing else says so. Never true of a portal session.
+     pub fn ended(&self) -> bool {
+diff --git a/crates/selkies/src/input/handler.rs b/crates/selkies/src/input/handler.rs
+index 0524b6051..5e1f8be55 100644
+--- a/crates/selkies/src/input/handler.rs
++++ b/crates/selkies/src/input/handler.rs
+@@ -84,6 +84,8 @@ pub struct InputConfig {
+     pub is_wayland: bool,
+     /// Whether the session captures an external compositor (`wayland_host_display`).
+     pub host_capture: bool,
++    /// The captured host's socket, as `wayland_host_display` names it.
++    pub host_display: Option<String>,
+     /// Whether a pen has a tablet to reach: the capture compositor's own, or, where it captures
+     /// a host session (`Settings::wayland_host_display`), a uinput tablet `/dev/uinput` serves.
+     pub pen_tablet: bool,
+@@ -130,6 +132,7 @@ impl Default for InputConfig {
+         Self {
+             is_wayland: false,
+             host_capture: false,
++            host_display: None,
+             pen_tablet: true,
+             interposer_dir: None,
+             x_display: None,
+@@ -159,6 +162,8 @@ impl InputConfig {
+         Self {
+             is_wayland: s.wayland().on,
+             host_capture: !s.wayland_host_display().trim().is_empty(),
++            host_display: Some(s.wayland_host_display().trim().to_string())
++                .filter(|d| !d.is_empty()),
+             #[cfg(target_os = "linux")]
+             pen_tablet: s.wayland_host_display().trim().is_empty()
+                 || pixelflux::uinput::available(),
+@@ -2872,6 +2877,19 @@ impl AppCompositor for Dispatcher {
+     }
+ }
+ 
++impl Dispatcher {
++    /// The captured host where nothing else leads to its clipboard: its socket lies outside this
++    /// process's runtime directory, so it was not detected as the app compositor, none is
++    /// configured, and no X server is named to go through.
++    fn unlisted_host(&self) -> Option<&str> {
++        let host = self.cfg.host_display.as_deref()?;
++        (self.cfg.app_wayland_display.trim().is_empty()
++            && !Dispatcher::has_separate_app_compositor(self)
++            && Session::x11_display(self).is_none())
++        .then_some(host)
++    }
++}
++
+ impl Session for Dispatcher {
+     /// Another machine's clipboard is reached as a compositor's is: through its capture.
+     fn is_wayland(&self) -> bool {
+@@ -2894,11 +2912,14 @@ impl Session for Dispatcher {
+     }
+ 
+     fn app_display(&self) -> String {
+-        self.app_wayland_display()
++        match self.unlisted_host() {
++            Some(host) => host.to_string(),
++            None => self.app_wayland_display(),
++        }
+     }
+ 
+     fn has_separate_app_compositor(&self) -> bool {
+-        Dispatcher::has_separate_app_compositor(self)
++        Dispatcher::has_separate_app_compositor(self) || self.unlisted_host().is_some()
+     }
+ 
+     fn invalidate_app_display_if_dead(&self, display: &str) -> bool {
+@@ -2917,7 +2938,8 @@ impl Session for Dispatcher {
+         // An explicitly configured socket cannot auto-detect to anything else: tear down any
+         // dead watch so the clipboard monitor retries arming it, without repeatedly dropping and
+         // re-adopting the same configured display.
+-        if !self.cfg.app_wayland_display.trim().is_empty() {
++        if !self.cfg.app_wayland_display.trim().is_empty() || self.unlisted_host() == Some(display)
++        {
+             if let Some(seat) = &self.seat {
+                 seat.clipboard_unwatch_app(display.to_string());
+             }
+diff --git a/crates/selkies/src/input/tests.rs b/crates/selkies/src/input/tests.rs
+index 0939f8309..501c8cc3d 100644
+--- a/crates/selkies/src/input/tests.rs
++++ b/crates/selkies/src/input/tests.rs
+@@ -3300,6 +3300,30 @@ fn which_socket_input_and_clipboard_are_aimed_at() {
+     );
+ }
+ 
++/// A captured host whose socket is not in the runtime directory is still where the clipboard is;
++/// input keeps to the capture. One the user ruled out stays out.
++#[tokio::test]
++async fn a_captured_host_outside_the_runtime_directory_keeps_its_clipboard() {
++    use crate::clipboard::Session;
++    for (app, named) in [("", true), ("none", false)] {
++        let seat = Arc::new(FakeSeat::new(&keymap_text("us")));
++        let cfg = InputConfig {
++            is_wayland: true,
++            host_capture: true,
++            host_display: Some("/elsewhere/wayland-70".into()),
++            wayland_socket: Some("wayland-1".into()),
++            app_wayland_display: app.into(),
++            ..Default::default()
++        };
++        let (h, _rec) = dispatcher(cfg, Some(seat as Arc<dyn WaylandSeat>));
++        if std::env::var_os("DISPLAY").is_none() {
++            assert_eq!(Session::app_display(&*h) == "/elsewhere/wayland-70", named);
++            assert_eq!(Session::has_separate_app_compositor(&*h), named);
++        }
++        assert!(!h.state.lock().app_wl_is_separate);
++    }
++}
++
+ #[tokio::test]
+ async fn a_session_without_a_nested_compositor_leaves_the_users_desktop_alone() {
+     let (runtime, _listeners) = live_sockets(&["wayland-1", "wayland-0"]);
+-- 
+2.53.0
+
