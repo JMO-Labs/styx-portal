@@ -1,0 +1,214 @@
+From ae2cb41915f941caeb13c15dd7c5f8bffff50314 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sun, 27 Dec 2026 14:52:47 -0500
+Subject: [PATCH] feat(web): Ask for the dashboard once the stream shows
+
+The dashboard's scripts weigh twice what the core does and shared the link with
+it, and then with the first picture, so on a slow link the stream waited for
+nearly all of them. The built page now asks for them once the core says the
+stream shows, once it failed, or five seconds after it came without a picture.
+
+First picture on a first visit, 200 ms round trip, three runs each: 29.0 s to
+12.4 s at 200 kbit/s, 3.9 s to 2.3 s at 2 Mbit/s, 1.30 s to 1.21 s at 50 Mbit/s.
+The dashboard comes 7.1 s, 0.7 s and 0.3 s later.
+---
+ tests/e2e/page_reload.spec.ts            |  2 +-
+ web/selkies-dashboard/tsconfig.node.json |  1 +
+ web/selkies-dashboard/vite.config.ts     |  3 +-
+ web/selkies-web-core/lib/core-first.ts   | 77 ++++++++++++++++++++++++
+ web/selkies-web-core/lib/page-reload.ts  |  5 +-
+ web/selkies-web-core/selkies-wr-core.ts  |  2 +
+ web/selkies-web-core/selkies-ws-core.ts  |  4 +-
+ 7 files changed, 89 insertions(+), 5 deletions(-)
+ create mode 100644 web/selkies-web-core/lib/core-first.ts
+
+diff --git a/tests/e2e/page_reload.spec.ts b/tests/e2e/page_reload.spec.ts
+index f8ac0dd2d..09a2d9446 100644
+--- a/tests/e2e/page_reload.spec.ts
++++ b/tests/e2e/page_reload.spec.ts
+@@ -62,7 +62,7 @@ function pagesOf(dist: string): string[] {
+ /** The module scripts and stylesheets the served page names, by file name. */
+ async function filesOf(url: string): Promise<string[]> {
+     const html = await (await fetch(url)).text();
+-    return [...html.matchAll(/<(?:script type="module"|link rel="stylesheet")[^>]* (?:src|href)="[^"]*?([^/"]+)"/g)].map((m) => m[1]);
++    return [...html.matchAll(/<(?:script type="(?:module|after-core)"|link rel="stylesheet")[^>]* (?:src|href)="[^"]*?([^/"]+)"/g)].map((m) => m[1]);
+ }
+ 
+ /** The stylesheets the page names and has no rules of: Chromium keeps a sheet for a file that failed, and refuses its rules. */
+diff --git a/web/selkies-dashboard/tsconfig.node.json b/web/selkies-dashboard/tsconfig.node.json
+index c488e6478..ac8922c8f 100644
+--- a/web/selkies-dashboard/tsconfig.node.json
++++ b/web/selkies-dashboard/tsconfig.node.json
+@@ -26,6 +26,7 @@
+     "../selkies-web-core/vite.config.ts",
+     "../eslint.config.mts",
+     "../../eslint.config.mts",
++    "../selkies-web-core/lib/core-first.ts",
+     "../selkies-web-core/lib/gamepad.ts",
+     "../selkies-web-core/lib/narrow.ts",
+     "../selkies-web-core/lib/page-reload.ts",
+diff --git a/web/selkies-dashboard/vite.config.ts b/web/selkies-dashboard/vite.config.ts
+index f4531e08c..69269c6b6 100644
+--- a/web/selkies-dashboard/vite.config.ts
++++ b/web/selkies-dashboard/vite.config.ts
+@@ -11,6 +11,7 @@ import tailwindcss from "@tailwindcss/vite"
+ import react from "@vitejs/plugin-react"
+ import { minify } from "html-minifier-next"
+ import { defineConfig, loadEnv, type ConfigEnv, type Plugin } from "vite"
++import { coreFirst } from "../selkies-web-core/lib/core-first.ts"
+ import { pageReload } from "../selkies-web-core/lib/page-reload.ts"
+ 
+ // The build's statistics go to Codecov's bundle analysis where CI hands it the
+@@ -72,7 +73,7 @@ export default ({ mode }: ConfigEnv) => {
+   return defineConfig({
+     // Relative asset URLs so the dist works when served under a subfolder prefix.
+     base: '',
+-    plugins: [monitorsPage(), react(), tailwindcss(), pageReload(), minifyHtml(), ...bundleAnalysis("selkies-dashboard")],
++    plugins: [monitorsPage(), react(), tailwindcss(), pageReload(), coreFirst(), minifyHtml(), ...bundleAnalysis("selkies-dashboard")],
+     resolve: {
+       alias: {
+         "@": path.resolve(import.meta.dirname, "./src"),
+diff --git a/web/selkies-web-core/lib/core-first.ts b/web/selkies-web-core/lib/core-first.ts
+new file mode 100644
+index 000000000..13d19d5a9
+--- /dev/null
++++ b/web/selkies-web-core/lib/core-first.ts
+@@ -0,0 +1,77 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++/**
++ * The order a page asks for its scripts in: the streaming core, then, once the
++ * stream shows, the rest.
++ *
++ * The dashboard's scripts weigh twice what the core does. Asked for together
++ * they share the link, and on a slow one the stream starts only once nearly
++ * all of them have come. Asked for with the core in, they share it with the
++ * first picture, which is the largest the stream sends. `fetchpriority` does
++ * not order them: a browser has several requests under way at once whatever it
++ * says, and the server answers them all. So a built page names the dashboard's
++ * scripts, and the preloads of what they import, under a type no browser
++ * fetches, and `loadAfterPicture` turns them into what they were.
++ * @module
++ */
++import type { Plugin } from 'vite';
++
++/**
++ * Asks for the scripts held back once the core says the stream shows
++ * (`selkiesStreamShown` on the window).
++ *
++ * A core that failed says nothing, and the dashboard is asked for at once. So
++ * it is five seconds after a core that came: a host may have no picture to
++ * send, and the dashboard is where the user finds out why.
++ *
++ * `reloadOnLostFile` (`page-reload.ts`) counts the scripts held back among the
++ * files yet to come, so it watches the new ones as it does the others.
++ *
++ * The pages carry this function's source, so it uses nothing outside itself.
++ */
++function loadAfterPicture(): void {
++    const ask = (): void => {
++        for (const held of document.querySelectorAll<HTMLLinkElement>('link[rel=after-core]')) held.rel = 'modulepreload';
++        for (const held of document.querySelectorAll<HTMLScriptElement>('script[type=after-core]')) {
++            const script = document.createElement('script');
++            script.type = 'module';
++            script.crossOrigin = held.crossOrigin;
++            script.src = held.src;
++            held.replaceWith(script);
++        }
++    };
++    const settled = ({ type, target }: Event): void => {
++        if (!(target instanceof HTMLScriptElement) || !target.matches('[src$="selkies-core.js"]')) return;
++        if (type === 'error') ask();
++        else setTimeout(ask, 5000);
++    };
++    for (const type of ['load', 'error']) document.addEventListener(type, settled, true);
++    window.addEventListener('selkiesStreamShown', ask, { once: true });
++}
++
++/**
++ * The Vite plugin the dashboard's build names, after `pageReload`: it holds
++ * back the bundled scripts of each page that carries the core.
++ * @returns The plugin.
++ */
++export function coreFirst(): Plugin {
++    return {
++        name: 'selkies-core-first',
++        apply: 'build',
++        transformIndexHtml: {
++            order: 'post',
++            handler: (html) => {
++                if (!html.includes('src="selkies-core.js"')) return html;
++                const held = html
++                    .replaceAll('<script type="module" crossorigin src="./assets/', '<script type="after-core" crossorigin src="./assets/')
++                    .replaceAll('<link rel="modulepreload" crossorigin href="./assets/', '<link rel="after-core" crossorigin href="./assets/');
++                if (held === html) throw new Error('the page names no bundled script to hold back');
++                return held.replace('<head>', () => `<head><script>(${loadAfterPicture.toString()})()</script>`);
++            },
++        },
++    };
++}
+diff --git a/web/selkies-web-core/lib/page-reload.ts b/web/selkies-web-core/lib/page-reload.ts
+index 836c0ef71..926fdb521 100644
+--- a/web/selkies-web-core/lib/page-reload.ts
++++ b/web/selkies-web-core/lib/page-reload.ts
+@@ -21,7 +21,8 @@ import type { Plugin } from 'vite';
+ /**
+  * Loads the page again when a module script or a stylesheet of its own failed.
+  *
+- * It acts once every one of them has come or failed, when the browser's cache
++ * It acts once every one of them has come or failed, those `coreFirst` holds
++ * back (`core-first.ts`) among them, when the browser's cache
+  * holds the others, so the next load asks for little more than the lost one.
+  * The window's `load` may be long after that: the core streams before the
+  * dashboard has come, and Chromium holds `load` back for a `<video>` without a
+@@ -44,7 +45,7 @@ import type { Plugin } from 'vite';
+  */
+ function reloadOnLostFile(): void {
+     const MAX_RELOADS = 3;
+-    const FILES = 'script[type=module][src], link[rel=stylesheet]';
++    const FILES = 'script[type=module][src], script[type=after-core], link[rel=stylesheet]';
+     const state: unknown = history.state;
+     const reloads = typeof state === 'object' && state !== null && 'selkiesReloads' in state ? Number(state.selkiesReloads) : 0;
+     const count = (n: number): void => { history.replaceState(Object.assign({}, history.state, { selkiesReloads: n }), ''); };
+diff --git a/web/selkies-web-core/selkies-wr-core.ts b/web/selkies-web-core/selkies-wr-core.ts
+index 3ba831757..dee0b5531 100644
+--- a/web/selkies-web-core/selkies-wr-core.ts
++++ b/web/selkies-web-core/selkies-wr-core.ts
+@@ -3563,7 +3563,9 @@ export default function webrtc(): {initialize: () => void, cleanup: () => void}
+ 			if (/Firefox/.test(navigator.userAgent)) videoElement.disablePictureInPicture = true;
+ 			// WebKit can refuse the track's play() and start the video by itself
+ 			// moments later; the button its refusal showed then has nothing to start.
++			// The page asks for the dashboard on the event (lib/core-first.ts).
+ 			videoElement.addEventListener('playing', (): void => {
++				window.dispatchEvent(new Event('selkiesStreamShown'));
+ 				if (!showStart || videoElement!.paused) return;
+ 				showStart = false;
+ 				hidePlayButton();
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index fc610d169..ab24b5444 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -5972,13 +5972,15 @@ function resumeCarriedPipelines(serverSettings: Record<string, ServerSettingEntr
+  * Marks the stream as started and hides the status bar and start button. A
+  * stream this browser cannot decode starts too, by the frames it receives: its
+  * notice stands until `endCodecRefusal`, as does that of a machine whose last
+- * picture this is until `followMachineTrouble`.
++ * picture this is until `followMachineTrouble`. The page asks for the dashboard
++ * on `selkiesStreamShown` (`lib/core-first.ts`).
+  */
+ const startStream = (): void => {
+   if (streamStarted || (reconnectingInPlace && !modeSinceOpen)) return;
+   streamStarted = true;
+   endReconnectInPlace();
+   hideStreamOverlay(codecRefusalUnanswerable || machineTrouble !== null);
++  window.dispatchEvent(new Event('selkiesStreamShown'));
+   console.log("Stream started (UI elements hidden).");
+ };
+ 
+-- 
+2.53.0
+
