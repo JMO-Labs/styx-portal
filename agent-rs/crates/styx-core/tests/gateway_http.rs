@@ -79,6 +79,26 @@ async fn index_injects_refit_always() {
 }
 
 #[tokio::test]
+async fn index_is_packed_for_a_browser_that_takes_it() {
+    use std::io::Read;
+    let (_e, g) = gw().await;
+    let plain = get(&g, "/").send().await.unwrap();
+    assert!(plain.headers().get("content-encoding").is_none());
+    assert_eq!(plain.headers()["vary"], "Accept-Encoding");
+    let plain = plain.text().await.unwrap();
+    let r = get(&g, "/").header("accept-encoding", "gzip, br");
+    let r = r.send().await.unwrap();
+    assert_eq!(r.headers()["content-encoding"], "gzip");
+    let packed = r.bytes().await.unwrap();
+    assert!(packed.len() * 2 < plain.len());
+    let mut back = String::new();
+    flate2::read::GzDecoder::new(&packed[..])
+        .read_to_string(&mut back)
+        .unwrap();
+    assert_eq!(back, plain);
+}
+
+#[tokio::test]
 async fn index_title_escaped() {
     let e = fake_engine().await;
     let g = start_gw(e.addr.port(), None, |c| c.hostname = "h<x".into()).await;

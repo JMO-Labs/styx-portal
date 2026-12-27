@@ -1,0 +1,31 @@
+From 8a7d8ee4fd52a6eb05a0365a8737cbb92f8597e6 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sun, 27 Dec 2026 14:52:47 -0500
+Subject: [PATCH 24/25] test(web): Check what the socket worker tells before it
+ is kept
+
+---
+ tests/tools/socket_worker_path_audit.ts | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/tests/tools/socket_worker_path_audit.ts b/tests/tools/socket_worker_path_audit.ts
+index 1d50b8599..0886c54fe 100644
+--- a/tests/tools/socket_worker_path_audit.ts
++++ b/tests/tools/socket_worker_path_audit.ts
+@@ -65,8 +65,11 @@ class FakeWebSocket {
+ }
+ Object.assign(globalThis, { WebSocket: FakeWebSocket });
+ 
+-let told: { type: string; code?: number }[] = [];
+-const scope: WorkerScope = { postMessage: (m: unknown) => { told.push(m as { type: string }); }, onmessage: null };
++/** What the worker told the page. */
++interface Told { type: string; code?: number }
++const isTold = (m: unknown): m is Told => typeof m === 'object' && m !== null && 'type' in m && typeof m.type === 'string';
++let told: Told[] = [];
++const scope: WorkerScope = { postMessage: (m: unknown) => { if (isTold(m)) told.push(m); }, onmessage: null };
+ startWorker(workerSource(readSource(CORE), 'SOCKET_WORKER_SRC'), 'socket-worker.js', scope);
+ 
+ /** Opens a socket, `streaming` once its first binary message came. */
+-- 
+2.53.0
+

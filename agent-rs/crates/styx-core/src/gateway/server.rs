@@ -3,7 +3,7 @@ use super::activity::{Msg, is_activity, is_bare_motion};
 use super::config::{GatewayConfig, Transport};
 use super::gw_state::GwState;
 use super::viewers::Viewers;
-use super::{auth, file_api, files, index, misc, proxy, ws};
+use super::{auth, file_api, files, headers, index, misc, proxy, ws};
 use crate::fsutil::now_unix;
 use crate::platform::Platform;
 use axum::body::Body;
@@ -12,7 +12,7 @@ use axum::response::Response;
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use std::convert::Infallible;
-use std::io;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
@@ -299,7 +299,7 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
         "/styx/gamemode" if post => misc::gamemode(&sh, req).await,
         "/styx/thumb" if post => misc::thumb(&sh, req).await,
         "/styx/viewport" if post => misc::viewport(&sh, req).await,
-        "/" if get => index_page(&sh).await,
+        "/" if get => index_page(&sh, req.headers()).await,
         "/styx-favicon" if get => misc::favicon(&sh),
         p if (get || req.method() == Method::HEAD)
             && (p == "/files" || p.starts_with("/files/")) =>
@@ -327,7 +327,7 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
     }
 }
 
-async fn index_page(sh: &Shared) -> Response {
+async fn index_page(sh: &Shared, asked: &HeaderMap) -> Response {
     let (status, location, body) = match proxy::fetch_index(sh).await {
         Ok(v) => v,
         Err(r) => return r,
@@ -341,8 +341,21 @@ async fn index_page(sh: &Shared) -> Response {
     }
     let icon = crate::favicon::read(&sh.cfg.icon_dir).map(|i| i.2);
     let html = index::inject(&String::from_utf8_lossy(&body), &sh.cfg, icon.as_deref());
-    Response::builder()
+    let page = Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .body(Body::from(html))
-        .unwrap()
+        .header(header::VARY, "Accept-Encoding");
+    // The engine packs its own files; this one is put together here, 40 kB of it.
+    match headers::takes_gzip(asked).then(|| gzip(html.as_bytes())) {
+        Some(Ok(packed)) => page
+            .header(header::CONTENT_ENCODING, "gzip")
+            .body(Body::from(packed)),
+        _ => page.body(Body::from(html)),
+    }
+    .unwrap()
+}
+
+fn gzip(body: &[u8]) -> io::Result<Vec<u8>> {
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    e.write_all(body)?;
+    e.finish()
 }
