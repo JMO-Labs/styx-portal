@@ -67,7 +67,7 @@ index b49354eb7..9034490c2 100644
  
  /// The cursor size is a Windows accessibility setting; the session does not change it.
 diff --git a/crates/selkies/src/display/geometry.rs b/crates/selkies/src/display/geometry.rs
-index d3f26e0b9..46f6dbc17 100644
+index a9479299d..71c2e3963 100644
 --- a/crates/selkies/src/display/geometry.rs
 +++ b/crates/selkies/src/display/geometry.rs
 @@ -69,10 +69,19 @@ pub fn cursor_size_for_dpi(dpi: f64, base_size: i32) -> i32 {
@@ -93,7 +93,7 @@ index d3f26e0b9..46f6dbc17 100644
      } else if crate::settings::settings().was_provided("scaling_dpi") {
          Some("scaling_dpi is operator-overridden")
 diff --git a/crates/selkies/src/display/mod.rs b/crates/selkies/src/display/mod.rs
-index 00c5347f8..6c8f730c5 100644
+index 8f308250c..acd76bbd0 100644
 --- a/crates/selkies/src/display/mod.rs
 +++ b/crates/selkies/src/display/mod.rs
 @@ -97,6 +97,9 @@ mod vdd_driver;
@@ -321,10 +321,10 @@ index 000000000..4d93b9832
 +    }
 +}
 diff --git a/crates/selkies/src/settings/mod.rs b/crates/selkies/src/settings/mod.rs
-index b6ef3db08..7f4fa5b1f 100644
+index 399b8b316..1a0db1955 100644
 --- a/crates/selkies/src/settings/mod.rs
 +++ b/crates/selkies/src/settings/mod.rs
-@@ -1569,8 +1569,8 @@ impl Settings {
+@@ -1643,8 +1643,8 @@ impl Settings {
              }
              let overridden = self.overridden.contains(def.name);
              entry.insert("overridden".into(), json!(overridden));
@@ -335,6 +335,3 @@ index b6ef3db08..7f4fa5b1f 100644
              {
                  entry.insert("locked".into(), json!(true));
              }
--- 
-2.53.0
-

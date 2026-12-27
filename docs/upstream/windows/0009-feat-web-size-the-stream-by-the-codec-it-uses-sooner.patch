@@ -31,10 +31,10 @@ index b76bdb1fa..26987231d 100644
  /**
   * The 16x16 macroblocks an H.264 picture may hold over WebRTC: level 5.2's,
 diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
-index 91d736c3c..96d93fae5 100644
+index c54f028fd..ca64082e0 100644
 --- a/web/selkies-web-core/selkies-ws-core.ts
 +++ b/web/selkies-web-core/selkies-ws-core.ts
-@@ -147,7 +147,7 @@ import {
+@@ -149,7 +149,7 @@ import {
    keepClipboardCrlf
  } from './lib/clipboard-sync.ts';
  import { ClipboardWorkerBridge, sendClipboardChunked } from './lib/clipboard-worker-bridge.ts';
@@ -43,7 +43,7 @@ index 91d736c3c..96d93fae5 100644
  import type { AutoStreamBox } from './lib/stream-density.ts';
  import {
    createFileUploader
-@@ -4316,6 +4316,20 @@ function answerRefusedFormat(label: string, codec: string): void {
+@@ -4398,6 +4398,20 @@ function answerRefusedFormat(label: string, codec: string): void {
      stepRefusalLadder(label, codec);
  }
  
@@ -64,7 +64,7 @@ index 91d736c3c..96d93fae5 100644
  /**
   * The ladder step behind `answerRefusedCodec`, once full color is not the answer.
   * @param label The refused codec string or encoder.
-@@ -4327,7 +4341,7 @@ function stepRefusalLadder(label: string, codec: string): void {
+@@ -4409,7 +4423,7 @@ function stepRefusalLadder(label: string, codec: string): void {
      if (next) {
          codecRefusalPending = next;
          console.warn(`This browser has no decoder for ${label}; switching to the ${next} encoder.`);
@@ -73,7 +73,7 @@ index 91d736c3c..96d93fae5 100644
          clearObservedDecodeFacts();
          syncDecodePaceForStream(currentDecodePaceStream());
          storeFallbackEncoder(next, `no decoder for ${label}`);
-@@ -4655,7 +4669,7 @@ function getCurrentSettingsPayload(): Record<string, unknown> {
+@@ -4739,7 +4753,7 @@ function getCurrentSettingsPayload(): Record<string, unknown> {
          settingsToSend['manual_resolution'] = false;
          
          const [initW, initH] = floorRequest(
@@ -82,7 +82,7 @@ index 91d736c3c..96d93fae5 100644
              .map(alignResolution),
          );
  
-@@ -4713,9 +4727,10 @@ function sendResolutionToServer(width: number, height: number): void {
+@@ -4797,9 +4811,10 @@ function sendResolutionToServer(width: number, height: number): void {
  
    // A capped request no longer equals the CSS size times the density, so the
    // realized size counts as a divergence for it.
@@ -95,7 +95,7 @@ index 91d736c3c..96d93fae5 100644
    } else {
      realWidth = alignResolution(rawWidth);
      realHeight = alignResolution(rawHeight);
-@@ -6013,7 +6028,7 @@ const initializeInput = (): void => {
+@@ -6115,7 +6130,7 @@ const initializeInput = (): void => {
      const dpr = streamDensity();
      appliedStreamDensity = dpr;
      if (inputInstance && inputInstance.setStreamDensity) inputInstance.setStreamDensity(dpr);
@@ -104,7 +104,7 @@ index 91d736c3c..96d93fae5 100644
  
      if (alignResolution(autoWidth * dpr) <= 0 || alignResolution(autoHeight * dpr) <= 0) {
        console.warn(`handleResizeUI: Calculated invalid dimensions (${autoWidth}x${autoHeight}). Skipping resize send.`);
-@@ -6077,7 +6092,7 @@ const initializeInput = (): void => {
+@@ -6179,7 +6194,7 @@ const initializeInput = (): void => {
      const initialWindowRes = inputInstance.getWindowResolution();
      const canResize = window.enable_resize !== false || displayId !== 'primary';
      let [currentAutoWidth, currentAutoHeight] = canResize
@@ -113,7 +113,7 @@ index 91d736c3c..96d93fae5 100644
        : initialWindowRes;
      if (alignResolution(currentAutoWidth * dpr) <= 0 || alignResolution(currentAutoHeight * dpr) <= 0) {
        console.warn(`initializeInput: Current auto-calculated dimensions are invalid (${currentAutoWidth}x${currentAutoHeight}). Defaulting canvas style to 1024x768 (logical) for initial setup. The resolution sent by onopen should prevail on the server.`);
-@@ -6442,7 +6457,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6546,7 +6561,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
            } else if (!isSharedMode) {
              if (window.enable_resize !== false || displayId !== 'primary') {
                const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
@@ -122,7 +122,7 @@ index 91d736c3c..96d93fae5 100644
                sendResolutionToServer(autoWidth, autoHeight);
                resetCanvasStyle(autoWidth, autoHeight);
              }
-@@ -6561,7 +6576,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6665,7 +6680,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
        setBoolParam('manual_resolution', false);
        if (window.enable_resize !== false || displayId !== 'primary') {
          const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
@@ -131,7 +131,7 @@ index 91d736c3c..96d93fae5 100644
          resetCanvasStyle(autoWidth, autoHeight);
          if (isVideoEncoder(currentEncoderMode)) {
            console.log("Clearing VNC stripe decoders due to resolution reset to window.");
-@@ -7037,7 +7052,7 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+@@ -7146,7 +7161,7 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
        storeFallbackEncoder(fallback, `no decoder for ${settings.encoder}`);
      }
      if (currentEncoderMode !== newEncoderSetting) {
@@ -140,7 +140,7 @@ index 91d736c3c..96d93fae5 100644
          clearObservedDecodeFacts();
          syncDecodePaceForStream(currentDecodePaceStream(), send);
          updateVideoDivert();
-@@ -7219,7 +7234,7 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+@@ -7346,7 +7361,7 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
        applyManualCanvasStyle(manual_width, manual_height, scaleLocallyManual);
      } else if (window.enable_resize !== false || displayId !== 'primary') {
        const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
@@ -149,7 +149,7 @@ index 91d736c3c..96d93fae5 100644
        if (send && initialSettingsSent) {
          sendResolutionToServer(autoWidth, autoHeight);
        }
-@@ -9615,7 +9630,7 @@ class WorkerWebSocket {
+@@ -9868,7 +9883,7 @@ class WorkerWebSocket {
          };
          settingsToSend['manual_resolution'] = false;
          [settingsToSend['initialClientWidth'], settingsToSend['initialClientHeight']] =
@@ -158,7 +158,7 @@ index 91d736c3c..96d93fae5 100644
              .map(alignResolution));
        }
  
-@@ -10408,7 +10423,7 @@ class WorkerWebSocket {
+@@ -10675,7 +10690,7 @@ class WorkerWebSocket {
                if (typeof window['encoder'] === 'string' && window['encoder'] !== currentEncoderMode) {
                    const newEnc = window['encoder'];
                    console.log(`Server settings switch encoder ${currentEncoderMode} -> ${newEnc}.`);
@@ -167,6 +167,3 @@ index 91d736c3c..96d93fae5 100644
                    clearObservedDecodeFacts();
                    updateVideoDivert();
                    clearAllVncStripeDecoders();
--- 
-2.53.0
-

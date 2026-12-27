@@ -16,10 +16,10 @@ its own account.
  4 files changed, 45 insertions(+), 20 deletions(-)
 
 diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
-index d9296c201..f872d75f6 100644
+index f01d70b93..e18f3de9c 100644
 --- a/crates/pixelflux/src/lib.rs
 +++ b/crates/pixelflux/src/lib.rs
-@@ -178,8 +178,8 @@ pub use wayland::compositor::{
+@@ -191,8 +191,8 @@ pub use wayland::compositor::{
  
  #[cfg(windows)]
  pub use crate::windows::{
@@ -94,11 +94,11 @@ index 0d62315c9..fc9fbdd1a 100644
              let _ = CloseDesktop(input);
              return Err(format!("SetThreadDesktop: {e}"));
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index 8b8a86373..dbe9895ef 100644
+index f5a3f5c45..0ebe45199 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
-@@ -49,6 +49,7 @@ mod wgc;
- 
+@@ -50,6 +50,7 @@ mod wgc;
+ pub use adapters::gpu_present;
  pub(crate) use adapters::{open_media_foundation, open_texture_encoder, probe as probe_adapter};
  pub use capture::{ScreenCapture, screenshot_png, shutdown};
 +pub use desktop::may_follow;
@@ -106,7 +106,7 @@ index 8b8a86373..dbe9895ef 100644
  pub use monitors::{Display, OutputDesc, displays};
  pub use recording::{recording_status, start_recording, start_recording_screens, stop_recording};
 diff --git a/crates/selkies/src/input/windows_link.rs b/crates/selkies/src/input/windows_link.rs
-index a603f4db5..07377f15a 100644
+index e489e47de..3f38d3dda 100644
 --- a/crates/selkies/src/input/windows_link.rs
 +++ b/crates/selkies/src/input/windows_link.rs
 @@ -205,8 +205,8 @@ fn desktop_name(desktop: HDESK) -> Option<Vec<u16>> {
@@ -175,6 +175,3 @@ index a603f4db5..07377f15a 100644
      }
  }
  
--- 
-2.53.0
-

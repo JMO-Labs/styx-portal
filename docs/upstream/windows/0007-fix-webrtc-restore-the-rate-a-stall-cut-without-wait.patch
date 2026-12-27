@@ -18,7 +18,7 @@ least. The restore still takes both clean ticks.
  4 files changed, 87 insertions(+), 17 deletions(-)
 
 diff --git a/crates/selkies/src/webrtc/engine.rs b/crates/selkies/src/webrtc/engine.rs
-index e667a2b0c..3e58a252e 100644
+index 4a572c88b..e09304d55 100644
 --- a/crates/selkies/src/webrtc/engine.rs
 +++ b/crates/selkies/src/webrtc/engine.rs
 @@ -77,8 +77,8 @@ use crate::stats::stats_request;
@@ -32,7 +32,7 @@ index e667a2b0c..3e58a252e 100644
  };
  use crate::webrtc::relay::{MediaRelay, RelaySource};
  use crate::webrtc::uplink::{MicState, WebcamState};
-@@ -2064,7 +2064,7 @@ impl RtcEngine {
+@@ -2060,7 +2060,7 @@ impl RtcEngine {
      }
  
      /// Each peer's display, its path queue in s, and what its path delivered while it stood.
@@ -41,7 +41,7 @@ index e667a2b0c..3e58a252e 100644
          let peers: Vec<(String, String, Peer)> = self
              .peers
              .lock()
-@@ -2073,8 +2073,8 @@ impl RtcEngine {
+@@ -2069,8 +2069,8 @@ impl RtcEngine {
              .collect();
          let mut out = Vec::with_capacity(peers.len());
          for (id, display, peer) in peers {
@@ -53,7 +53,7 @@ index e667a2b0c..3e58a252e 100644
          }
          out
 diff --git a/crates/selkies/src/webrtc/peer.rs b/crates/selkies/src/webrtc/peer.rs
-index 15786151e..2e2f44e5d 100644
+index 7a954a846..02667af88 100644
 --- a/crates/selkies/src/webrtc/peer.rs
 +++ b/crates/selkies/src/webrtc/peer.rs
 @@ -38,7 +38,7 @@ use selkies_rtc::rtp::pacer::PacerEvent;
@@ -103,7 +103,7 @@ index 15786151e..2e2f44e5d 100644
          let (reply, answer) = oneshot::channel();
          self.commands.send(Command::QueueProbe(reply)).ok()?;
          answer.await.ok()
-@@ -1165,7 +1175,11 @@ impl Media {
+@@ -1175,7 +1185,11 @@ impl Media {
              }
              Command::QueueProbe(reply) => {
                  let twcc = self.paced.twcc_state();
@@ -261,6 +261,3 @@ index b4f2ba8bf..78e513878 100644
      #[test]
      fn a_slower_path_restores_nothing() {
          let mut steer = CongestionSteer::default();
--- 
-2.53.0
-
