@@ -193,6 +193,7 @@ AGENT_UPDATE_FILES = [
     ("viewers.py", "viewers.py"),
     ("liveness.py", "liveness.py"),
     ("takeover.py", "takeover.py"),
+    ("pack.py", "pack.py"),
     ("seat_portal.py", "seat_portal.py"),
     ("seat_clipboard.py", "seat_clipboard.py"),
     ("portal_api.py", "portal_api.py"),
