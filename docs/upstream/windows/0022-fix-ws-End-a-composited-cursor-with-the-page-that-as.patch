@@ -1,0 +1,100 @@
+From 97391627e427c8afe724b8313190947e271b6ccd Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sat, 26 Dec 2026 20:33:00 -0500
+Subject: [PATCH 22/23] fix(ws): End a composited cursor with the page that
+ asked for it
+
+---
+ crates/selkies/src/ws/handler.rs      | 14 ++++++++++++++
+ crates/selkies/src/ws/server_tests.rs | 21 +++++++++++++++++++++
+ crates/selkies/src/ws/state.rs        |  3 +++
+ 3 files changed, 38 insertions(+)
+
+diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
+index 7689337c3..ecd3e0064 100644
+--- a/crates/selkies/src/ws/handler.rs
++++ b/crates/selkies/src/ws/handler.rs
+@@ -865,6 +865,7 @@ impl Connection {
+             let value = rest.split(',').next().unwrap_or("").trim().to_lowercase();
+             let enabled = value == "1" || value == "true";
+             info!(target: "ws", "Received SET_NATIVE_CURSOR_RENDERING: {}", if enabled { "True" } else { "False" });
++            self.service.st.lock().cursor_page = enabled.then_some(self.client.id);
+             self.service.set_native_cursor_rendering(enabled).await;
+             return Flow::Continue(());
+         }
+@@ -1642,6 +1643,19 @@ impl Connection {
+             let stale = now() - 3600.0;
+             st.tab_used_at.retain(|_, at| *at >= stale);
+         }
++        // A page left under a pointer lock, or driven by a finger, sent no `p,0`, and the next one
++        // says nothing of a cursor it draws itself.
++        let asked_cursor = {
++            let mut st = service.st.lock();
++            let asked = st.cursor_page == Some(id);
++            if asked {
++                st.cursor_page = None;
++            }
++            asked
++        };
++        if asked_cursor {
++            service.set_native_cursor_rendering(false).await;
++        }
+         service.deps.webcam.page_left(&self.page);
+         service.deps.webcam.demand_sync(service.clone()).await;
+         let input = service.input();
+diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
+index 2432f03f1..1d95b2093 100644
+--- a/crates/selkies/src/ws/server_tests.rs
++++ b/crates/selkies/src/ws/server_tests.rs
+@@ -2509,6 +2509,27 @@ async fn native_cursor_rendering_switches_live() {
+     assert_eq!(since(before), ["tunables"], "as a live tunable alone");
+ }
+ 
++/// The cursor a page had composited goes back to the overlay with its socket, since the next page
++/// says nothing of one it draws itself; a page that already asked again on a new socket keeps it.
++#[tokio::test]
++async fn a_composited_cursor_ends_with_the_page_that_asked() {
++    let rig = Rig::new();
++    let mut phone = rig.owner("a").await;
++    settle().await;
++    phone.say("SET_NATIVE_CURSOR_RENDERING,1").await;
++    phone.client().set_closed(Some(1000));
++    phone.conn.teardown().await;
++    assert!(!rig.service.st.lock().capture_cursor, "ended with its page");
++
++    let mut old = rig.owner("a").await;
++    old.say("SET_NATIVE_CURSOR_RENDERING,1").await;
++    let mut new = rig.owner("a").await;
++    new.say("SET_NATIVE_CURSOR_RENDERING,1").await;
++    old.client().set_closed(Some(1006));
++    old.conn.teardown().await;
++    assert!(rig.service.st.lock().capture_cursor, "asked for again");
++}
++
+ /// A second page on a display whose encoder keeps one reference has the encoder take its own
+ /// depth in place, as a live tunable with no capture restart. The depth stays once the display
+ /// is down to one page, through a reconcile, until the capture next starts.
+diff --git a/crates/selkies/src/ws/state.rs b/crates/selkies/src/ws/state.rs
+index 081ac7dd6..d4f573f1f 100644
+--- a/crates/selkies/src/ws/state.rs
++++ b/crates/selkies/src/ws/state.rs
+@@ -688,6 +688,8 @@ pub struct ServerState {
+     pub fanouts: HashMap<DisplayId, JoinHandle<()>>,
+     pub backpressure_tasks: HashMap<DisplayId, JoinHandle<()>>,
+     pub capture_cursor: bool,
++    /// The page that asked for it, whose request ends with its socket.
++    pub cursor_page: Option<ClientId>,
+     pub binary_clipboard: bool,
+     pub page_settings: HashMap<ClientId, ClientSettings>,
+     pub page_hidden_at: HashMap<ClientId, Option<f64>>,
+@@ -731,6 +733,7 @@ impl ServerState {
+             fanouts: HashMap::new(),
+             backpressure_tasks: HashMap::new(),
+             capture_cursor: false,
++            cursor_page: None,
+             binary_clipboard: settings().enable_binary_clipboard().on,
+             page_settings: HashMap::new(),
+             page_hidden_at: HashMap::new(),
+-- 
+2.53.0
+

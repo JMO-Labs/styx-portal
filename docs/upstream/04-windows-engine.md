@@ -16,6 +16,8 @@
 | `0017` swinging path | Where cuts land far apart within 30 s, the climb holds under the lower rate instead of overrunning it again and again. | Yes. |
 | `0018`, `0019` stalls over WebSockets | Frames left out while a lost segment held the path are no queue once it has room, so a stall cuts nothing; a cut that cleared a full path is not taken back. | Yes. |
 | `0021` WebTransport | Not offered by an engine on the loopback, which no page's UDP reaches. | Yes. |
+| `0022` pointer in the picture | A page that asked for the pointer painted into the picture, as a phone does, ends that request with its socket; the next page saw two pointers. | Yes, both platforms. |
+| `0023` first picture | One log line per capture says how long its first picture took. | Maybe. |
 
 The agent also passes `--gamepad-driver=vigembus`: upstream uses ViGEmBus only where it is named.
 
