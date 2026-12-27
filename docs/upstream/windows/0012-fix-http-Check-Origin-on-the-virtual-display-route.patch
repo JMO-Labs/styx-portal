@@ -6,24 +6,11 @@ Subject: [PATCH] fix(http): Check Origin on the virtual display route
 A page of another site could change the virtual displays with the login a
 browser replays: the route now takes the check its siblings have.
 ---
- crates/selkies/src/http/auth.rs        | 1 +
  crates/selkies/src/http/route_tests.rs | 9 +++++++++
- 2 files changed, 10 insertions(+)
+ 1 file changed, 9 insertions(+)
 
-diff --git a/crates/selkies/src/http/auth.rs b/crates/selkies/src/http/auth.rs
-index 1c936d6c9..368b447cb 100644
---- a/crates/selkies/src/http/auth.rs
-+++ b/crates/selkies/src/http/auth.rs
-@@ -655,6 +655,7 @@ fn authorize(state: &AppState, request: &Request, access: Access) -> Verdict {
-         || is_route("/api/session")
-         || ((method == Method::POST || method == Method::DELETE)
-             && (is_route("/api/recording")
-+                || is_route("/api/displays/vdd")
-                 || route.is_some_and(|r| r.starts_with("/api/sessions/"))));
-     if secure && is_control_path && carries_master_token(headers, &config.master_token) {
-         return Verdict::Pass(Principal::operator());
 diff --git a/crates/selkies/src/http/route_tests.rs b/crates/selkies/src/http/route_tests.rs
-index 7621a4270..82542bf0a 100644
+index 3ed8930fc..84aefd135 100644
 --- a/crates/selkies/src/http/route_tests.rs
 +++ b/crates/selkies/src/http/route_tests.rs
 @@ -1343,6 +1343,15 @@ async fn switch_origin_cases() {
@@ -42,6 +29,3 @@ index 7621a4270..82542bf0a 100644
      run(
          basic_cfg(),
          &hdrs(&h),
--- 
-2.53.0
-

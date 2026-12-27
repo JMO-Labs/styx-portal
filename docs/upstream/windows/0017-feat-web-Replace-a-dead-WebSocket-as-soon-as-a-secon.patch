@@ -1,8 +1,8 @@
-From 017419f39d42b138f116c8b7fff4897d717eb25d Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 03:52:51 -0500
-Subject: [PATCH 27/28] feat(web): Replace a dead WebSocket as soon as a second
- one is refused
+Subject: [PATCH] feat(web): Replace a dead WebSocket as soon as a second one
+ is refused
 
 A path that dies without closing its socket froze the picture for six seconds.
 On a path that was steady, four silent seconds now have the socket worker try a
@@ -109,10 +109,10 @@ index cbd4b73ec..1d50b8599 100644
  s.bufferedAmount = 1e6;
  for (let i = 0; i < 30; i++) { s.bufferedAmount -= 1e4; tick(1); }
 diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
-index 96d93fae5..0b5b65ef5 100644
+index ca64082e0..4c95a5585 100644
 --- a/web/selkies-web-core/selkies-ws-core.ts
 +++ b/web/selkies-web-core/selkies-ws-core.ts
-@@ -953,13 +953,29 @@ const SENT_PROBE_BUSY_MS = 250;
+@@ -1002,13 +1002,29 @@ const SENT_PROBE_BUSY_MS = 250;
  const SENT_PROBE_RETRY_MS = 2000;
  /**
   * The path watchdog, in one-second ticks of the socket worker in a row with
@@ -146,7 +146,7 @@ index 96d93fae5..0b5b65ef5 100644
  /**
   * Raw bytes per clipboard chunk, before base64 expansion, and the socket
   * backlog a transfer waits below before queueing the next.
-@@ -7968,25 +7984,53 @@ function noteVideo(d) {
+@@ -8096,25 +8112,53 @@ function noteVideo(d) {
  // too, so silence is first answered with a '_sent,<n>' the server echoes. Ticks
  // are counted, not time: a machine back from sleep gets its echo first. Nothing
  // is due before the first binary message, while a server may hold the page, nor
@@ -209,7 +209,7 @@ index 96d93fae5..0b5b65ef5 100644
    ws = null;
    self.postMessage({ type: 'close', code: ev.code, reason: ev.reason, wasClean: ev.wasClean });
  }
-@@ -8149,7 +8193,7 @@ function attach() {
+@@ -8277,7 +8321,7 @@ function attach() {
      } else watchPath();
      ws.onmessage = (ev) => {
        let d = ev.data;
@@ -218,6 +218,3 @@ index 96d93fae5..0b5b65ef5 100644
        if (d instanceof ArrayBuffer) {
          if (!apart) receivedBytes += d.byteLength;
          // A 0x09 piece: joined back into the message it cut (joinPiece).
--- 
-2.53.0
-

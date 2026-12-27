@@ -1,8 +1,7 @@
-From bdc5158b12e6de49242cb248e47027305c300457 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 17:46:42 -0500
-Subject: [PATCH 21/21] fix(server): Offer no WebTransport where no page can
- reach it
+Subject: [PATCH] fix(server): Offer no WebTransport where no page can reach it
 
 ---
  crates/selkies/src/server/stack.rs | 4 ++--
@@ -11,7 +10,7 @@ Subject: [PATCH 21/21] fix(server): Offer no WebTransport where no page can
  3 files changed, 13 insertions(+), 4 deletions(-)
 
 diff --git a/crates/selkies/src/server/stack.rs b/crates/selkies/src/server/stack.rs
-index e5e217866..34258bedc 100644
+index 6bc937b0b..735f38eaa 100644
 --- a/crates/selkies/src/server/stack.rs
 +++ b/crates/selkies/src/server/stack.rs
 @@ -118,8 +118,8 @@ pub struct WsStreaming {
@@ -26,10 +25,10 @@ index e5e217866..34258bedc 100644
          mode != "webtransport" || self.webtransport.has_addrs()
      }
 diff --git a/crates/selkies/src/wt/mod.rs b/crates/selkies/src/wt/mod.rs
-index cc9c5d48a..41616beb8 100644
+index 7028ea67c..507b9b0d4 100644
 --- a/crates/selkies/src/wt/mod.rs
 +++ b/crates/selkies/src/wt/mod.rs
-@@ -243,9 +243,10 @@ impl WebTransport {
+@@ -248,9 +248,10 @@ impl WebTransport {
          *self.addrs.lock() = addrs;
      }
  
@@ -43,10 +42,10 @@ index cc9c5d48a..41616beb8 100644
  
      /// Bind UDP on those addresses and take sessions there until [`WebTransport::stop`]. A port
 diff --git a/crates/selkies/src/wt/tests.rs b/crates/selkies/src/wt/tests.rs
-index 2e44882b1..acebaab1b 100644
+index ab6b6c708..e941b309a 100644
 --- a/crates/selkies/src/wt/tests.rs
 +++ b/crates/selkies/src/wt/tests.rs
-@@ -506,6 +506,14 @@ async fn the_port_is_open_in_its_mode_alone() {
+@@ -517,6 +517,14 @@ async fn the_port_is_open_in_its_mode_alone() {
      served.wt.beside(Vec::new());
      assert!(!served.wt.has_addrs());
      assert!(matches!(served.wt.open().await, Err(ServeError::Nowhere)));

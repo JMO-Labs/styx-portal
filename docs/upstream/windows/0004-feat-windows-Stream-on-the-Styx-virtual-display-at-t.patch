@@ -196,7 +196,7 @@ index 8535633df..cd9be9622 100644
      .await;
      let Ok((applied, realized)) = applied else {
 diff --git a/crates/selkies/src/display/win32_display.rs b/crates/selkies/src/display/win32_display.rs
-index 7f34fea2e..46463a5c1 100644
+index d8736b6f4..a958accb1 100644
 --- a/crates/selkies/src/display/win32_display.rs
 +++ b/crates/selkies/src/display/win32_display.rs
 @@ -28,7 +28,7 @@ use windows::Win32::Graphics::Gdi::{
@@ -310,7 +310,7 @@ index 7f34fea2e..46463a5c1 100644
  }
  
  /// Parse a `WxH` string into a size.
-@@ -586,6 +624,19 @@ pub fn apply_layout(layouts: &mut Layouts, refresh: Option<f64>) -> bool {
+@@ -588,6 +626,19 @@ pub fn apply_layout(layouts: &mut Layouts, refresh: Option<f64>) -> bool {
              ) {
                  changed = true;
                  Layout::new(layout.x, layout.y, fit_w, fit_h)
@@ -330,6 +330,3 @@ index 7f34fea2e..46463a5c1 100644
              } else {
                  debug!(
                      target: "display",
--- 
-2.53.0
-

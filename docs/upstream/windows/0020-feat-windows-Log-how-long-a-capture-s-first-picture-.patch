@@ -1,18 +1,17 @@
-From cd0420cbd30e2358309af50d0ef7a605078c8883 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
-Date: Sat, 26 Dec 2026 20:43:12 -0500
-Subject: [PATCH 23/23] feat(windows): Log how long a capture's first picture
- took
+Date: Sun, 27 Dec 2026 04:21:49 -0500
+Subject: [PATCH] feat(windows): Log how long a capture's first picture took
 
 ---
  crates/pixelflux/src/windows/dda.rs | 14 ++++++++++++++
  1 file changed, 14 insertions(+)
 
 diff --git a/crates/pixelflux/src/windows/dda.rs b/crates/pixelflux/src/windows/dda.rs
-index a07598426..cc92d77b2 100644
+index 49f3f8077..1c54576b4 100644
 --- a/crates/pixelflux/src/windows/dda.rs
 +++ b/crates/pixelflux/src/windows/dda.rs
-@@ -433,6 +433,18 @@ impl Dda {
+@@ -472,6 +472,18 @@ impl Dda {
          Ok(black)
      }
  
@@ -31,7 +30,7 @@ index a07598426..cc92d77b2 100644
      /// Copy the acquired frame, unless only the pointer moved in it, or it is black and may be so
      /// for not being drawn yet.
      ///
-@@ -470,6 +482,7 @@ impl Dda {
+@@ -515,6 +527,7 @@ impl Dda {
                  return Ok(false);
              }
          }
@@ -39,7 +38,7 @@ index a07598426..cc92d77b2 100644
          self.captured_ns = Some(match info.LastPresentTime {
              0 => crate::clock::now_ns(),
              shown => crate::clock::from_counter(shown),
-@@ -488,6 +501,7 @@ impl Capturer for Dda {
+@@ -533,6 +546,7 @@ impl Capturer for Dda {
              return Ok(true);
          }
          if self.black && self.opened.elapsed() >= self.black_for {
@@ -47,6 +46,3 @@ index a07598426..cc92d77b2 100644
              self.black = false;
              self.captured_ns = Some(crate::clock::now_ns());
              return Ok(true);
--- 
-2.53.0
-

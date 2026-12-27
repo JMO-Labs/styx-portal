@@ -161,6 +161,3 @@ index 78e513878..77da89417 100644
      #[test]
      fn a_slower_path_restores_nothing() {
          let mut steer = CongestionSteer::default();
--- 
-2.53.0
-

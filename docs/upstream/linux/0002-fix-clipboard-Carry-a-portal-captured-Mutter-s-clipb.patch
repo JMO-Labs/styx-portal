@@ -1,8 +1,8 @@
-From fd305ba1715b91e40611244a5f8b7f28e4359431 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 20:33:00 -0500
-Subject: [PATCH 2/2] fix(clipboard): Carry a portal-captured Mutter's
- clipboard where no X server does
+Subject: [PATCH] fix(clipboard): Carry a portal-captured Mutter's clipboard
+ where no X server does
 
 ---
  crates/pixelflux/src/wayland/host.rs       | 19 +++++++++----
@@ -13,10 +13,10 @@ Subject: [PATCH 2/2] fix(clipboard): Carry a portal-captured Mutter's
  5 files changed, 113 insertions(+), 15 deletions(-)
 
 diff --git a/crates/pixelflux/src/wayland/host.rs b/crates/pixelflux/src/wayland/host.rs
-index 891bf61ed..88b164984 100644
+index 954ab4313..1eb66ade6 100644
 --- a/crates/pixelflux/src/wayland/host.rs
 +++ b/crates/pixelflux/src/wayland/host.rs
-@@ -1361,9 +1361,12 @@ impl HostSession {
+@@ -1381,9 +1381,12 @@ impl HostSession {
                  .and_then(|()| portal::mutter_session_offered())
                  .map_err(|why| format!("host compositor has no wl_output ({why})"))?;
          }
@@ -32,7 +32,7 @@ index 891bf61ed..88b164984 100644
          let portal_devices = if state.vk_mgr.is_none() {
              portal::DEVICE_KEYBOARD
          } else {
-@@ -1377,7 +1380,11 @@ impl HostSession {
+@@ -1397,7 +1400,11 @@ impl HostSession {
              None
          } else if !native_capture || portal_devices != 0 {
              match PortalSession::probe() {
@@ -45,7 +45,7 @@ index 891bf61ed..88b164984 100644
                  Err(_) if native_capture => None,
                  Err(why) => {
                      return Err(format!(
-@@ -2987,8 +2994,8 @@ pub(crate) struct PortalCtl {
+@@ -3025,8 +3032,8 @@ pub(crate) struct PortalCtl {
  }
  
  impl PortalCtl {
@@ -166,10 +166,10 @@ index a067ac98d..6adb831d0 100644
      /// the stream then only pauses, so nothing else says so. Never true of a portal session.
      pub fn ended(&self) -> bool {
 diff --git a/crates/selkies/src/input/handler.rs b/crates/selkies/src/input/handler.rs
-index 0524b6051..5e1f8be55 100644
+index d7326a9d0..d91b715ac 100644
 --- a/crates/selkies/src/input/handler.rs
 +++ b/crates/selkies/src/input/handler.rs
-@@ -84,6 +84,8 @@ pub struct InputConfig {
+@@ -85,6 +85,8 @@ pub struct InputConfig {
      pub is_wayland: bool,
      /// Whether the session captures an external compositor (`wayland_host_display`).
      pub host_capture: bool,
@@ -178,7 +178,7 @@ index 0524b6051..5e1f8be55 100644
      /// Whether a pen has a tablet to reach: the capture compositor's own, or, where it captures
      /// a host session (`Settings::wayland_host_display`), a uinput tablet `/dev/uinput` serves.
      pub pen_tablet: bool,
-@@ -130,6 +132,7 @@ impl Default for InputConfig {
+@@ -131,6 +133,7 @@ impl Default for InputConfig {
          Self {
              is_wayland: false,
              host_capture: false,
@@ -186,7 +186,7 @@ index 0524b6051..5e1f8be55 100644
              pen_tablet: true,
              interposer_dir: None,
              x_display: None,
-@@ -159,6 +162,8 @@ impl InputConfig {
+@@ -160,6 +163,8 @@ impl InputConfig {
          Self {
              is_wayland: s.wayland().on,
              host_capture: !s.wayland_host_display().trim().is_empty(),
@@ -195,7 +195,7 @@ index 0524b6051..5e1f8be55 100644
              #[cfg(target_os = "linux")]
              pen_tablet: s.wayland_host_display().trim().is_empty()
                  || pixelflux::uinput::available(),
-@@ -2872,6 +2877,19 @@ impl AppCompositor for Dispatcher {
+@@ -2944,6 +2949,19 @@ impl AppCompositor for Dispatcher {
      }
  }
  
@@ -215,7 +215,7 @@ index 0524b6051..5e1f8be55 100644
  impl Session for Dispatcher {
      /// Another machine's clipboard is reached as a compositor's is: through its capture.
      fn is_wayland(&self) -> bool {
-@@ -2894,11 +2912,14 @@ impl Session for Dispatcher {
+@@ -2966,11 +2984,14 @@ impl Session for Dispatcher {
      }
  
      fn app_display(&self) -> String {
@@ -232,7 +232,7 @@ index 0524b6051..5e1f8be55 100644
      }
  
      fn invalidate_app_display_if_dead(&self, display: &str) -> bool {
-@@ -2917,7 +2938,8 @@ impl Session for Dispatcher {
+@@ -2989,7 +3010,8 @@ impl Session for Dispatcher {
          // An explicitly configured socket cannot auto-detect to anything else: tear down any
          // dead watch so the clipboard monitor retries arming it, without repeatedly dropping and
          // re-adopting the same configured display.
@@ -243,10 +243,10 @@ index 0524b6051..5e1f8be55 100644
                  seat.clipboard_unwatch_app(display.to_string());
              }
 diff --git a/crates/selkies/src/input/tests.rs b/crates/selkies/src/input/tests.rs
-index 0939f8309..501c8cc3d 100644
+index ae9c3f99c..f08ce8699 100644
 --- a/crates/selkies/src/input/tests.rs
 +++ b/crates/selkies/src/input/tests.rs
-@@ -3300,6 +3300,30 @@ fn which_socket_input_and_clipboard_are_aimed_at() {
+@@ -3749,6 +3749,30 @@ fn which_socket_input_and_clipboard_are_aimed_at() {
      );
  }
  
@@ -277,6 +277,3 @@ index 0939f8309..501c8cc3d 100644
  #[tokio::test]
  async fn a_session_without_a_nested_compositor_leaves_the_users_desktop_alone() {
      let (runtime, _listeners) = live_sockets(&["wayland-1", "wayland-0"]);
--- 
-2.53.0
-

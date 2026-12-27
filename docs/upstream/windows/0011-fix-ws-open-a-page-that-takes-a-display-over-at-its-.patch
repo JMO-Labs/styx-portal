@@ -14,10 +14,10 @@ at the rate it remembers or the default start, and climbs.
  3 files changed, 65 insertions(+)
 
 diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
-index f89236330..7689337c3 100644
+index 46cf453f7..4b20cb94d 100644
 --- a/crates/selkies/src/ws/handler.rs
 +++ b/crates/selkies/src/ws/handler.rs
-@@ -1243,6 +1243,7 @@ impl Connection {
+@@ -1318,6 +1318,7 @@ impl Connection {
                  if let Some(link) = service.link(display_id) {
                      link.lock().forget_path();
                  }
@@ -26,10 +26,10 @@ index f89236330..7689337c3 100644
              }
              self.client
 diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
-index 9b9a709a9..0c0773754 100644
+index 06a2d354e..fa6fa93ab 100644
 --- a/crates/selkies/src/ws/server.rs
 +++ b/crates/selkies/src/ws/server.rs
-@@ -1355,6 +1355,30 @@ impl WsService {
+@@ -1494,6 +1494,30 @@ impl WsService {
          }
      }
  
@@ -61,10 +61,10 @@ index 9b9a709a9..0c0773754 100644
      /// the server's `enable_rate_control` lock and a stopped display's start gating.
      pub async fn handle_opcode_rate_control(&self, mode: &str, display_id: &str) {
 diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
-index 9ba71d259..2432f03f1 100644
+index ae291f78c..6a43ce87f 100644
 --- a/crates/selkies/src/ws/server_tests.rs
 +++ b/crates/selkies/src/ws/server_tests.rs
-@@ -1848,6 +1848,46 @@ async fn a_viewer_gone_after_the_owner_leaves_the_grace_to_run() {
+@@ -2194,6 +2194,46 @@ async fn a_viewer_gone_after_the_owner_leaves_the_grace_to_run() {
      assert!(!*rig.audio.capturing.lock() && !paced());
  }
  
@@ -111,6 +111,3 @@ index 9ba71d259..2432f03f1 100644
  #[tokio::test]
  async fn an_owner_gone_for_good_promotes_the_page_beside_it() {
      let rig = Rig::new();
--- 
-2.53.0
-

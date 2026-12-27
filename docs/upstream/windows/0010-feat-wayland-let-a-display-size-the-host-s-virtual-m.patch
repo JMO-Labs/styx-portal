@@ -9,10 +9,10 @@ Subject: [PATCH] feat(wayland): let a display size the host's virtual monitor
  1 file changed, 67 insertions(+), 9 deletions(-)
 
 diff --git a/crates/pixelflux/src/wayland/host.rs b/crates/pixelflux/src/wayland/host.rs
-index 5c7ac0bda..891bf61ed 100644
+index 6a55ba6c2..954ab4313 100644
 --- a/crates/pixelflux/src/wayland/host.rs
 +++ b/crates/pixelflux/src/wayland/host.rs
-@@ -2784,17 +2784,27 @@ pub(crate) struct OutputGeom {
+@@ -2822,17 +2822,27 @@ pub(crate) struct OutputGeom {
      mode: (i32, i32),
  }
  
@@ -43,7 +43,7 @@ index 5c7ac0bda..891bf61ed 100644
          (true, _, _) => (want, true),
          (false, true, Some(m)) if m.0 > 0 && m.1 > 0 => (m, true),
          _ => (want, false),
-@@ -3598,8 +3608,13 @@ fn portal_capture_loop(
+@@ -3647,8 +3657,13 @@ fn portal_capture_loop(
          let assigned = assign_streams(&live.session.streams, &geoms).stream_for_rank(rank);
          let host_virtual = assigned.and_then(|i| live.session.streams[i].source_type)
              == Some(crate::wayland::portal::SOURCE_VIRTUAL);
@@ -59,7 +59,7 @@ index 5c7ac0bda..891bf61ed 100644
          let offer = w
              .zero_copy
              .map_or_else(Vec::new, |reader| offered(&dma_formats, reader));
-@@ -3766,6 +3781,16 @@ fn apply_layout(
+@@ -3815,6 +3830,16 @@ fn apply_layout(
                  Err(e) => eprintln!("[HostCapture] Mutter refused the layout: {e}."),
              }
          }
@@ -76,7 +76,7 @@ index 5c7ac0bda..891bf61ed 100644
          eprintln!(
              "[HostCapture] host lacks zwlr_output_manager_v1; capture follows the host's own size."
          );
-@@ -3842,6 +3867,18 @@ fn apply_layout(
+@@ -3891,6 +3916,18 @@ fn apply_layout(
      false
  }
  
@@ -95,7 +95,7 @@ index 5c7ac0bda..891bf61ed 100644
  /// How many host outputs have announced their name: a monitor the host adds later (a
  /// grown display's) is arranged once it can be named.
  fn named_outputs(state: &CtrlState) -> usize {
-@@ -5036,19 +5073,23 @@ mod tests {
+@@ -5089,19 +5126,23 @@ mod tests {
      fn a_host_virtual_monitor_is_read_at_its_current_mode() {
          use super::consume_size;
          assert_eq!(
@@ -123,7 +123,7 @@ index 5c7ac0bda..891bf61ed 100644
              ((2560, 1304), false)
          );
      }
-@@ -5088,6 +5129,23 @@ mod tests {
+@@ -5141,6 +5182,23 @@ mod tests {
          );
      }
  
@@ -147,6 +147,3 @@ index 5c7ac0bda..891bf61ed 100644
      /// An arranged host moves its outputs after the portal announced their streams: the
      /// pointer aims by where the output is now, the announced position only as a fallback.
      #[test]
--- 
-2.53.0
-

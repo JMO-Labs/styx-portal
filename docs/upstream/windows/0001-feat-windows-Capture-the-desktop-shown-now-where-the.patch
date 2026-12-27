@@ -143,7 +143,7 @@ index 000000000..1f8a6fc19
 +    }
 +}
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index a217f286e..8b8a86373 100644
+index 68c13dfe2..f5a3f5c45 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
 @@ -14,6 +14,7 @@
@@ -163,7 +163,7 @@ index a217f286e..8b8a86373 100644
  pub(crate) mod gdi;
  pub(crate) mod monitors;
 diff --git a/crates/pixelflux/src/windows/source.rs b/crates/pixelflux/src/windows/source.rs
-index 043411a4c..d96209d75 100644
+index 5ec4ac5a0..2e9421456 100644
 --- a/crates/pixelflux/src/windows/source.rs
 +++ b/crates/pixelflux/src/windows/source.rs
 @@ -20,6 +20,7 @@ use windows::core::Interface;
@@ -174,9 +174,9 @@ index 043411a4c..d96209d75 100644
  use super::gdi::Gdi;
  use super::monitors::{self, Monitor};
  use super::secure::{Order, secure};
-@@ -127,6 +128,12 @@ impl Source {
-         kept: Option<Gpu>,
+@@ -131,6 +132,12 @@ impl Source {
          skipped: usize,
+         shown: bool,
      ) -> Result<Self, String> {
 +        // SYSTEM may look at any desktop, and sees the one its thread is on: the lock screen's or
 +        // the user's, whichever is shown now.
@@ -187,7 +187,7 @@ index 043411a4c..d96209d75 100644
          let monitor = monitors::on(device).ok_or_else(|| format!("{device} shows no monitor"))?;
          let factory = adapters::factory()?;
          let listed = adapters::list();
-@@ -193,6 +200,10 @@ impl Source {
+@@ -198,6 +205,10 @@ impl Source {
          };
          let named = std::env::var("PIXELFLUX_WINDOWS_CAPTURE").unwrap_or_default();
          for way in ways(&named, skipped) {
@@ -198,6 +198,3 @@ index 043411a4c..d96209d75 100644
              let name = match way {
                  Way::Wgc => "Windows.Graphics.Capture",
                  Way::Dda => "Desktop Duplication",
--- 
-2.53.0
-
