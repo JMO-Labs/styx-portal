@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sun, 27 Dec 2026 11:55:30 -0500
+Subject: [PATCH] fix(gamepad): Do not have ViGEmBus wait for a controller
+
+ViGEmBus answers the client library's wait for a new controller from a
+thread. A controller that goes before the thread has ended, by a request or
+with its process, has the driver wait on the address of the thread's handle
+as if that were the thread, and Windows stops with IRQL_NOT_LESS_OR_EQUAL in
+ViGEmBus.sys. A server that is ended while a gamepad comes up does that.
+
+The library no longer asks. Nothing needs the answer: the framework hands the
+driver a device only once it is complete, so a report or a notification
+request that comes earlier is refused, the state is given again once Windows
+shows the controller, and the notification request is made again.
+
+Measured on Windows 11 with ViGEmBus 1.21.442: plugging in, asking for the
+wait, and closing the bus stopped Windows at the first try; without the wait
+300 of 300 tries each with an Xbox 360 controller and a DualShock 4 passed.
+---
+ crates/selkies/vendor/vigemclient/README.md   |  6 ++--
+ .../vendor/vigemclient/src/ViGEmClient.cpp    | 36 ++++---------------
+ 2 files changed, 11 insertions(+), 31 deletions(-)
+
+diff --git a/crates/selkies/vendor/vigemclient/README.md b/crates/selkies/vendor/vigemclient/README.md
+index 7a277a920..d8a31b9dd 100644
+--- a/crates/selkies/vendor/vigemclient/README.md
++++ b/crates/selkies/vendor/vigemclient/README.md
+@@ -21,5 +21,7 @@ What Selkies changed, marked `Selkies:` where a line of its own does it:
+   read them, which the server does not use. It looked a target up by a number of
+   the driver's without a bound, and asked again without a pause while the device
+   was gone.
+-- A bus of another version is closed, an interface without a path is passed over,
+-  and a controller that does not become ready is unplugged.
++- The driver is not asked to say when a controller is ready. A controller that goes
++  while the driver still waits for that, as with a server that is ended, stops
++  Windows with a blue screen (`IRQL_NOT_LESS_OR_EQUAL` in `ViGEmBus.sys`).
++- A bus of another version is closed, and an interface without a path is passed over.
+diff --git a/crates/selkies/vendor/vigemclient/src/ViGEmClient.cpp b/crates/selkies/vendor/vigemclient/src/ViGEmClient.cpp
+index 0eb6dda71..b23a3fa34 100644
+--- a/crates/selkies/vendor/vigemclient/src/ViGEmClient.cpp
++++ b/crates/selkies/vendor/vigemclient/src/ViGEmClient.cpp
+@@ -267,7 +267,6 @@ VIGEM_ERROR vigem_target_add(PVIGEM_CLIENT vigem, PVIGEM_TARGET target)
+ {
+ 	VIGEM_ERROR error = VIGEM_ERROR_NO_FREE_SLOT;
+ 	VIGEM_PLUGIN_TARGET plugin;
+-	VIGEM_WAIT_DEVICE_READY devReady;
+ 
+ 	do
+ 	{
+@@ -329,36 +328,15 @@ VIGEM_ERROR vigem_target_add(PVIGEM_CLIENT vigem, PVIGEM_TARGET target)
+ 			// 
+ 			if (vigem_internal_request(vigem->hBusDevice, IOCTL_VIGEM_PLUGIN_TARGET, &plugin, plugin.Size) == ERROR_SUCCESS)
+ 			{
+-				/*
+-				 * This function is announced to be blocking/synchronous, a concept that
+-				 * doesn't reflect the way the bus driver/PNP manager bring child devices
+-				 * to life. Therefore, we send another IOCTL which will be kept pending
+-				 * until the bus driver has been notified that the child device has
+-				 * reached a state that is deemed operational. This request is only
+-				 * supported on drivers v1.17 or higher, so gracefully cause errors
+-				 * of this call as a potential success and keep the device plugged in.
+-				 */
+-				VIGEM_WAIT_DEVICE_READY_INIT(&devReady, plugin.SerialNo);
+-
+-				const DWORD waited = vigem_internal_request(
+-					vigem->hBusDevice, IOCTL_VIGEM_WAIT_DEVICE_READY, &devReady, devReady.Size);
+-
+-				target->State = VIGEM_TARGET_CONNECTED;
+-
+ 				//
+-				// Backwards compatibility with version pre-1.17, where this IOCTL doesn't exist
++				// Selkies: the driver is not asked to say when the device is ready
++				// (IOCTL_VIGEM_WAIT_DEVICE_READY). It answers from a thread, and where the
++				// controller goes before that thread has ended, by a request or with the process,
++				// it waits on the address of the thread's handle as if that were the thread, and
++				// Windows stops. A report or a notification request that comes too early is refused.
+ 				// 
+-				if (waited == ERROR_SUCCESS || waited == ERROR_INVALID_PARAMETER)
+-				{
+-					error = VIGEM_ERROR_NONE;
+-					break;
+-				}
+-
+-				//
+-				// Don't leave device connected if the wait call failed
+-				// 
+-				vigem_target_remove(vigem, target);
+-				error = VIGEM_ERROR_TARGET_NOT_PLUGGED_IN;
++				target->State = VIGEM_TARGET_CONNECTED;
++				error = VIGEM_ERROR_NONE;
+ 				break;
+ 			}
+ 		}
+-- 
+2.53.0
+
