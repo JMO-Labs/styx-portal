@@ -1,0 +1,223 @@
+From 017419f39d42b138f116c8b7fff4897d717eb25d Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sun, 27 Dec 2026 03:52:51 -0500
+Subject: [PATCH 27/28] feat(web): Replace a dead WebSocket as soon as a second
+ one is refused
+
+A path that dies without closing its socket froze the picture for six seconds.
+On a path that was steady, four silent seconds now have the socket worker try a
+second socket beside the first, at an address the server refuses: refused at
+once, the network is up and the first socket's path is dead. A request would go
+out on a pooled connection that died with it.
+---
+ tests/tools/socket_worker_path_audit.ts | 56 +++++++++++++++++--
+ web/selkies-web-core/selkies-ws-core.ts | 72 ++++++++++++++++++++-----
+ 2 files changed, 110 insertions(+), 18 deletions(-)
+
+diff --git a/tests/tools/socket_worker_path_audit.ts b/tests/tools/socket_worker_path_audit.ts
+index cbd4b73ec..1d50b8599 100644
+--- a/tests/tools/socket_worker_path_audit.ts
++++ b/tests/tools/socket_worker_path_audit.ts
+@@ -9,8 +9,9 @@
+  *
+  * The worker source the WebSockets core starts runs over a stand-in WebSocket
+  * and hand-driven timers. Pinned: silence is answered with one echo request and
+- * then a close the page reconnects on; an echo, any other message, or a
+- * draining send buffer keeps the socket; nothing is due before the stream's
++ * then a close the page reconnects on, sooner where the server refuses a second
++ * socket at once; an echo, any other message, or a draining send buffer keeps
++ * the socket; nothing is due before the stream's
+  * first binary message.
+  *
+  * Prints one PASS/FAIL line per check and exits non-zero if any failed.
+@@ -44,12 +45,21 @@ function tick(n: number): void {
+ /** The worker's socket: it keeps what is sent. */
+ class FakeWebSocket {
+   static last: FakeWebSocket;
++  /** The sockets the worker tried beside its own. */
++  static beside: FakeWebSocket[] = [];
++  readonly url: string;
++  onopen: (() => void) | null = null;
++  onerror: (() => void) | null = null;
+   readyState = 1;
+   bufferedAmount = 0;
+   sent: unknown[] = [];
+   closed = false;
+   onmessage: ((event: { data: unknown }) => void) | null = null;
+-  constructor() { FakeWebSocket.last = this; }
++  constructor(url: string) {
++    this.url = url;
++    if (url.endsWith('/api/path')) FakeWebSocket.beside.push(this);
++    else FakeWebSocket.last = this;
++  }
+   send(d: unknown): void { this.sent.push(d); }
+   close(): void { this.closed = true; }
+ }
+@@ -62,8 +72,9 @@ startWorker(workerSource(readSource(CORE), 'SOCKET_WORKER_SRC'), 'socket-worker.
+ /** Opens a socket, `streaming` once its first binary message came. */
+ function open(streaming: boolean): FakeWebSocket {
+   told = [];
++  FakeWebSocket.beside = [];
+   seconds.clear();
+-  post(scope, { type: 'open', url: 'ws://stub', primary: true });
++  post(scope, { type: 'open', url: 'ws://stub/api/websockets', primary: true });
+   if (streaming) FakeWebSocket.last.onmessage!({ data: new ArrayBuffer(8) });
+   return FakeWebSocket.last;
+ }
+@@ -82,6 +93,43 @@ s = open(true);
+ for (let i = 0; i < 10; i++) { tick(4); s.onmessage!({ data: String(s.sent.at(-1)) }); }
+ check('a still screen whose echoes come back stays open', !s.closed && s.sent.length === 10, s.sent.length);
+ 
++/** Opens a socket that hears something every second for ten. */
++function steady(): FakeWebSocket {
++  const socket = open(true);
++  for (let i = 0; i < 10; i++) { tick(1); socket.onmessage!({ data: 'x' }); }
++  return socket;
++}
++
++/** The clock the worker reads, moved by hand. */
++let clock = 0;
++performance.now = (): number => clock;
++s = open(true);
++tick(4);
++check('none is tried on a path that was not steady yet', FakeWebSocket.beside.length === 0);
++s.onmessage!({ data: 'x' });
++for (let i = 0; i < 3; i++) { tick(1); s.onmessage!({ data: 'x' }); }
++tick(4);
++check('nor soon after a long silence', FakeWebSocket.beside.length === 0 && !s.closed);
++
++s = steady();
++tick(3);
++check('no second socket while the echo is young', FakeWebSocket.beside.length === 0);
++tick(1);
++check('then one is tried', FakeWebSocket.beside.length === 1 && !s.closed);
++FakeWebSocket.beside[0].onerror!();
++check('refused at once, it ends the silent socket', s.closed && closes().length === 1 && FakeWebSocket.beside[0].closed, told);
++
++s = steady();
++tick(4);
++clock += 2000;
++FakeWebSocket.beside[0].onerror!();
++check('refused late, it says nothing', !s.closed && closes().length === 0, told);
++
++s = steady();
++tick(4);
++s.onmessage!({ data: String(s.sent.at(-1)) });
++check('an echo drops the second socket and keeps the first', FakeWebSocket.beside[0].closed && FakeWebSocket.beside[0].onerror === null && !s.closed);
++
+ s = open(true);
+ s.bufferedAmount = 1e6;
+ for (let i = 0; i < 30; i++) { s.bufferedAmount -= 1e4; tick(1); }
+diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
+index 96d93fae5..0b5b65ef5 100644
+--- a/web/selkies-web-core/selkies-ws-core.ts
++++ b/web/selkies-web-core/selkies-ws-core.ts
+@@ -953,13 +953,29 @@ const SENT_PROBE_BUSY_MS = 250;
+ const SENT_PROBE_RETRY_MS = 2000;
+ /**
+  * The path watchdog, in one-second ticks of the socket worker in a row with
+- * nothing heard: how many before it asks the server for an echo, and how many
+- * before it takes the path for dead. A router or a tunnel that restarts closes
+- * no socket, and a browser waits minutes before it does; the server, which
+- * hears the page's acks no more, is gone within ten seconds.
++ * nothing heard: how many before it asks the server for an echo, how many before
++ * it tries a second socket beside the first, and how many before it takes the
++ * path for dead without an answer to that. A router or a tunnel that restarts
++ * closes no socket, and a browser waits minutes before it does; the server,
++ * which hears the page's acks no more, is gone within ten seconds. The echo gets
++ * two seconds first: the server's work on a new size can hold it up.
+  */
+ const PATH_ASK_TICKS = 2;
++const PATH_BESIDE_TICKS = 4;
+ const PATH_DEAD_TICKS = 6;
++/**
++ * How soon a second socket is refused where the network is up. The first, still
++ * silent then, has a dead path, or waits out a pause of TCP's that a new one
++ * does not have.
++ */
++const PATH_ANSWER_MS = 1500;
++/**
++ * The ticks without a longer silence than an echo ends that a path needs behind
++ * it before a second socket is tried. A message is heard only once it is whole,
++ * and the first pictures over a slow link, whose rate the server does not know
++ * yet, can take longer than that to arrive.
++ */
++const PATH_STEADY_TICKS = 8;
+ /**
+  * Raw bytes per clipboard chunk, before base64 expansion, and the socket
+  * backlog a transfer waits below before queueing the next.
+@@ -7968,25 +7984,53 @@ function noteVideo(d) {
+ // too, so silence is first answered with a '_sent,<n>' the server echoes. Ticks
+ // are counted, not time: a machine back from sleep gets its echo first. Nothing
+ // is due before the first binary message, while a server may hold the page, nor
+-// while the socket still drains, when the echo waits behind what it holds.
+-let pathTimer = null, quietTicks = 0, queuedAtTick = 0;
++// while the socket still drains, when the echo waits behind what it holds. A
++// second socket the server refuses at once settles it sooner: a request would
++// go out on a pooled connection that died with this one, a socket never does.
++let pathTimer = null, quietTicks = 0, queuedAtTick = 0, steadyTicks = 0, beside = null;
++function dropBeside() {
++  if (!beside) return;
++  beside.onopen = beside.onerror = null;
++  try { beside.close(); } catch (err) {}
++  beside = null;
++}
++function heard() {
++  if (quietTicks > ${PATH_ASK_TICKS}) steadyTicks = 0;
++  quietTicks = 0;
++  dropBeside();
++}
++function tryBeside() {
++  dropBeside();
++  if (navigator.onLine === false) return;
++  const at = performance.now();
++  try { beside = new WebSocket(new URL('path', ws.url).href); } catch (err) { return; }
++  beside.onopen = beside.onerror = () => {
++    dropBeside();
++    if (performance.now() - at < ${PATH_ANSWER_MS}) pathDied();
++  };
++}
++function pathDied() {
++  // A dead path answers no close either, so the page is told at once.
++  const dead = ws;
++  dead.onopen = dead.onerror = dead.onclose = dead.onmessage = null;
++  try { dead.close(); } catch (err) {}
++  socketClosed({ code: 1006, reason: 'path dead', wasClean: false });
++}
+ function watchPath() {
+   pathTimer = setInterval(() => {
+     if (!ws || ws.readyState !== 1 || !receivedBytes) return;
+     const queued = ws.bufferedAmount;
+-    quietTicks = queued < queuedAtTick ? 0 : quietTicks + 1;
++    if (queued < queuedAtTick) heard(); else quietTicks++;
+     queuedAtTick = queued;
++    if (quietTicks <= ${PATH_ASK_TICKS}) steadyTicks++;
+     if (quietTicks === ${PATH_ASK_TICKS}) { try { send('_sent,' + (++sentSeq)); } catch (err) {} }
+-    if (quietTicks < ${PATH_DEAD_TICKS}) return;
+-    // A dead path answers no close either, so the page is told at once.
+-    const dead = ws;
+-    dead.onopen = dead.onerror = dead.onclose = dead.onmessage = null;
+-    try { dead.close(); } catch (err) {}
+-    socketClosed({ code: 1006, reason: 'path dead', wasClean: false });
++    if (quietTicks >= ${PATH_DEAD_TICKS}) pathDied();
++    else if (quietTicks >= ${PATH_BESIDE_TICKS} && steadyTicks >= ${PATH_STEADY_TICKS}) tryBeside();
+   }, 1000);
+ }
+ function socketClosed(ev) {
+   clearInterval(pathTimer);
++  dropBeside();
+   ws = null;
+   self.postMessage({ type: 'close', code: ev.code, reason: ev.reason, wasClean: ev.wasClean });
+ }
+@@ -8149,7 +8193,7 @@ function attach() {
+     } else watchPath();
+     ws.onmessage = (ev) => {
+       let d = ev.data;
+-      quietTicks = 0;
++      heard();
+       if (d instanceof ArrayBuffer) {
+         if (!apart) receivedBytes += d.byteLength;
+         // A 0x09 piece: joined back into the message it cut (joinPiece).
+-- 
+2.53.0
+

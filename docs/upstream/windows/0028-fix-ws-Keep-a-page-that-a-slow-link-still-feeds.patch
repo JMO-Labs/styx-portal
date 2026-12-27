@@ -1,0 +1,205 @@
+From add4c1102a51d68146305c3b7fb5e9135170fa23 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sun, 27 Dec 2026 03:52:51 -0500
+Subject: [PATCH 28/28] fix(ws): Keep a page that a slow link still feeds
+
+The first picture went out whole, before any stamp had read the path, and a
+page over 200 kbit/s heard nothing for the six seconds it takes a path for dead
+in. A long frame toward a path not read yet now goes in pieces. The server for
+its part dropped a socket whose proxy took nothing for ten seconds while the
+page went on counting what the proxy held: what the page counts is progress too.
+---
+ crates/selkies/src/ws/client.rs | 111 +++++++++++++++++++++++++++++---
+ crates/selkies/src/ws/flight.rs |  11 ++++
+ 2 files changed, 113 insertions(+), 9 deletions(-)
+
+diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
+index 6f94b4c39..bad44e28d 100644
+--- a/crates/selkies/src/ws/client.rs
++++ b/crates/selkies/src/ws/client.rs
+@@ -13,8 +13,8 @@
+ //! order they were queued. A send waits for its frame to be handed to the kernel, which a
+ //! far or slow path takes seconds to do for a key frame; the wait is bounded by progress
+ //! rather than by time (`send_live`): a watch probes every `SEND_PROBE_SECONDS` for the
+-//! bytes the peer acknowledged (`TCP_INFO`, else the unsent backlog shrinking) and aborts
+-//! the socket once nothing moved for `SEND_STALL_SECONDS`. Nothing is canceled on the way, so
++//! bytes the peer acknowledged (`TCP_INFO`, else the unsent backlog shrinking) and those the
++//! page counted, and aborts the socket once nothing moved for `SEND_STALL_SECONDS`. Nothing is canceled on the way, so
+ //! a slow socket stays usable and the drain its other senders share is left alone. A dead
+ //! socket is aborted, never closed: a close frame would queue behind the very backlog the
+ //! peer stopped taking.
+@@ -92,6 +92,10 @@ pub const PIECE_NARROWED_S: f64 = 0.05;
+ pub const PIECE_STARVES_S: f64 = 0.15;
+ /// The least piece worth its two bytes of header and its write.
+ const PIECE_MIN_BYTES: usize = 1200;
++/// The piece of a frame toward a path no stamp has read yet (`Flight::rate`), written as fast
++/// as the socket takes it: the page hears a message only once it is whole, and takes a path it
++/// hears nothing on for six seconds for dead, which the first picture alone takes at 200 kbit/s.
++const PIECE_UNREAD_BYTES: usize = 16 * 1024;
+ /// The longest a frame's pieces take, whatever the path read: a pace read off a path that
+ /// delivered little while it was paced would otherwise hold the frame, and the picture,
+ /// behind it for as long as no frame completes to read a new one.
+@@ -704,12 +708,17 @@ impl Client {
+ 
+     /// A count that grows while the peer takes what was written: the bytes it acknowledged
+     /// where the kernel reports them, else the write backlog negated, so a backlog that
+-    /// shrinks reads as growth; `None` when nothing can say.
++    /// shrinks reads as growth; `None` when nothing can say. The bytes the page counted
++    /// (`Flight::delivered`) are added: a proxy before a slow link takes nothing for longer
++    /// than `SEND_STALL_SECONDS` while it empties what it took, and the page hears it all the
++    /// while.
+     pub fn peer_progress(&self) -> Option<i64> {
+-        if let Some(acked) = self.link.bytes_acked() {
+-            return Some(acked);
+-        }
+-        self.write_backlog().map(|b| -b)
++        let taken = self
++            .link
++            .bytes_acked()
++            .or_else(|| self.write_backlog().map(|backlog| -backlog))?;
++        let counted = self.flight.lock().delivered();
++        Some(taken.saturating_add(i64::try_from(counted).unwrap_or(i64::MAX)))
+     }
+ 
+     fn enqueue(
+@@ -1347,7 +1356,8 @@ struct Pieces {
+ 
+ impl Pieces {
+     /// `out` cut into pieces, where it is a video frame toward a page that joins them and would
+-    /// hold a narrowed path past `PIECE_S` in one write; `None` to write it whole.
++    /// hold a narrowed path past `PIECE_S` in one write, or is longer than
++    /// `PIECE_UNREAD_BYTES` on a path not read yet; `None` to write it whole.
+     fn cut(client: &Client, out: &Outgoing) -> Option<Pieces> {
+         if out.bulk.is_none() || !client.frag() || client.link.sends_apart() {
+             return None;
+@@ -1361,7 +1371,19 @@ impl Pieces {
+         if client.path_drained() {
+             return None;
+         }
+-        let narrow = client.narrowed_path(now())?;
++        let Some(narrow) = client.narrowed_path(now()) else {
++            let unread = client.flight.lock().rate(now()).is_none();
++            return (unread && data.len() > PIECE_UNREAD_BYTES).then(|| Pieces {
++                data: data.clone(),
++                frame: frame_id(data),
++                sent: 0,
++                piece: PIECE_UNREAD_BYTES,
++                rate: f64::INFINITY,
++                due: 0.0,
++                began: now(),
++                marks: 0,
++            });
++        };
+         let probed = client.probed_path(now()).unwrap_or(narrow);
+         let piece = ((narrow * PIECE_S) as usize).max(PIECE_MIN_BYTES);
+         // A frame the path, as it showed last, takes within a piece's time goes whole.
+@@ -2500,6 +2522,45 @@ mod tests {
+         writer.abort();
+     }
+ 
++    /// A long frame toward a path no stamp has read goes in pieces, none of them held back, so
++    /// the page hears the first picture arrive over a slow link; a short one goes whole, and so
++    /// does a long one once the path was read and is not narrowed.
++    #[tokio::test]
++    async fn a_long_frame_goes_in_pieces_until_the_path_is_read() {
++        let (client, _, _, writer) = logged_socket(19);
++        client.set_frag();
++        let alone: Waiting = Arc::new(|| false);
++        let cut = |len: usize| {
++            let out = Outgoing {
++                frame: video(1, len),
++                done: None,
++                stale_at: None,
++                bulk: Some(alone.clone()),
++                path_ping: false,
++                reply: false,
++            };
++            Pieces::cut(&client, &out)
++        };
++        assert!(cut(10_000).is_none(), "short");
++        let mut pieces = cut(150_000).unwrap();
++        assert_eq!((pieces.rate, pieces.marks), (f64::INFINITY, 0));
++        let mut whole = Vec::new();
++        loop {
++            let (message, _, last) = pieces.next();
++            let piece = message.into_payload();
++            assert!(piece.len() <= PIECE_UNREAD_BYTES + 2);
++            whole.extend_from_slice(&piece[2..]);
++            if last {
++                break;
++            }
++        }
++        assert_eq!(whole, pieces.data);
++        let at = now();
++        client.flight.lock().read_at(5_000_000.0, at);
++        assert!(cut(150_000).is_none(), "read, and not narrowed");
++        writer.abort();
++    }
++
+     /// A frame a paced path takes longer than `PIECE_STARVES_S` to carry starves the audio,
+     /// and one past `PIECE_NARROWED_S` narrows it, and its pieces say so; one cut that crosses
+     /// within that does neither, and nor does any once the path is no longer paced.
+@@ -2911,6 +2972,38 @@ mod tests {
+         fast.stop();
+     }
+ 
++    /// A socket whose proxy takes nothing outlasts the stall bound while the page goes on
++    /// counting what the proxy took before, and is dropped once that stops too.
++    #[tokio::test]
++    async fn a_page_that_goes_on_counting_keeps_a_socket_that_takes_nothing() {
++        let short = Liveness {
++            stall_s: 1.0,
++            probe_s: 0.1,
++        };
++        let socket = FakeSocket::new(1, 0.0, 600 * 1024, short);
++        socket
++            .client
++            .flight
++            .lock()
++            .wrote(600 * 1024, now(), true, Some(1), true, false);
++        let start = now();
++        let page = socket.client.clone();
++        let counting = tokio::spawn(async move {
++            for tick in 1..=10 {
++                tokio::time::sleep(Duration::from_millis(250)).await;
++                stamp(&page, tick * 5_000, 0);
++            }
++        });
++        let dropped = broadcast(std::slice::from_ref(&socket.client), "cursor,x")
++            .await
++            .await;
++        let took = now() - start;
++        counting.await.unwrap();
++        assert_eq!(dropped, vec![1]);
++        assert!((3.0..5.0).contains(&took), "dropped after {took:.1} s");
++        socket.stop();
++    }
++
+     #[tokio::test]
+     async fn a_gzip_capable_client_takes_large_text_compressed() {
+         let page = Page::new(3, "controller");
+diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
+index 08923cc27..ec1af554a 100644
+--- a/crates/selkies/src/ws/flight.rs
++++ b/crates/selkies/src/ws/flight.rs
+@@ -1026,6 +1026,17 @@ impl Flight {
+             .reduce(f64::max)
+     }
+ 
++    /// The bytes of the binary messages the page has counted.
++    pub fn delivered(&self) -> u64 {
++        self.delivered
++    }
++
++    /// The path read delivering `rate` bytes a second at `now`.
++    #[cfg(test)]
++    pub fn read_at(&mut self, rate: f64, now: f64) {
++        self.rates.push_back((now, rate));
++    }
++
+     /// Whether bulk frames are paced to what the path delivers.
+     pub fn paced(&self) -> bool {
+         self.paced
+-- 
+2.53.0
+
