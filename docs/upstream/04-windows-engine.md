@@ -18,6 +18,7 @@
 | `0021` WebTransport | Not offered by an engine on the loopback, which no page's UDP reaches. | Yes. |
 | `0022` pointer in the picture | A page that asked for the pointer painted into the picture, as a phone does, ends that request with its socket; the next page saw two pointers. | Yes, both platforms. |
 | `0023` first picture | One log line per capture says how long its first picture took. | Maybe. |
+| `0024` quiet stream's cut | Corrects `0019`: a cut is kept or taken back by what the encoder made, frames left out included. `0019` alone kept the cut of a quiet desktop. | Yes, with `0019` (selkies PR 976). |
 
 The agent also passes `--gamepad-driver=vigembus`: upstream uses ViGEmBus only where it is named.
 
