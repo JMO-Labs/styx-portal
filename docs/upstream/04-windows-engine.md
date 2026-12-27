@@ -20,7 +20,9 @@
 | `0023` first picture | One log line per capture says how long its first picture took. | Maybe. |
 | `0024` quiet stream's cut | Corrects `0019`: a cut is kept or taken back by what the encoder made, frames left out included. `0019` alone kept the cut of a quiet desktop. | Yes, with `0019` (selkies PR 976). |
 | `0025` every page's cursor request | Completes `0022`: the cursor stays while any page asks for it, and `p,1` counts as asking. Our page sends both messages; upstream's newer one sends `p,1` alone on a Windows desktop. | Merged, with `0022`. |
-| `0026` dead WebRTC path | A path that gave packets steadily and then nothing for 3 s, while the server answers a request, is replaced at once: 3.5 s without a picture instead of 7 to 8. | Yes. |
+| `0026` dead WebRTC path | A path that gave packets steadily and then nothing for 3 s, while the server answers a request, is replaced at once: 3.5 s without a picture instead of 7 to 8. | Sent (selkies PR 988). |
+| `0027` dead WebSocket | On a path that was steady for 8 s, four silent seconds have the page try a second socket. Refused at once, the network is up and the first one's path is dead: about 4 s without a picture instead of 6. | Yes. |
+| `0028` very slow links | At 200 kbit/s the page dropped a working connection 8 s in, and the server another 25 s in. The first picture now goes in pieces, and what the page counts is progress to the server. | Yes. |
 
 The agent also passes `--gamepad-driver=vigembus`: upstream uses ViGEmBus only where it is named.
 
