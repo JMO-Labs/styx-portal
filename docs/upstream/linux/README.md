@@ -1,10 +1,10 @@
 # Linux engine patches
 
-The Linux agent's engine is built from the same source as the Windows one: selkies main at `4425ced1`,
+The Linux agent's engine is built from the same source as the Windows one: selkies main at `77a9273d`,
 then every patch in [`../windows`](../windows), then the ones here.
 
 ```sh
-git worktree add ../styx-linux 4425ced1 && cd ../styx-linux
+git worktree add ../styx-linux 77a9273d && cd ../styx-linux
 git am <this repo>/docs/upstream/windows/*.patch <this repo>/docs/upstream/linux/*.patch
 ```
 

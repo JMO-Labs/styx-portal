@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 56018713498e454898cc9e5ab93a657a8d557a95 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 20:33:00 -0500
 Subject: [PATCH] fix(clipboard): Carry a portal-captured Mutter's clipboard
@@ -243,7 +243,7 @@ index d7326a9d0..d91b715ac 100644
                  seat.clipboard_unwatch_app(display.to_string());
              }
 diff --git a/crates/selkies/src/input/tests.rs b/crates/selkies/src/input/tests.rs
-index ae9c3f99c..f08ce8699 100644
+index 552209cdf..823db101f 100644
 --- a/crates/selkies/src/input/tests.rs
 +++ b/crates/selkies/src/input/tests.rs
 @@ -3749,6 +3749,30 @@ fn which_socket_input_and_clipboard_are_aimed_at() {
@@ -277,3 +277,6 @@ index ae9c3f99c..f08ce8699 100644
  #[tokio::test]
  async fn a_session_without_a_nested_compositor_leaves_the_users_desktop_alone() {
      let (runtime, _listeners) = live_sockets(&["wayland-1", "wayland-0"]);
+-- 
+2.53.0
+

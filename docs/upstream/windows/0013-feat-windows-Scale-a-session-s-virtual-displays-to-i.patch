@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 465496913bc8c0b3e4d19efc95bcb5a1f1f26a38 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:15:25 -0500
 Subject: [PATCH] feat(windows): Scale a session's virtual displays to its
@@ -67,7 +67,7 @@ index b49354eb7..9034490c2 100644
  
  /// The cursor size is a Windows accessibility setting; the session does not change it.
 diff --git a/crates/selkies/src/display/geometry.rs b/crates/selkies/src/display/geometry.rs
-index a9479299d..71c2e3963 100644
+index 93b16837d..a336ba8ff 100644
 --- a/crates/selkies/src/display/geometry.rs
 +++ b/crates/selkies/src/display/geometry.rs
 @@ -69,10 +69,19 @@ pub fn cursor_size_for_dpi(dpi: f64, base_size: i32) -> i32 {
@@ -321,7 +321,7 @@ index 000000000..4d93b9832
 +    }
 +}
 diff --git a/crates/selkies/src/settings/mod.rs b/crates/selkies/src/settings/mod.rs
-index 399b8b316..1a0db1955 100644
+index 36126d3a3..ec7d153ca 100644
 --- a/crates/selkies/src/settings/mod.rs
 +++ b/crates/selkies/src/settings/mod.rs
 @@ -1643,8 +1643,8 @@ impl Settings {
@@ -335,3 +335,6 @@ index 399b8b316..1a0db1955 100644
              {
                  entry.insert("locked".into(), json!(true));
              }
+-- 
+2.53.0
+

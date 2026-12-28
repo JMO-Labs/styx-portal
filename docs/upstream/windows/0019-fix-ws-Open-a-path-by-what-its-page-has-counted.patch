@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From dfaf4e1db142fa7881439030c4d790e60517b679 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 09:12:24 -0500
 Subject: [PATCH] fix(ws): Open a path by what its page has counted
@@ -18,10 +18,10 @@ trips and a narrow one is read late while little stands on it.
  3 files changed, 103 insertions(+), 4 deletions(-)
 
 diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
-index 2ad733da7..f72a0cf2e 100644
+index 0bd5d149b..b5e63ff8f 100644
 --- a/crates/selkies/src/ws/client.rs
 +++ b/crates/selkies/src/ws/client.rs
-@@ -1314,6 +1314,17 @@ impl Client {
+@@ -1362,6 +1362,17 @@ impl Client {
          back
      }
  
@@ -40,7 +40,7 @@ index 2ad733da7..f72a0cf2e 100644
      pub fn renumbered(&self) {
          self.flight.lock().renumbered();
 diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
-index 62cc85fa0..bd2d00ffe 100644
+index 789ef1e0e..36de6ef8b 100644
 --- a/crates/selkies/src/ws/flight.rs
 +++ b/crates/selkies/src/ws/flight.rs
 @@ -78,6 +78,14 @@
@@ -68,7 +68,7 @@ index 62cc85fa0..bd2d00ffe 100644
  /// How long a path is paced on end before the least round trip of the stretch is the floor.
  pub const FLIGHT_PACED_MAX_S: f64 = 30.0;
  /// The most rates a paced path delivered at that its narrow rate is read off, and the oldest:
-@@ -328,6 +339,9 @@ pub struct Flight {
+@@ -333,6 +344,9 @@ pub struct Flight {
      counted_frame: Option<u16>,
      /// Where the frames' numbering last started over (`renumbered`).
      numbering: Numbering,
@@ -78,7 +78,7 @@ index 62cc85fa0..bd2d00ffe 100644
  }
  
  /// Where a stream's frame ids stand after they started over.
-@@ -355,6 +369,29 @@ impl Flight {
+@@ -360,6 +374,29 @@ impl Flight {
          self.counted_frame
      }
  
@@ -108,7 +108,7 @@ index 62cc85fa0..bd2d00ffe 100644
      /// The ids of the frames written from here on start over.
      pub fn renumbered(&mut self) {
          self.numbering = Numbering::Unwritten;
-@@ -412,7 +449,9 @@ impl Flight {
+@@ -417,7 +454,9 @@ impl Flight {
          self.bulk_written = self.written;
          // Only a page that stamps has its frames told apart: one that does not is never
          // judged.
@@ -119,7 +119,7 @@ index 62cc85fa0..bd2d00ffe 100644
              self.out.clear();
              return;
          }
-@@ -733,7 +772,7 @@ impl Flight {
+@@ -751,7 +790,7 @@ impl Flight {
          self.asked_at = now;
          self.bound = bound;
          if !self.trusted {
@@ -128,7 +128,7 @@ index 62cc85fa0..bd2d00ffe 100644
          }
          let Some(mark) = self.mark(now) else {
              // No stamp says what this path holds: it is not judged.
-@@ -777,6 +816,7 @@ impl Flight {
+@@ -795,6 +834,7 @@ impl Flight {
          let late = mark - oldest > self.late_line();
          if late && !self.paced {
              self.paced = true;
@@ -136,7 +136,7 @@ index 62cc85fa0..bd2d00ffe 100644
              // The rates of the path as it was say nothing of what it carries now.
              self.rates.clear();
              self.paced_at = now;
-@@ -787,7 +827,7 @@ impl Flight {
+@@ -805,7 +845,7 @@ impl Flight {
              self.last_round_trip = 0.0;
          }
          if !self.paced {
@@ -145,7 +145,7 @@ index 62cc85fa0..bd2d00ffe 100644
          }
          let fits = self.fits(now, 0);
          if fits && !late && !more {
-@@ -842,6 +882,9 @@ impl Flight {
+@@ -863,6 +903,9 @@ impl Flight {
      /// Whether a frame of `len` bytes goes at `now` behind what is in flight: the path is
      /// not judged, nothing written is uncounted, or it all fits on time (`fits`).
      fn holds(&self, now: f64, len: usize) -> bool {
@@ -155,7 +155,7 @@ index 62cc85fa0..bd2d00ffe 100644
          !self.trusted
              || !self.paced
              || self.mark(now).is_none()
-@@ -857,7 +900,7 @@ impl Flight {
+@@ -878,7 +921,7 @@ impl Flight {
      /// last frame the page counted, whether a key frame is in flight, and whether anything is.
      pub fn bulk_pacing(&mut self, now: f64, span: f64, len: usize) -> BulkPacing {
          BulkPacing {
@@ -164,7 +164,7 @@ index 62cc85fa0..bd2d00ffe 100644
              room: self.would_clear(now, len),
              crossing: self
                  .rate(now)
-@@ -2031,6 +2074,46 @@ mod tests {
+@@ -2212,6 +2255,46 @@ mod tests {
          }
      }
  
@@ -212,7 +212,7 @@ index 62cc85fa0..bd2d00ffe 100644
      fn a_stream_the_narrowed_path_still_carries_is_not_paced() {
          // 1 Mbit/s of 2 KiB frames over a path narrowed to 1.5 Mbit/s: nothing waits, at
 diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
-index 4b20cb94d..3bdbe1010 100644
+index 5d5b24054..ea1769204 100644
 --- a/crates/selkies/src/ws/handler.rs
 +++ b/crates/selkies/src/ws/handler.rs
 @@ -950,6 +950,9 @@ impl Connection {
@@ -225,7 +225,7 @@ index 4b20cb94d..3bdbe1010 100644
              let back_ms = stamp.map_or(0.0, |(sent_ms, received)| {
                  let said = Said {
                      received,
-@@ -1319,6 +1322,7 @@ impl Connection {
+@@ -1333,6 +1336,7 @@ impl Connection {
                      link.lock().forget_path();
                  }
                  service.reopen_rate(display_id, parsed.cc_start_kbps.as_ref());
@@ -233,7 +233,7 @@ index 4b20cb94d..3bdbe1010 100644
                  service.seed_floor(&self.client);
              }
              self.client
-@@ -1373,6 +1377,7 @@ impl Connection {
+@@ -1387,6 +1391,7 @@ impl Connection {
                  Arc::new(parking_lot::Mutex::new(link)),
              );
          }
@@ -241,3 +241,6 @@ index 4b20cb94d..3bdbe1010 100644
          service.seed_floor(&self.client);
          // The page stops being a capture candidate with its socket still open.
          service.deps.webcam.demand_sync(service.clone()).await;
+-- 
+2.53.0
+

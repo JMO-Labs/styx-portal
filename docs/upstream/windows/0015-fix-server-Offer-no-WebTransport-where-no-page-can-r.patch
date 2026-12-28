@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 30af8148198a7f97ffae451292f8cbd740f57626 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 17:46:42 -0500
 Subject: [PATCH] fix(server): Offer no WebTransport where no page can reach it
@@ -10,7 +10,7 @@ Subject: [PATCH] fix(server): Offer no WebTransport where no page can reach it
  3 files changed, 13 insertions(+), 4 deletions(-)
 
 diff --git a/crates/selkies/src/server/stack.rs b/crates/selkies/src/server/stack.rs
-index 6bc937b0b..735f38eaa 100644
+index 031b7bc3e..c529b7daf 100644
 --- a/crates/selkies/src/server/stack.rs
 +++ b/crates/selkies/src/server/stack.rs
 @@ -118,8 +118,8 @@ pub struct WsStreaming {
@@ -25,10 +25,10 @@ index 6bc937b0b..735f38eaa 100644
          mode != "webtransport" || self.webtransport.has_addrs()
      }
 diff --git a/crates/selkies/src/wt/mod.rs b/crates/selkies/src/wt/mod.rs
-index 7028ea67c..507b9b0d4 100644
+index 7224c5f8d..56f714f4a 100644
 --- a/crates/selkies/src/wt/mod.rs
 +++ b/crates/selkies/src/wt/mod.rs
-@@ -248,9 +248,10 @@ impl WebTransport {
+@@ -246,9 +246,10 @@ impl WebTransport {
          *self.addrs.lock() = addrs;
      }
  
@@ -60,3 +60,6 @@ index ab6b6c708..e941b309a 100644
  }
  
  /// Audio comes in datagrams, and bulk messages in shards of their own, numbered; a page is told
+-- 
+2.53.0
+

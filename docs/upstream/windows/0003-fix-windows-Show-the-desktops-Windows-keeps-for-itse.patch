@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 31623a66efb304c75aeedd742d665f020a2ac09b Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:51:03 -0500
 Subject: [PATCH] fix(windows): Show the desktops Windows keeps for itself only
@@ -96,7 +96,7 @@ index 1f8a6fc19..0d62315c9 100644
 +    }
 +}
 diff --git a/crates/pixelflux/src/windows/source.rs b/crates/pixelflux/src/windows/source.rs
-index 2e9421456..7ae8fe4e7 100644
+index c3c0d39cf..f327860d0 100644
 --- a/crates/pixelflux/src/windows/source.rs
 +++ b/crates/pixelflux/src/windows/source.rs
 @@ -136,7 +136,7 @@ impl Source {
@@ -108,3 +108,6 @@ index 2e9421456..7ae8fe4e7 100644
          }
          let monitor = monitors::on(device).ok_or_else(|| format!("{device} shows no monitor"))?;
          let factory = adapters::factory()?;
+-- 
+2.53.0
+

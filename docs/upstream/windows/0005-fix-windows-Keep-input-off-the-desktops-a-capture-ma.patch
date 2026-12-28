@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 527ded9f291abe506e9b3302fbe797df9e94277d Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:01:36 -0500
 Subject: [PATCH] fix(windows): Keep input off the desktops a capture may not
@@ -16,7 +16,7 @@ its own account.
  4 files changed, 45 insertions(+), 20 deletions(-)
 
 diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
-index f01d70b93..e18f3de9c 100644
+index e733466f4..945cff697 100644
 --- a/crates/pixelflux/src/lib.rs
 +++ b/crates/pixelflux/src/lib.rs
 @@ -191,8 +191,8 @@ pub use wayland::compositor::{
@@ -94,10 +94,10 @@ index 0d62315c9..fc9fbdd1a 100644
              let _ = CloseDesktop(input);
              return Err(format!("SetThreadDesktop: {e}"));
 diff --git a/crates/pixelflux/src/windows/mod.rs b/crates/pixelflux/src/windows/mod.rs
-index f5a3f5c45..0ebe45199 100644
+index d9f19e11e..8e633742d 100644
 --- a/crates/pixelflux/src/windows/mod.rs
 +++ b/crates/pixelflux/src/windows/mod.rs
-@@ -50,6 +50,7 @@ mod wgc;
+@@ -52,6 +52,7 @@ mod wgc;
  pub use adapters::gpu_present;
  pub(crate) use adapters::{open_media_foundation, open_texture_encoder, probe as probe_adapter};
  pub use capture::{ScreenCapture, screenshot_png, shutdown};
@@ -175,3 +175,6 @@ index e489e47de..3f38d3dda 100644
      }
  }
  
+-- 
+2.53.0
+

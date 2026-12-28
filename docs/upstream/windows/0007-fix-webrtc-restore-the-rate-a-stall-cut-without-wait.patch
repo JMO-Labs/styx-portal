@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 46bdf0c667b18802eb3cff997a47b7723ee0a7dd Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 01:54:20 -0500
 Subject: [PATCH] fix(webrtc): restore the rate a stall cut without waiting out
@@ -18,7 +18,7 @@ least. The restore still takes both clean ticks.
  4 files changed, 87 insertions(+), 17 deletions(-)
 
 diff --git a/crates/selkies/src/webrtc/engine.rs b/crates/selkies/src/webrtc/engine.rs
-index 4a572c88b..e09304d55 100644
+index 2c4bef6fd..1087c3c81 100644
 --- a/crates/selkies/src/webrtc/engine.rs
 +++ b/crates/selkies/src/webrtc/engine.rs
 @@ -77,8 +77,8 @@ use crate::stats::stats_request;
@@ -32,7 +32,7 @@ index 4a572c88b..e09304d55 100644
  };
  use crate::webrtc::relay::{MediaRelay, RelaySource};
  use crate::webrtc::uplink::{MicState, WebcamState};
-@@ -2060,7 +2060,7 @@ impl RtcEngine {
+@@ -2063,7 +2063,7 @@ impl RtcEngine {
      }
  
      /// Each peer's display, its path queue in s, and what its path delivered while it stood.
@@ -41,7 +41,7 @@ index 4a572c88b..e09304d55 100644
          let peers: Vec<(String, String, Peer)> = self
              .peers
              .lock()
-@@ -2069,8 +2069,8 @@ impl RtcEngine {
+@@ -2072,8 +2072,8 @@ impl RtcEngine {
              .collect();
          let mut out = Vec::with_capacity(peers.len());
          for (id, display, peer) in peers {
@@ -261,3 +261,6 @@ index b4f2ba8bf..78e513878 100644
      #[test]
      fn a_slower_path_restores_nothing() {
          let mut steer = CongestionSteer::default();
+-- 
+2.53.0
+
