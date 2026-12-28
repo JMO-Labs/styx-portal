@@ -16,6 +16,8 @@ pub const TERMINATE_GRACE: Duration = Duration::from_secs(10);
 const ENGINE_LOG_MAX: u64 = 10 << 20;
 const BACKOFF_MIN: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// An engine that ran this long is not in a crash loop: it is replaced at once.
+const RAN: Duration = Duration::from_secs(60);
 
 /// Bind `127.0.0.1:0`, read the port, close.
 pub fn pick_free_port() -> io::Result<u16> {
@@ -27,6 +29,7 @@ pub struct Supervisor {
     state_dir: PathBuf,
     port: u16,
     proc: Option<Box<dyn EngineProcess>>,
+    started: Option<Instant>,
     next_start: Option<Instant>,
     backoff: Duration,
     last_restart: Option<Instant>,
@@ -40,6 +43,7 @@ impl Supervisor {
             state_dir,
             port,
             proc: None,
+            started: None,
             next_start: None,
             backoff: BACKOFF_MIN,
             last_restart: None,
@@ -62,13 +66,21 @@ impl Supervisor {
             None => false,
         };
         if exited {
+            let ran = self
+                .started
+                .is_some_and(|t| now.saturating_duration_since(t) > RAN);
+            let wait = if ran { Duration::ZERO } else { self.backoff };
             tracing::warn!(
-                backoff_s = self.backoff.as_secs(),
+                backoff_s = wait.as_secs(),
                 "engine exited; restart scheduled"
             );
             self.proc = None;
-            self.next_start = Some(now + self.backoff);
-            self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+            self.next_start = Some(now + wait);
+            self.backoff = if ran {
+                BACKOFF_MIN
+            } else {
+                (self.backoff * 2).min(BACKOFF_MAX)
+            };
         }
     }
 
@@ -88,6 +100,7 @@ impl Supervisor {
         match res {
             Ok(p) => {
                 self.proc = Some(p);
+                self.started = Some(now);
                 self.next_start = None;
             }
             Err(e) => {
@@ -226,6 +239,21 @@ mod tests {
             assert_eq!(p.spawns(), spawns + 1);
         }
         assert_eq!(deltas, [2, 4, 8, 16, 32, 60, 60]);
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_ran_is_replaced_at_once_and_one_that_did_not_waits() {
+        let (p, mut s, _d) = sup();
+        let t = Instant::now();
+        s.ensure_running(&json!({}), t);
+        die(&p);
+        let t = t + Duration::from_secs(61);
+        s.ensure_running(&json!({}), t);
+        assert_eq!(p.spawns(), 2, "replaced in the same pass");
+        die(&p);
+        s.ensure_running(&json!({}), t);
+        assert_eq!(p.spawns(), 2, "dead at once: a crash loop");
+        assert_eq!((s.next_start().unwrap() - t).as_secs(), 2);
     }
 
     #[tokio::test]

@@ -324,3 +324,29 @@ def test_a_lost_gateway_is_back_without_waiting_for_the_next_heartbeat(tmp_path,
     monkeypatch.setattr(styx_agent, "sync_stream_mode", spy)
     assert h.run() == 0
     assert back == [(0.0 if how == "dropped" else 2.0, 2)]
+
+
+@pytest.mark.parametrize("ran", [True, False])
+def test_a_lost_engine_is_replaced_by_the_standby_at_once_unless_it_died_young(
+        tmp_path, monkeypatch, ran):
+    back = []
+
+    def script(h, n):
+        if n == (4 if ran else 1):          # 30 s a pass
+            h.lost_at, h.standby = h.now, h.procs["standby"]
+            h.procs["selkies"].alive = False
+        if n == (5 if ran else 2):
+            back.append((h.now - h.lost_at, h.procs["selkies"] is h.standby,
+                         (tmp_path / "selkies-port").read_text() == str(h.standby.styx_port),
+                         h.procs["standby"].poll() is None))
+            return "revoke"
+        return None
+    h = Harness(tmp_path, monkeypatch, script)
+    real = styx_agent.sync_stream_mode
+
+    def spy(path, procs, last):
+        h.procs = procs
+        return real(path, procs, last)
+    monkeypatch.setattr(styx_agent, "sync_stream_mode", spy)
+    assert h.run() == 0
+    assert back == [(0.0 if ran else 2.0, True, True, True)]
