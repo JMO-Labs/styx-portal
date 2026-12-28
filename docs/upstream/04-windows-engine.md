@@ -22,7 +22,8 @@
 | `0024` lint | A check of our own test tool. | No. |
 | `0025` picture first | The page asks for the dashboard once the stream shows, so on a slow link the picture does not wait for the panel: 29 s to 12 s at 200 kbit/s. | Taken (selkies PR 1025). |
 | `0026` strict policy | The core asks for the panel as well, where a proxy's policy refuses the scripts in the page. | Theirs (4bc718d79). |
-| `0027` panel in turn | On a link under about 1 Mbit/s the panel's scripts come one after another, so the stream keeps more of it: the longest pause at 200 kbit/s falls from 1.6-2.5 s to 1.0-1.3 s. | Sent (selkies PR 1038). |
+| `0027` panel in turn | On a link under about 1 Mbit/s the panel's scripts come one after another, so the stream keeps more of it: the longest pause at 200 kbit/s falls from 1.6-2.5 s to 1.0-1.3 s. | Taken (selkies PR 1038). |
+| `0028` smaller core | The core's workers no longer carry their modules' comments: 212 KB gzipped for 223 KB, so the first picture comes 0.4 s sooner at 200 kbit/s. | Taken (selkies PR 1041). |
 
 Upstream has taken our kept capture size (957), shut clipboard (958), composited cursor (980), black first picture (981) and dead WebRTC path (988), so they are patches no more. The base holds the fixes of the 2.3.2 security release (GHSA-jw9g-cp92-g9m6).
 
