@@ -1,0 +1,75 @@
+From 7de0f1f65d347c7f517bb33f0d658078abbae83b Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Sun, 27 Dec 2026 20:08:20 -0500
+Subject: [PATCH 27/27] feat(web): Ask for the dashboard's scripts in turn on a
+ slow link
+
+Asked for together, the dashboard's scripts take five connections, and the one
+the stream has gets a sixth of a slow link until they are in. Where the core
+took more than three seconds to come, they are now asked for one after another.
+
+Longest pause of the picture in the 45 s after it first came, at 200 kbit/s and
+a 200 ms round trip: 1.6 to 2.5 s before, 1.0 to 1.3 s now. The dashboard comes
+10 s later there; nothing changes above about 1 Mbit/s.
+---
+ web/selkies-web-core/lib/core-first.ts | 34 +++++++++++++++++++-------
+ 1 file changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/web/selkies-web-core/lib/core-first.ts b/web/selkies-web-core/lib/core-first.ts
+index e225281c2..e52dfb61f 100644
+--- a/web/selkies-web-core/lib/core-first.ts
++++ b/web/selkies-web-core/lib/core-first.ts
+@@ -28,25 +28,41 @@ import type { Plugin } from 'vite';
+  * it is five seconds after a core that came: a host may have no picture to
+  * send, and the dashboard is where the user finds out why.
+  *
++ * Where the core took more than three seconds to come, they are asked for one
++ * after another: each connection takes a share of a slow link, and the stream,
++ * which has one, would get a sixth of it.
++ *
+  * `reloadOnLostFile` (`page-reload.ts`) counts the scripts held back among the
+  * files yet to come, so it watches the new ones as it does the others.
+  *
+  * The pages carry this function's source, so it uses nothing outside itself. The
+  * core calls it as well: a proxy's Content-Security-Policy may refuse the scripts
+  * written into the page, and the core is a file of its own. Whoever asks second
+- * finds nothing held back.
++ * finds the page marked as asked for.
+  * @param coreCame Whether the core calls it, so has come.
+  */
+ export function loadAfterPicture(coreCame = false): void {
+     const ask = (): void => {
+-        for (const held of document.querySelectorAll<HTMLLinkElement>('link[rel=after-core]')) held.rel = 'modulepreload';
+-        for (const held of document.querySelectorAll<HTMLScriptElement>('script[type=after-core]')) {
+-            const script = document.createElement('script');
+-            script.type = 'module';
+-            script.crossOrigin = held.crossOrigin;
+-            script.src = held.src;
+-            held.replaceWith(script);
+-        }
++        const page = document.documentElement.dataset;
++        if (page.dashboard) return;
++        page.dashboard = 'asked';
++        const held = [...document.querySelectorAll<HTMLLinkElement>('link[rel=after-core]'), ...document.querySelectorAll<HTMLScriptElement>('script[type=after-core]')];
++        const next = (): void => {
++            const file = held.shift();
++            if (file instanceof HTMLLinkElement) {
++                file.onload = file.onerror = next;
++                file.rel = 'modulepreload';
++            } else if (file) {
++                const script = document.createElement('script');
++                script.type = 'module';
++                script.crossOrigin = file.crossOrigin;
++                script.src = file.src;
++                script.onload = script.onerror = next;
++                file.replaceWith(script);
++            }
++        };
++        const slow = performance.getEntriesByType('resource').some((file) => file.name.endsWith('/selkies-core.js') && file.duration > 3000);
++        for (let n = slow ? 1 : held.length; n > 0; n--) next();
+     };
+     const settled = ({ type, target }: Event): void => {
+         if (!(target instanceof HTMLScriptElement) || !target.matches('[src$="selkies-core.js"]')) return;
+-- 
+2.53.0
+

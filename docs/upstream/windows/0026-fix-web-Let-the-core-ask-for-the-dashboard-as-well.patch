@@ -1,0 +1,189 @@
+From b4490cd5365fa6cf4fc8c358fcc0e7d11f77f527 Mon Sep 17 00:00:00 2001
+From: Seungmin Kim <8457324+ehfd@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 08:10:45 +0900
+Subject: [PATCH 26/27] fix(web): Let the core ask for the dashboard as well
+
+The page holds the dashboard's scripts back until the stream shows, and
+a script written into the page asks for them then. A proxy in front of
+the server may send a Content-Security-Policy without 'unsafe-inline',
+which refuses that script: the page streamed and never had its
+dashboard, in Chromium, Firefox and WebKit alike. It had one before the
+scripts were held back.
+
+The core is a file of its own, which such a policy allows, so it asks
+too. Whoever asks second finds nothing held back. What is left to the
+page's own script is a core that failed to load: under such a policy
+nothing asks for the dashboard then.
+
+page_reload opens the page behind such a proxy: "and has its dashboard"
+fails without this. The proxy of the worker_src suite takes the policy
+to add, where it had one of its own.
+---
+ tests/e2e/page_reload.spec.ts          | 18 ++++++++++++++++++
+ tests/e2e/worker_src.spec.ts           |  2 +-
+ tests/lib/worker-policy.ts             | 13 +++++--------
+ web/selkies-web-core/lib/core-first.ts |  9 +++++++--
+ web/selkies-web-core/selkies-core.ts   |  4 ++++
+ 5 files changed, 35 insertions(+), 11 deletions(-)
+
+diff --git a/tests/e2e/page_reload.spec.ts b/tests/e2e/page_reload.spec.ts
+index 09a2d9446..c32d55a6b 100644
+--- a/tests/e2e/page_reload.spec.ts
++++ b/tests/e2e/page_reload.spec.ts
+@@ -15,6 +15,8 @@
+ // server refuses the page or says nothing, the page stays as it is and asks
+ // again, and it loads again at the first answer. A file that is not there at all
+ // ends in a notice naming it after three reloads, and the page rests there.
++// Behind a proxy whose policy refuses the scripts written into the page, the
++// dashboard, which one of them asks for, comes as well.
+ import { readdirSync } from 'node:fs';
+ 
+ import type { Browser, BrowserContext, Page } from '@playwright/test';
+@@ -25,6 +27,7 @@ import { Checks } from '../lib/checks.ts';
+ import { CORE_DIST, DASHBOARD_DIST, sleep, suiteOf } from '../lib/env.ts';
+ import { Host } from '../lib/host.ts';
+ import { waitWsVideo, within } from '../lib/stream.ts';
++import { workerPolicyProxy } from '../lib/worker-policy.ts';
+ 
+ /** An opened page. */
+ interface Opened {
+@@ -183,6 +186,20 @@ async function missingFile(res: Checks, browser: Browser, url: string): Promise<
+     await page.context().close();
+ }
+ 
++/** A proxy's policy lets the page run its files and none of the scripts written into it. */
++async function strictPolicy(res: Checks, browser: Browser, url: string): Promise<void> {
++    const proxy = await workerPolicyProxy(url, "script-src 'self' blob: 'wasm-unsafe-eval'");
++    try {
++        const { page } = await open(browser, `${proxy.url}/`, async () => {});
++        const mounted = page.locator('#dashboard-root > *').first().waitFor({ state: 'attached', timeout: 15_000 }).then(() => true, () => false);
++        res.check('strict policy: the page streams', await isUp(page, true), '');
++        res.check('strict policy: and has its dashboard', await mounted, '');
++        await page.context().close();
++    } finally {
++        await proxy.close();
++    }
++}
++
+ test('page_reload', async () => {
+     const res = new Checks('page-reload');
+     const host = new Host(suiteOf(import.meta.filename));
+@@ -196,6 +213,7 @@ test('page_reload', async () => {
+         await lostBehindStream(res, browser, `${url}/`);
+         for (const silent of [false, true]) await serverAway(res, browser, `${url}/`, silent);
+         await missingFile(res, browser, `${url}/`);
++        await strictPolicy(res, browser, url);
+     } finally {
+         await browser.close();
+         await host.stop();
+diff --git a/tests/e2e/worker_src.spec.ts b/tests/e2e/worker_src.spec.ts
+index 6cc09c409..f5e0ecca9 100644
+--- a/tests/e2e/worker_src.spec.ts
++++ b/tests/e2e/worker_src.spec.ts
+@@ -354,7 +354,7 @@ for (const modeName of MODES) {
+                     // Audio starts on under the restricting policy, whose page has no decoder for it.
+                     env: { SELKIES_WEB_ROOT: DASHBOARD_DIST, SELKIES_USE_CPU: 'true', SELKIES_AUDIO_ON_START: restrict ? 'true' : 'false' },
+                 });
+-                proxy = await workerPolicyProxy(upstream.url, restrict);
++                proxy = await workerPolicyProxy(upstream.url, restrict ? RESTRICTION : null);
+                 const { url, responses } = proxy;
+                 const picture = new Picture(host, false);
+                 const [closeBrowser, page] = await openEngine(engine, url, modeName === 'faulted');
+diff --git a/tests/lib/worker-policy.ts b/tests/lib/worker-policy.ts
+index 3fec99414..dda03a658 100644
+--- a/tests/lib/worker-policy.ts
++++ b/tests/lib/worker-policy.ts
+@@ -11,8 +11,7 @@
+  * opened from such a page fail with `ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`;
+  * a proxy the browser reaches by TCP has no such page. HTTP responses pass
+  * through with their status, raw header list (duplicates and order kept) and
+- * undecoded body, plus one more `worker-src 'none'` policy when restricted,
+- * which the browser intersects with the server's own. An Upgrade becomes an
++ * undecoded body, plus one more policy where the suite names one, which the browser intersects with the server's own. An Upgrade becomes an
+  * opaque TCP tunnel, so the WebSocket handshake and frames are the server's
+  * own. `Host`, and an `Origin` naming the proxy, are rewritten to the
+  * upstream's, as the server's origin check compares them.
+@@ -45,8 +44,6 @@ export interface WorkerPolicyProxy {
+     close(): Promise<void>;
+ }
+ 
+-const EXTRA_POLICY = "worker-src 'none'";
+-
+ /**
+  * The values of every header called `name` in a raw `[name, value, ...]` list.
+  * @param raw The raw header list.
+@@ -65,11 +62,11 @@ function valuesOf(raw: readonly string[], name: string): string[] {
+ /**
+  * Start a proxy in front of `upstreamUrl`.
+  * @param upstreamUrl The server's origin, `http://host:port`.
+- * @param restricted Whether to add a `worker-src 'none'` policy to every response.
++ * @param policy The policy added to every response, or null for none.
+  * @returns The proxy, listening on an ephemeral loopback port.
+  * @throws When the listener cannot be bound.
+  */
+-export async function workerPolicyProxy(upstreamUrl: string, restricted: boolean): Promise<WorkerPolicyProxy> {
++export async function workerPolicyProxy(upstreamUrl: string, policy: string | null): Promise<WorkerPolicyProxy> {
+     const upstream = new URL(upstreamUrl);
+     const upstreamPort = Number(upstream.port || 80);
+     const sockets = new Set<Socket>();
+@@ -119,8 +116,8 @@ export async function workerPolicyProxy(upstreamUrl: string, restricted: boolean
+         up.once('response', (upRes) => {
+             const sent = valuesOf(upRes.rawHeaders, 'content-security-policy');
+             const raw = [...upRes.rawHeaders];
+-            if (restricted) raw.push('content-security-policy', EXTRA_POLICY);
+-            const delivered = restricted ? [...sent, EXTRA_POLICY] : sent;
++            if (policy !== null) raw.push('content-security-policy', policy);
++            const delivered = policy !== null ? [...sent, policy] : sent;
+             responses.push({ path, status: upRes.statusCode ?? 0, sent, delivered });
+             res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, raw);
+             pipeline(upRes, res, (err) => {
+diff --git a/web/selkies-web-core/lib/core-first.ts b/web/selkies-web-core/lib/core-first.ts
+index 13d19d5a9..e225281c2 100644
+--- a/web/selkies-web-core/lib/core-first.ts
++++ b/web/selkies-web-core/lib/core-first.ts
+@@ -31,9 +31,13 @@ import type { Plugin } from 'vite';
+  * `reloadOnLostFile` (`page-reload.ts`) counts the scripts held back among the
+  * files yet to come, so it watches the new ones as it does the others.
+  *
+- * The pages carry this function's source, so it uses nothing outside itself.
++ * The pages carry this function's source, so it uses nothing outside itself. The
++ * core calls it as well: a proxy's Content-Security-Policy may refuse the scripts
++ * written into the page, and the core is a file of its own. Whoever asks second
++ * finds nothing held back.
++ * @param coreCame Whether the core calls it, so has come.
+  */
+-function loadAfterPicture(): void {
++export function loadAfterPicture(coreCame = false): void {
+     const ask = (): void => {
+         for (const held of document.querySelectorAll<HTMLLinkElement>('link[rel=after-core]')) held.rel = 'modulepreload';
+         for (const held of document.querySelectorAll<HTMLScriptElement>('script[type=after-core]')) {
+@@ -50,6 +54,7 @@ function loadAfterPicture(): void {
+         else setTimeout(ask, 5000);
+     };
+     for (const type of ['load', 'error']) document.addEventListener(type, settled, true);
++    if (coreCame) setTimeout(ask, 5000);
+     window.addEventListener('selkiesStreamShown', ask, { once: true });
+ }
+ 
+diff --git a/web/selkies-web-core/selkies-core.ts b/web/selkies-web-core/selkies-core.ts
+index f50daf4cf..1a5918b82 100644
+--- a/web/selkies-web-core/selkies-core.ts
++++ b/web/selkies-web-core/selkies-core.ts
+@@ -33,10 +33,14 @@ import { storeItem } from "./lib/page-storage.ts";
+ import { getStorageAppName } from "./lib/util.ts";
+ import { storedStreamMode, storeStreamMode } from "./lib/mode-switch.ts";
+ import { titleFromManifest } from "./lib/page-title.ts";
++import { loadAfterPicture } from "./lib/core-first.ts";
+ import { fields, stringOr } from "./lib/narrow.ts";
+ import webrtc from "./selkies-wr-core.ts";
+ import websockets from "./selkies-ws-core.ts";
+ 
++// The page asks for its dashboard itself, unless a policy refuses the scripts written into it.
++loadAfterPicture(true);
++
+ /** The core a started transport exposes; only the WebRTC core needs `initialize`. */
+ interface StreamingCore {
+     initialize?: () => void;
+-- 
+2.53.0
+
