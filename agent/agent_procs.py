@@ -79,12 +79,13 @@ RESPAWN_MIN_S = 2.0
 
 def child_lost(procs: dict, waited: float) -> bool:
     """Wait-stop predicate: a stream child needs a new process, so the supervisor must not sleep
-    out its heartbeat first. At once when we stopped the gateway ourselves; one that exited on its
-    own waits RESPAWN_MIN_S, or a gateway that cannot start would be spawned in a tight loop."""
-    if procs["gateway"] is None:
-        return True
-    return waited >= RESPAWN_MIN_S and any(
-        procs[k] is not None and procs[k].poll() is not None for k in ("selkies", "gateway"))
+    out its heartbeat first. At once for an engine, whose restarts have a backoff of their own, and
+    when we stopped the gateway ourselves; a gateway that exited on its own waits RESPAWN_MIN_S, or
+    one that cannot start would be spawned in a tight loop."""
+    def exited(key: str) -> bool:
+        return procs[key] is not None and procs[key].poll() is not None
+    return (procs["gateway"] is None or exited("selkies")
+            or (waited >= RESPAWN_MIN_S and exited("gateway")))
 
 
 def _restart_engine(procs: dict) -> None:

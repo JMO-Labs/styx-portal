@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-AGENT_VERSION = "1.5.8"
+AGENT_VERSION = "1.5.9"
 HOME = Path.home()
 INSTALL_DIR = HOME / ".local/share/styx-agent"
 CONFIG_PATH = HOME / ".config/styx-agent/config.json"
@@ -179,6 +179,17 @@ def run(cfg: dict) -> int:
         proc.styx_port = port
         return proc
 
+    def promote_standby() -> bool:
+        """Make a booted standby the live selkies; False where there is none."""
+        nonlocal internal_port
+        standby = procs["standby"]
+        if standby is None or standby.poll() is not None:
+            return False
+        procs["selkies"], procs["standby"] = standby, None
+        internal_port = standby.styx_port
+        publish_port("promoted standby")
+        return True
+
     def _stop(*_):
         nonlocal stopping
         stopping = True
@@ -321,16 +332,21 @@ def run(cfg: dict) -> int:
             _terminate(procs["standby"], timeout=0)
             procs["standby"] = None
         if procs["selkies"] is None or procs["selkies"].poll() is not None:
+            promoted = False
             if procs["selkies"] is not None:
+                ran = time.monotonic() - engine_started > 60
+                wait = 0 if ran else backoff    # it ran: not a crash loop
                 print(f"selkies exited rc={procs['selkies'].returncode}; "
-                      f"restart in {backoff}s", flush=True)
-                if time.monotonic() - engine_started > 60:
-                    backoff = 2             # it ran: not a crash loop
-                time.sleep(min(backoff, 60))
-                backoff = min(backoff * 2, 60)
-            procs["selkies"] = start_selkies()
+                      f"restart in {wait}s", flush=True)
+                time.sleep(wait)
+                backoff = 2 if ran else min(backoff * 2, 60)
+                # A standby in the transport of before a switch is dropped first.
+                stream_mode = sync_stream_mode(gw_state_path(cfg), procs, stream_mode)
+                promoted = promote_standby()
+            if not promoted:
+                procs["selkies"] = start_selkies()
             engine_started = time.monotonic()
-            if procs["selkies"] is not None:
+            if procs["selkies"] is not None and not promoted:
                 procs["selkies"].styx_port = internal_port
                 publish_port("selkies started")
         elif gseat:
@@ -457,11 +473,7 @@ def run(cfg: dict) -> int:
                 # A transport pick since the last pass leaves a standby in the old
                 # mode; promoting it would undo the switch (WebRTC -> WebSockets).
                 stream_mode = sync_stream_mode(gw_state_path(cfg), procs, stream_mode)
-                standby = procs["standby"]
-                if standby is not None and standby.poll() is None:
-                    procs["selkies"], procs["standby"] = standby, None
-                    internal_port = standby.styx_port
-                    publish_port("promoted standby")
+                promote_standby()
                 last_engine_restart = time.monotonic()
             refit.clear_request(refit_req)
 
