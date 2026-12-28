@@ -2,6 +2,7 @@
 mod support;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
+use styx_core::gateway::config::Transport;
 use support::engine::*;
 
 fn get(gw: &Gw, path: &str) -> reqwest::RequestBuilder {
@@ -288,6 +289,40 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
     let phone = json!({"w":400,"h":800,"opening":true});
     assert_eq!(post(phone).await.unwrap().status(), 204);
     assert_eq!(g.platform.viewports().len(), 5);
+}
+
+#[tokio::test]
+async fn an_opening_page_gets_the_size_its_transport_will_ask_for() {
+    // The viewer's pick goes before the portal's setting; the WebRTC page caps its longer side.
+    for (portal, picked, want) in [
+        (Transport::WebRtc, None, (4080, 2318)),
+        (Transport::WebRtc, Some("websockets"), (4112, 2338)),
+        (Transport::WebSockets, None, (4112, 2338)),
+        (Transport::WebSockets, Some("webrtc"), (4080, 2318)),
+    ] {
+        let e = fake_engine().await;
+        let g = start_gw(e.addr.port(), None, |c| {
+            c.transport = portal;
+            if let Some(mode) = picked {
+                std::fs::write(c.state_path.with_file_name("stream-mode"), mode).unwrap();
+            }
+        })
+        .await;
+        let post = |body: Value| {
+            client()
+                .post(g.url("/styx/viewport"))
+                .basic_auth(USER, Some(PASS))
+                .json(&body)
+                .send()
+        };
+        let opening = json!({"w":4112,"h":2338,"opening":true});
+        assert_eq!(post(opening).await.unwrap().status(), 204);
+        assert_eq!(g.platform.viewports()[0], want, "{portal:?} {picked:?}");
+        // What the page itself asks for is taken as it is.
+        let asked = json!({"w":4112,"h":2338});
+        assert_eq!(post(asked).await.unwrap().status(), 204);
+        assert_eq!(g.platform.viewports().last(), Some(&(4112, 2338)));
+    }
 }
 
 #[tokio::test]

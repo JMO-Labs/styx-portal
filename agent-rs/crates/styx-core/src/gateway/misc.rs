@@ -1,5 +1,7 @@
 //! Favicon and game-mode endpoints (contract §4.3, §4.7).
+use super::config::Transport;
 use super::server::{Shared, empty, origin_ok, text};
+use crate::engine_spec::read_stream_mode;
 use axum::body::Body;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
@@ -108,6 +110,27 @@ async fn json_body(req: axum::extract::Request) -> Result<Value, Response> {
     Ok(serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
+/// The longest side the engine's WebRTC page asks for (`STREAM_SIDE_CAP`).
+const WEBRTC_SIDE: u32 = 4080;
+
+/// Whether the next page streams over WebRTC: the viewer's pick, or the portal's setting.
+fn webrtc(sh: &Shared) -> bool {
+    let picked = sh.cfg.state_path.parent().and_then(read_stream_mode);
+    picked.map_or(sh.cfg.transport == Transport::WebRtc, |m| m == "webrtc")
+}
+
+/// What the WebRTC page asks for in a window of `size`: both sides scaled down together to its
+/// cap, then even. A page that opens tells its window alone, and a display made at that size
+/// would be resized as the stream starts.
+fn webrtc_size((w, h): (u32, u32)) -> (u32, u32) {
+    let long = w.max(h);
+    if long <= WEBRTC_SIDE {
+        return (w, h);
+    }
+    let px = |side: u32| ((side * WEBRTC_SIDE / long) & !1).max(2);
+    (px(w), px(h))
+}
+
 /// `POST /styx/viewport {w, h, display?, opening?}`: the stream size in physical pixels the page asked the
 /// engine for (its `r,WxH`), reported to the platform so a later stream can get it natively.
 /// `display: "display2"` is a second-screen page, which repeats it while open and sends
@@ -143,6 +166,11 @@ pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
         // sends its size again with its stream.
         return empty(204);
     }
+    let size = if opening && webrtc(sh) {
+        webrtc_size(size)
+    } else {
+        size
+    };
     let platform = sh.platform.clone();
     let asked = move || {
         if second {
