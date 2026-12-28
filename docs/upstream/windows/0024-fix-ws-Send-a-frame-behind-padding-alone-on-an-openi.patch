@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Mon, 28 Dec 2026 13:57:10 -0500
+Subject: [PATCH 24/24] fix(ws): Send a frame behind padding alone on an
+ opening path
+
+A page acks its frames as they arrive and, over a still screen, repeats the last ack
+once a second. Padding written behind the last frame is counted only with that repeat, so a large
+frame that came after it waited up to a second as though a frame were in flight. Padding keeps
+its bound, and holds no frame back.
+---
+ crates/selkies/src/ws/client.rs |  6 +++++
+ crates/selkies/src/ws/flight.rs | 39 +++++++++++++++++++++++++++++----
+ crates/selkies/src/ws/relay.rs  | 16 +++++++++-----
+ 3 files changed, 52 insertions(+), 9 deletions(-)
+
+diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
+index 6052b0baf..8dda009ff 100644
+--- a/crates/selkies/src/ws/client.rs
++++ b/crates/selkies/src/ws/client.rs
+@@ -962,6 +962,12 @@ impl Client {
+         self.flight.lock().paced_at(now())
+     }
+ 
++    /// Whether padding waits for the page to count more of what opens its path
++    /// (`Flight::opening_holds_padding`).
++    pub fn opening_holds_padding(&self) -> bool {
++        self.flight.lock().opening_holds_padding(now())
++    }
++
+     /// `paced`, or was within `span` seconds: what a check that runs every `span` reads.
+     pub fn paced_within(&self, span: f64) -> bool {
+         self.flight.lock().paced_within(now(), span)
+diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
+index 96855bb5b..c0203d6a5 100644
+--- a/crates/selkies/src/ws/flight.rs
++++ b/crates/selkies/src/ws/flight.rs
+@@ -387,15 +387,24 @@ impl Flight {
+         self.opening = None;
+     }
+ 
+-    /// Whether the opening allowance has no room for `more` bytes at `now`. A frame of any size
+-    /// goes where no bulk frame is in flight: nothing would be counted to make room for it.
++    /// Whether the opening allowance has no room for a frame of `more` bytes at `now`. One of any
++    /// size goes where no other is in flight: the page counts at once what carries a frame, and
++    /// the padding behind its last only with the ack it repeats over a still screen.
+     fn opening_full(&self, now: f64, more: usize) -> bool {
++        self.out.iter().any(|sent| sent.frame.is_some()) && self.opening_spent(now, more)
++    }
++
++    /// Whether what is in flight at `now` leaves no room in the opening allowance for padding.
++    pub fn opening_holds_padding(&self, now: f64) -> bool {
++        self.delivered < self.bulk_written && self.opening_spent(now, 0)
++    }
++
++    fn opening_spent(&self, now: f64, more: usize) -> bool {
+         let Some((from, Some(began))) = self.opening else {
+             return false;
+         };
+         let counted = from.max(self.delivered);
+-        self.delivered < self.bulk_written
+-            && now - began <= FLIGHT_UNANSWERED_S
++        now - began <= FLIGHT_UNANSWERED_S
+             && self.written - counted + more as u64 > FLIGHT_OPENING_BYTES + (counted - from)
+     }
+ 
+@@ -2313,6 +2322,28 @@ mod tests {
+         assert!(!alone.paced && alone.room, "none is");
+     }
+ 
++    #[test]
++    fn a_large_frame_goes_on_an_opening_path_behind_padding_alone() {
++        let mut flight = Flight::default();
++        flight.open();
++        flight.wrote(8_192, 1.0, true, Some(1), true, false);
++        let said = Said {
++            received: 8_192,
++            frame: 1,
++            held: 0.0,
++        };
++        flight.note_stamp(1.2, said, 1.2);
++        flight.wrote(100_000, 1.3, true, None, false, false);
++        assert!(flight.opening_holds_padding(1.4), "no more padding goes");
++        let span = crate::ws::relay::VIDEO_RELAY_PACED_SECONDS;
++        let frame = flight.bulk_pacing(1.4, span, 200_000);
++        assert!(!frame.paced && frame.room, "no frame is in flight");
++        assert!(flight.clear(1.4, FLIGHT_LATE_S, false));
++        assert!(flight.clears_after(1.4, 200_000, 0, 0.0));
++        flight.wrote(200_000, 1.4, true, Some(2), false, false);
++        assert!(flight.bulk_pacing(1.5, span, 200_000).opening, "one is");
++    }
++
+     #[test]
+     fn an_opening_path_keeps_its_allowance_while_the_stamps_pause() {
+         let mut flight = Flight::default();
+diff --git a/crates/selkies/src/ws/relay.rs b/crates/selkies/src/ws/relay.rs
+index 6ba1414ad..88a94cd2d 100644
+--- a/crates/selkies/src/ws/relay.rs
++++ b/crates/selkies/src/ws/relay.rs
+@@ -1555,6 +1555,7 @@ impl VideoRelay {
+             // Read before this relay's lock is taken: neither lock is taken under the other,
+             // here or where the writer asks `waiting`.
+             let paced = self.client.paced();
++            let held = paced || self.client.opening_holds_padding();
+             let (item, train, pad, wait) = {
+                 let mut inner = self.inner.lock();
+                 if inner.stopped {
+@@ -1574,12 +1575,17 @@ impl VideoRelay {
+                     None => {
+                         let at = now();
+                         // No padding goes into a path the writer paces: it would stand there
+-                        // ahead of the next frame, and such a path is sounded already.
+-                        let train = inner.train.take().filter(|_| !paced);
+-                        let pad = if paced { None } else { inner.padding_due(at) };
+-                        let padding = inner.pad_bps > 0.0 && at < inner.pad_until;
++                        // ahead of the next frame, and such a path is sounded already. Into one
++                        // still opened it goes as the page counts what is in flight.
++                        if paced {
++                            inner.train = None;
++                        }
++                        let train = if held { None } else { inner.train.take() };
++                        let pad = if held { None } else { inner.padding_due(at) };
++                        let padding =
++                            inner.train.is_some() || inner.pad_bps > 0.0 && at < inner.pad_until;
+                         let wait = padding.then(|| {
+-                            if paced {
++                            if held {
+                                 PAD_STEP_S
+                             } else {
+                                 (inner.pad_next - at).max(0.0)
+-- 
+2.53.0
+
