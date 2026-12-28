@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From e7b0722a155a5f906170bdb9602226f5754dc443 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 09:12:24 -0500
 Subject: [PATCH] fix(core): Keep the decoder through settings that change
@@ -16,10 +16,10 @@ full color or software encoding that changed.
  1 file changed, 11 insertions(+), 7 deletions(-)
 
 diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
-index 4c95a5585..fc610d169 100644
+index d4451db1f..dcd8007ef 100644
 --- a/web/selkies-web-core/selkies-ws-core.ts
 +++ b/web/selkies-web-core/selkies-ws-core.ts
-@@ -6117,8 +6117,9 @@ const initializeInput = (): void => {
+@@ -6150,8 +6150,9 @@ const initializeInput = (): void => {
    /**
     * Sends the aligned, capped viewport size and restyles the canvas in auto
     * mode. A pinned primary fits its existing buffer locally. Secondary
@@ -31,7 +31,7 @@ index 4c95a5585..fc610d169 100644
     * `stream_resolution`.
     */
    const handleResizeUI = (): void => {
-@@ -6153,8 +6154,9 @@ const initializeInput = (): void => {
+@@ -6186,8 +6187,9 @@ const initializeInput = (): void => {
        return;
      }
  
@@ -42,7 +42,7 @@ index 4c95a5585..fc610d169 100644
      resetCanvasStyle(autoWidth, autoHeight);
    };
  
-@@ -6681,12 +6683,13 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6715,12 +6717,13 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
        }
        break;
      }
@@ -57,7 +57,7 @@ index 4c95a5585..fc610d169 100644
        window.manual_resolution = false;
        manual_width = null;
        manual_height = null;
-@@ -6698,7 +6701,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6732,7 +6735,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
          const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
          const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity(), streamSideCap(currentEncoderMode));
          resetCanvasStyle(autoWidth, autoHeight);
@@ -66,7 +66,7 @@ index 4c95a5585..fc610d169 100644
            console.log("Clearing VNC stripe decoders due to resolution reset to window.");
            clearAllVncStripeDecoders();
            if (canvasContext) canvasContext.setTransform(1, 0, 0, 1, 0, 0);
-@@ -6711,6 +6714,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6745,6 +6748,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
        enableAutoResize();
        sendFullSettingsUpdateToServer('manual resolution cleared');
        break;
@@ -74,7 +74,7 @@ index 4c95a5585..fc610d169 100644
      case 'settings':
        console.log('Received settings message:', message.settings);
        handleSettingsMessage(withoutHeldDerived(prefixedStorageKey, message.settings!, message.derived ?? []), false, true, message.derived);
-@@ -7206,8 +7210,8 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+@@ -7240,8 +7244,8 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
      video_fullcolor = nextFullcolor;
      storeBool('video_fullcolor', video_fullcolor);
      settingsChanged = true;
@@ -84,7 +84,7 @@ index 4c95a5585..fc610d169 100644
        clearObservedDecodeFacts();
        syncDecodePaceForStream(currentDecodePaceStream(), send);
      }
-@@ -7239,10 +7243,10 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+@@ -7273,10 +7277,10 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
      settingsChanged = true;
    }
    if (settings.use_cpu !== undefined) {
@@ -96,3 +96,6 @@ index 4c95a5585..fc610d169 100644
    }
    if (settings.cpu_encode_threading !== undefined) {
      cpu_encode_threading = !!settings.cpu_encode_threading;
+-- 
+2.53.0
+

@@ -1,8 +1,8 @@
-From 8a7d8ee4fd52a6eb05a0365a8737cbb92f8597e6 Mon Sep 17 00:00:00 2001
+From 62cf9c924618ddb60260822c1d78f2937d96e35c Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 14:52:47 -0500
-Subject: [PATCH 24/25] test(web): Check what the socket worker tells before it
- is kept
+Subject: [PATCH] test(web): Check what the socket worker tells before it is
+ kept
 
 ---
  tests/tools/socket_worker_path_audit.ts | 7 +++++--

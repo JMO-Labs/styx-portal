@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From e7cfb49f4e9c247a88977b9a1f6c35e952a94220 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 13:40:56 -0500
 Subject: [PATCH] feat(vaapi): Hold an AMD GPU at its peak clocks while the
@@ -275,7 +275,7 @@ index 000000000..7086e1eed
 +    }
 +}
 diff --git a/crates/pixelflux/src/encoders/vaapi/mod.rs b/crates/pixelflux/src/encoders/vaapi/mod.rs
-index 62b0f7920..3cacb5d53 100644
+index ce30f6612..2854f1340 100644
 --- a/crates/pixelflux/src/encoders/vaapi/mod.rs
 +++ b/crates/pixelflux/src/encoders/vaapi/mod.rs
 @@ -39,6 +39,7 @@
@@ -286,7 +286,7 @@ index 62b0f7920..3cacb5d53 100644
  mod h264;
  mod h265;
  #[cfg(test)]
-@@ -276,7 +277,7 @@ fn strip_zero_padding(out: &mut Vec<u8>, from: usize) {
+@@ -303,7 +304,7 @@ fn strip_zero_padding(out: &mut Vec<u8>, from: usize) {
  pub(crate) struct Device {
      api: VaApi,
      display: VADisplay,
@@ -295,7 +295,7 @@ index 62b0f7920..3cacb5d53 100644
      vendor: String,
      /// Whether the device encodes H.264 on AMD's VCE (`amd_vce`).
      vce: bool,
-@@ -315,11 +316,8 @@ fn skylake_or_broxton(device: u32) -> bool {
+@@ -342,11 +343,8 @@ fn skylake_or_broxton(device: u32) -> bool {
      )
  }
  
@@ -309,7 +309,7 @@ index 62b0f7920..3cacb5d53 100644
      #[repr(C)]
      struct Version {
          major: c_int,
-@@ -332,20 +330,7 @@ fn amd_vce(fd: c_int) -> bool {
+@@ -359,20 +357,7 @@ fn amd_vce(fd: c_int) -> bool {
          desc_len: usize,
          desc: *mut c_char,
      }
@@ -330,7 +330,7 @@ index 62b0f7920..3cacb5d53 100644
      let mut name = [0u8; 16];
      let mut version = Version {
          major: 0,
-@@ -358,9 +343,30 @@ fn amd_vce(fd: c_int) -> bool {
+@@ -385,9 +370,30 @@ fn amd_vce(fd: c_int) -> bool {
          desc_len: 0,
          desc: ptr::null_mut(),
      };
@@ -364,7 +364,7 @@ index 62b0f7920..3cacb5d53 100644
          return false;
      }
      let engines = |ip_type: u32| {
-@@ -448,7 +454,7 @@ impl Device {
+@@ -475,7 +481,7 @@ impl Device {
          Ok(Self {
              api: *api,
              display,
@@ -373,7 +373,7 @@ index 62b0f7920..3cacb5d53 100644
              vendor,
              vce,
              whole_picture_vdenc,
-@@ -1135,6 +1141,8 @@ pub struct VaapiEncoder {
+@@ -1167,6 +1173,8 @@ pub struct VaapiEncoder {
      codec: Codec,
      input: Input,
      device: Arc<Device>,
@@ -382,7 +382,7 @@ index 62b0f7920..3cacb5d53 100644
      config: VAConfigID,
      context: VAContextID,
      vpp_config: VAConfigID,
-@@ -1469,6 +1477,11 @@ impl VaapiEncoder {
+@@ -1505,6 +1513,11 @@ impl VaapiEncoder {
              codec,
              input,
              device: Arc::clone(device),
@@ -394,7 +394,7 @@ index 62b0f7920..3cacb5d53 100644
              config,
              context: VA_INVALID_ID,
              vpp_config: VA_INVALID_ID,
-@@ -2786,6 +2799,9 @@ impl VaapiEncoder {
+@@ -2858,6 +2871,9 @@ impl VaapiEncoder {
          crf: u32,
          force_idr: bool,
      ) -> Result<Vec<u8>, String> {
@@ -404,3 +404,6 @@ index 62b0f7920..3cacb5d53 100644
          if !self.rate.cbr {
              self.qp = self
                  .codec
+-- 
+2.53.0
+

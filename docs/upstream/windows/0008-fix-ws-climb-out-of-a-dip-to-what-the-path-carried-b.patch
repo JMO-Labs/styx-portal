@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 962c5c229dab270bededa3e044f960d76bf4125d Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 03:33:43 -0500
 Subject: [PATCH] fix(ws): climb out of a dip to what the path carried before
@@ -161,3 +161,6 @@ index 78e513878..77da89417 100644
      #[test]
      fn a_slower_path_restores_nothing() {
          let mut steer = CongestionSteer::default();
+-- 
+2.53.0
+
