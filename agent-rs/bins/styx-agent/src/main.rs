@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use styx_core::agent::{LoopTiming, RunOptions, exit_code};
-use styx_core::config::Config;
+use styx_core::config::{Config, ConfigError};
 use styx_core::fsutil::now_unix;
 use styx_core::health::status_line;
 use styx_core::platform::Platform;
@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str =
-    "usage: styx-agent run|status|update|enroll|deregister|service|driver [--config <path>]";
+    "usage: styx-agent run|status|doctor|update|enroll|deregister|service|driver [--config <path>]";
 
 /// The platform this binary drives: the real Windows one, or the Linux dev stand-in.
 fn platform() -> Option<Arc<dyn Platform>> {
@@ -51,6 +51,25 @@ fn status(path: PathBuf) -> ExitCode {
         }
         Err(e) => {
             eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn doctor(path: PathBuf, p: &dyn Platform) -> ExitCode {
+    println!("styx-agent {VERSION} doctor:");
+    match Config::load(&path) {
+        Ok(cfg) => {
+            let (report, ok) = styx_core::doctor::doctor(&cfg, p, now_unix());
+            println!("{report}");
+            ExitCode::from(!ok as u8)
+        }
+        Err(e) => {
+            println!("  [FAIL] config: {e}");
+            if matches!(&e, ConfigError::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+            {
+                println!("Run this as administrator: the config holds the agent's token.");
+            }
             ExitCode::from(1)
         }
     }
@@ -242,7 +261,7 @@ fn main() -> ExitCode {
         "display" => hook_win::display(&args),
         #[cfg(windows)]
         "driver" => driver_command(&args),
-        "run" | "status" | "update" | "enroll" | "deregister" | "service" => {
+        "run" | "status" | "doctor" | "update" | "enroll" | "deregister" | "service" => {
             let Some(p) = platform() else {
                 eprintln!("no platform implementation for this OS yet");
                 return ExitCode::from(1);
@@ -251,6 +270,7 @@ fn main() -> ExitCode {
             match cmd {
                 "run" => run(path, p),
                 "status" => status(path),
+                "doctor" => doctor(path, &*p),
                 "enroll" => enroll::enroll(&args, path, p, VERSION),
                 "deregister" => enroll::deregister(path, &*p),
                 #[cfg(windows)]
@@ -271,7 +291,7 @@ fn main() -> ExitCode {
         }
         other => {
             eprintln!(
-                "Unknown command: {other} (expected run|status|update|enroll|deregister|service)"
+                "Unknown command: {other} (expected run|status|doctor|update|enroll|deregister|service)"
             );
             ExitCode::from(2)
         }
