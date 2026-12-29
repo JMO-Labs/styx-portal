@@ -29,6 +29,7 @@ MAX_RELAY = 10**13      # sanity bound on a client-reported counter
 # access): a credit can't exceed elapsed time at this bitrate plus a little slack.
 MAX_RELAY_BPS = 250e6
 RELAY_SLACK_B = 10**7
+MAX_OPEN_MS = 600_000   # a reported open longer than this is not one
 KILL_SUFFIX = ".kill"   # <state file>.kill = "restart selkies now" (agent_procs polls it)
 
 
@@ -75,6 +76,7 @@ class WebRTCGateway:
         app.router.add_get("/api/webrtc/signaling/", self.signaling)
         app.router.add_post("/styx/activity", self.activity)
         app.router.add_post("/styx/refit", self.refit)
+        app.router.add_post("/styx/opened", self.opened)
 
     # -- session bookkeeping (pure) ------------------------------------------
     def expired(self, s: Session, now: float):
@@ -144,6 +146,17 @@ class WebRTCGateway:
             else:
                 self.credit(s, r)
         self.write_state()
+        return web.Response(status=204)
+
+    async def opened(self, request):
+        """How long a page took to show its first picture, for the log only."""
+        d = await self._body(request)
+        if d is None:
+            return web.Response(status=403, text="forbidden origin")
+        ms, page = d.get("ms"), d.get("page_ms")
+        if all(type(v) is int and 0 <= v <= MAX_OPEN_MS for v in (ms, page)):
+            self.log(f"first picture {ms} ms after opening (page loaded after {page} ms, "
+                     f"{'webrtc' if d.get('webrtc') is True else 'websockets'})")
         return web.Response(status=204)
 
     async def refit(self, request):
