@@ -17,7 +17,7 @@ What each workstation agent does today, read from the code at Linux agent 1.7.0 
 | Longest session | WebRTC only | WebRTC only | Same from Windows agent 0.4.4 |
 | GPU use in the portal | amdgpu only | Any card | **Gap** for NVIDIA and Intel |
 | `doctor` command | Yes | Yes | Same from Windows agent 0.4.4 |
-| Manual `rollback` command | Yes | No; a failed update goes back by itself | **Gap** on Windows |
+| Going back a version by hand | `rollback` command | [Install the older MSI](windows-workstations.md#go-back) over the newer | By design: the copy Windows keeps is from the last portal update, which can be far older |
 | Following the viewer's size | GNOME seat; mirroring keeps the monitor's own size | Yes | By design: mirroring never resizes the user's monitor |
 | Second screen | GNOME seat | With privacy mode on | Each needs a virtual monitor |
 | Game mode | Pins the seat's size | The page's side only | By design: the Windows display follows the page |
