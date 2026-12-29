@@ -14,7 +14,7 @@ What each workstation agent does today, read from the code at Linux agent 1.7.0 
 | Still screen sharpened after opening | Yes, with an engine that has patch `linux/0005` | Yes | Same, once that engine is installed |
 | Standby engine for a fast restart | GNOME seat only | No; a lost engine is started again at once | Windows is back in under a second without one |
 | Portal preview | GNOME seat only, taken every minute | Sent by the page that streams, kept after it ends | **Gap** on other seats |
-| Longest session | WebRTC only | WebRTC and WebSockets | **Gap**; the setting is named for WebRTC |
+| Longest session | WebRTC only | WebRTC only | Same after Windows agent 0.4.3 |
 | GPU use in the portal | amdgpu only | Any card | **Gap** for NVIDIA and Intel |
 | `doctor` and manual `rollback` commands | Yes | No | **Gap** on Windows |
 | Following the viewer's size | GNOME seat; mirroring keeps the monitor's own size | Yes | By design: mirroring never resizes the user's monitor |

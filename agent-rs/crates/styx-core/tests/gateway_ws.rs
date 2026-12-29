@@ -124,22 +124,16 @@ async fn sub_closed_when_owner_leaves() {
     assert_eq!(g.state()["active_connections"], 0);
 }
 
+/// The setting caps WebRTC sessions, which may be relayed at a cost; the Linux agent does the same.
 #[tokio::test]
-async fn ws_max_session_closes_4001() {
+async fn a_websocket_session_outlives_the_webrtc_session_cap() {
     let (_e, g) = gw_with(|c| c.max_session_s = 1).await;
-    let t0 = std::time::Instant::now();
     let mut a = ws_connect(&g, "styx_vid=M").await;
-    assert_eq!(
-        expect_close(&mut a, MS(3000)).await,
-        (4001, "max-session".into())
-    );
-    assert!(t0.elapsed() >= MS(900), "{:?}", t0.elapsed());
+    tokio::time::sleep(MS(1500)).await;
+    send_echo(&mut a, "hello").await;
     drop(a);
     let mut r = ws_connect(&g, "styx_vid=M").await;
-    assert_eq!(
-        expect_close(&mut r, MS(2000)).await,
-        (4001, "session ended".into())
-    );
+    send_echo(&mut r, "hello").await;
 }
 
 #[tokio::test]
