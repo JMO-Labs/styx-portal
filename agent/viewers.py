@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from urllib.parse import unquote
 
 MAX_VID = 64
-STALL_LOG_S = 1.0       # client silent this long while video is on -> log it
+STALL_LOG_S = 2.0       # client silent this long while video is on -> log it (a still page sends once a second)
 
 
 def split_vid(raw_qs: str, fallback: str):

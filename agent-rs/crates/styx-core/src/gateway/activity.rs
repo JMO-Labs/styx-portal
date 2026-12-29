@@ -40,7 +40,8 @@ pub struct StallClock {
     video: bool,
 }
 
-const STALL_LOG_S: f64 = 1.0;
+/// Above the one message a second a page sends while its screen is still.
+const STALL_LOG_S: f64 = 2.0;
 
 impl StallClock {
     pub fn new(now: f64) -> Self {
@@ -108,12 +109,12 @@ mod tests {
         let mut c = StallClock::new(0.0);
         assert_eq!(c.tick(&Text("kd,65"), 5.0), None);
         assert_eq!(c.tick(&Text("START_VIDEO"), 5.5), None);
-        assert_eq!(c.tick(&Text("m2,1,1"), 6.0), None);
-        assert_eq!(c.tick(&Text("pong,1"), 7.5), Some(1.5));
-        assert_eq!(c.tick(&Binary(&[0]), 7.6), None);
-        assert_eq!(c.tick(&Text("STOP_VIDEO"), 8.0), None);
+        assert_eq!(c.tick(&Text("m2,1,1"), 6.6), None);
+        assert_eq!(c.tick(&Text("pong,1"), 9.1), Some(2.5));
+        assert_eq!(c.tick(&Binary(&[0]), 9.2), None);
+        assert_eq!(c.tick(&Text("STOP_VIDEO"), 9.5), None);
         assert_eq!(c.tick(&Text("m2,1,1"), 20.0), None);
         assert_eq!(c.tick(&Text("START_VIDEO"), 20.5), None);
-        assert_eq!(c.tick(&Text("m2,1,1"), 22.0), Some(1.5));
+        assert_eq!(c.tick(&Text("m2,1,1"), 23.0), Some(2.5));
     }
 }
