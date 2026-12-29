@@ -19,6 +19,7 @@
 | `0020` kept decoder | Settings that change nothing no longer close the page's decoder, which froze the picture until the next key frame. | Yes. |
 | `0021` lint | A check of our own test tool. | No. |
 | `0022` to `0024` slow start, corrected | With `0019` alone, a large window that opened over a still screen in the first ten seconds came up to a second late, on fast links too. One frame of any size now goes when no other is on its way, padding does not count as one, and frames left out meanwhile are not read as a full path. | With `0019`, offered as selkies 1050. Upstream's own version replaces all four. |
+| `0025` kept rate | A returning browser opens at the bitrate it last held even if the first picture goes out before the network answered. Without it most opens over a real network start at 4 Mbit/s. | Yes, as selkies 1057. |
 
 Upstream has taken our kept capture size (957), shut clipboard (958), composited cursor (980), black first picture (981) and dead WebRTC path (988), gamepad blue screen (1013), picture before the panel (1025, 1038) and smaller core (1041), and has the two stall fixes of 976 in a version of its own, so they are patches no more. The base holds the fixes of the 2.3.2 security release (GHSA-jw9g-cp92-g9m6).
 
