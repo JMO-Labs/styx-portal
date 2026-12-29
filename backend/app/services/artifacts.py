@@ -28,6 +28,9 @@ ARTIFACTS: dict[str, str | None] = {
     "selkies-2.3.0-x86_64-linux-gnu.tar.gz":
         "https://github.com/selkies-project/selkies/releases/download/2.3.0/"
         "selkies-2.3.0-x86_64-linux-gnu.tar.gz",
+    # The same version with docs/upstream applied and its web client in web/;
+    # scripts/build_selkies_linux.sh. enroll.sh takes it before the upstream one.
+    "selkies-2.3.0-styx-x86_64-linux-gnu.tar.gz": None,
     # Upstream 2.3.0 web client + PR #694; scripts/build_selkies_web.sh.
     # Remove once a selkies release contains #694.
     "selkies-web-2.3.0-styx1.tar.gz": None,

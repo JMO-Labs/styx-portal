@@ -73,6 +73,14 @@ def test_rs_web_root_when_carrier_present(tmp_path, monkeypatch):
     assert f"--web-root={web}" in cmd
 
 
+def test_our_builds_own_client_goes_before_the_carrier(tmp_path, monkeypatch):
+    _, install = _setup(tmp_path, monkeypatch)
+    for d in (engine_rs.WEB, engine_rs.OWN_WEB):
+        (install / d).mkdir(parents=True)
+        (install / d / "index.html").write_text("<html>")
+        assert engine_rs.web_root(install) == install / d
+
+
 def test_rs_web_root_absent(tmp_path, monkeypatch):
     cfg, install = _setup(tmp_path, monkeypatch)
     (install / "engines/selkies-web-2.3.0-styx1").mkdir(parents=True)  # no index.html

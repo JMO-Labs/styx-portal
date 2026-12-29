@@ -14,6 +14,7 @@ import stream_override
 
 VERSION = "selkies 2.3.0"
 BIN = "engines/selkies-2.3.0/bin/selkies"
+OWN_WEB = "engines/selkies-2.3.0/web"        # scripts/build_selkies_linux.sh puts it there
 WEB = "engines/selkies-web-2.3.0-styx1"      # upstream client + PR #694; drop once released
 SIZE_MONITOR = "PIXELFLUX_SIZE_HOST_MONITOR"  # engine env: a resize goes over the open stream
 # Log text of an engine whose microphone leaves the local speakers and microphone the defaults.
@@ -42,9 +43,10 @@ def rs_binary(install: Path) -> Path | None:
 
 
 def web_root(install: Path) -> Path | None:
-    """The 2.3.0-styx1 web carrier, or None (rs serves its built-in client)."""
-    web = Path(install) / WEB
-    return web if (web / "index.html").is_file() else None
+    """The client our engine build carries, else the 2.3.0-styx1 web carrier, or None
+    (rs serves its built-in client)."""
+    return next((w for w in (Path(install) / OWN_WEB, Path(install) / WEB)
+                 if (w / "index.html").is_file()), None)
 
 
 def selected(cfg: dict) -> str:
