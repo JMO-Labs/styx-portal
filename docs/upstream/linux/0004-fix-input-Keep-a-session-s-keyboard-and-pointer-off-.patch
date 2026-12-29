@@ -1,0 +1,53 @@
+From c650c111cf02f69e677494ae34c429ec7ad48a77 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Mon, 28 Dec 2026 21:24:02 -0500
+Subject: [PATCH] fix(input): Keep a session's keyboard and pointer off the
+ kernel's devices unless asked
+
+---
+ crates/pixelflux/src/uinput.rs | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/crates/pixelflux/src/uinput.rs b/crates/pixelflux/src/uinput.rs
+index cd345ba4d..d28f11d5a 100644
+--- a/crates/pixelflux/src/uinput.rs
++++ b/crates/pixelflux/src/uinput.rs
+@@ -144,9 +144,20 @@ struct InputEvent {
+     value: i32,
+ }
+ 
+-/// Whether this process can create kernel input devices.
++/// Whether a session's keyboard, pointer and pen are to go through the kernel, which its
++/// operator says with `PIXELFLUX_KERNEL_INPUT=1`.
++///
++/// A kernel device belongs to the machine's own seat: whoever sits at its screen gets what is
++/// typed into it, and a headless session, which reads no kernel device, gets nothing. So
++/// `/dev/uinput` being writable, as gamepads need it, does not by itself say so.
++fn wanted(asked: Option<&str>) -> bool {
++    asked == Some("1")
++}
++
++/// Whether this process is to create a session's kernel input devices, and can.
+ pub fn available() -> bool {
+-    OpenOptions::new().write(true).open("/dev/uinput").is_ok()
++    wanted(std::env::var("PIXELFLUX_KERNEL_INPUT").ok().as_deref())
++        && OpenOptions::new().write(true).open("/dev/uinput").is_ok()
+ }
+ 
+ /// Declare absolute axis `code` over `minimum..=maximum`.
+@@ -484,6 +495,12 @@ mod tests {
+     ///
+     /// The emulator's ioctl log is a buffered `FILE*` this process cannot flush,
+     /// so the assertion is on the event stream, which it writes straight through.
++    #[test]
++    fn a_session_types_through_the_kernel_only_where_asked() {
++        assert!(super::wanted(Some("1")));
++        assert!(!super::wanted(None) && !super::wanted(Some("0")) && !super::wanted(Some("")));
++    }
++
+     #[test]
+     #[ignore]
+     fn emitted_events_reach_the_device_byte_for_byte() {
+-- 
+2.53.0
+

@@ -223,6 +223,23 @@ else
   fi
 fi
 
+# A viewer's gamepad becomes a real one through /dev/uinput. The rule makes this user its owner,
+# not a member of the "input" group, which could read every key typed on the machine, and leaves
+# it closed: the agent opens it for an engine that puts nothing but gamepads there. The pad
+# itself keeps off the seat of whoever sits at the machine.
+gamepad_rule() {
+  local uid; uid=$(id -u)
+  sudo tee /etc/udev/rules.d/72-styx-gamepad.rules >/dev/null <<EOF || return 1
+# Written by the Styx agent's enroll.sh: gamepads from the browser for user $uid.
+KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="$uid", MODE="0000", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", ATTRS{phys}=="virtual/input/selkies_ev*", OWNER="$uid", ENV{ID_SEAT}="seat-selkies", TAG-="uaccess"
+EOF
+  sudo modprobe uinput && sudo udevadm control --reload \
+    && sudo udevadm trigger --settle /sys/devices/virtual/misc/uinput
+}
+if gamepad_rule; then note "gamepads: ready"
+else note "WARNING: gamepads stay off (no access to /dev/uinput). Everything else works."; fi
+
 GPU_VENDOR="none"
 if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   GPU_VENDOR="nvidia"; note "NVIDIA GPU — NVENC hardware encoding"
@@ -279,8 +296,8 @@ SELKIES_WEB=2.3.0-styx1
 note "downloading selkies $SELKIES_RS engine (cached on server)…"
 ENG="$INSTALL_DIR/engines"; mkdir -p "$ENG/selkies-$SELKIES_RS"
 engine_from() {   # "-styx": our build with its own web client; "": the upstream release
-  rm -rf "$ENG/selkies-$SELKIES_RS/web"   # never left beside the upstream engine
   fetch "$SERVER/api/enroll/artifacts/selkies-$SELKIES_RS$1-x86_64-linux-gnu.tar.gz" -o "$INSTALL_DIR/selkies-rs.tar.gz" \
+    && rm -rf "$ENG/selkies-$SELKIES_RS/web" \
     && tar -xzf "$INSTALL_DIR/selkies-rs.tar.gz" -C "$ENG/selkies-$SELKIES_RS" --strip-components=1 \
     && [[ -x "$ENG/selkies-$SELKIES_RS/bin/selkies" ]]
 }

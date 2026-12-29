@@ -41,7 +41,7 @@ Admin changes apply as soon as nobody is connected (within about a second of the
 | **Clipboard** | Automatic two-way sync in Chromium-based browsers once you allow the site's **Clipboard** permission (lock icon → Site settings → Clipboard → Allow). Firefox blocks programmatic clipboard reads, so local-to-remote paste goes through the sidebar's clipboard panel. |
 | **Files** | Sidebar **Files** section. Uploads land in `~/Downloads` on the workstation; the download popup lists the same directory. |
 | **Microphone** | Off until you turn it on in the side menu. Always off on some Linux workstations. |
-| **Gamepad** | Works on Windows workstations. Off on Linux. |
+| **Gamepad** | Plug it into the device you view from and press a button. Off on some Linux workstations. |
 | **Webcam, printing** | Off in current agents. |
 | **Second screen** | GNOME seats and Windows workstations in privacy mode; see [Two screens](#two-screens). Off elsewhere. |
 

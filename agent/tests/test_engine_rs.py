@@ -318,6 +318,26 @@ def test_microphone_only_on_a_seat_whose_engine_keeps_the_local_sound(tmp_path, 
     assert locked in engine.build_selkies_cmd(cfg, 18444, None)[0]
 
 
+def test_uinput_opens_only_for_an_engine_that_keeps_the_keyboard_off_it(tmp_path, monkeypatch):
+    _shared_runtime(tmp_path, monkeypatch)
+    cfg, _ = _setup(tmp_path, monkeypatch, mode="seat", display="")
+    dev = tmp_path / "uinput"
+    monkeypatch.setattr(engine_rs, "UINPUT", str(dev))
+
+    def pads():
+        cmd = engine.build_selkies_cmd(cfg, 18444, SEAT)[0]
+        return [a.split("=")[1] for a in cmd if a.startswith("--gamepad-enabled")]
+    assert pads() == ["false|locked"]           # no rule
+    dev.touch(0o600)
+    assert pads() == ["false|locked"] and dev.stat().st_mode & 0o777 == 0
+    b = Path(cfg["install_dir"]) / engine_rs.BIN
+    b.write_text(b.read_text() + f"# {engine_rs.KERNEL_INPUT}\n")
+    engine_rs._CACHE.clear()
+    assert pads() == ["true"] and dev.stat().st_mode & 0o777 == 0o600
+    cfg["stream_settings"] = {"engine": "py"}
+    assert pads() == ["false|locked"] and dev.stat().st_mode & 0o777 == 0
+
+
 def test_live_probe_has_timeout(monkeypatch):
     seen = []
 
