@@ -58,7 +58,7 @@ Get-Service StyxAgent
 & "C:\Program Files\Styx\Agent\styx-agent.exe" doctor
 ```
 
-`status` prints the last heartbeat. `doctor` (after agent 0.4.3, in a PowerShell opened as administrator) also checks the engine, the hardware encoders and the gateway, and exits 1 when something that matters fails. The workstation shows **online** in the portal within ~30 s.
+`status` prints the last heartbeat. `doctor` (agent 0.4.4 and later, in a PowerShell opened as administrator) also checks the engine, the hardware encoders and the gateway, and exits 1 when something that matters fails. The workstation shows **online** in the portal within ~30 s.
 
 ## Privacy mode
 
