@@ -1,4 +1,4 @@
-From 0b1b18f9ec90a0bc1fe9cc0732571a5453a9eab4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:15:31 -0500
 Subject: [PATCH] feat(windows): Capture the desktop shown now where the server
@@ -198,6 +198,3 @@ index acef12d27..c3c0d39cf 100644
              let name = match way {
                  Way::Wgc => wgc::PATH,
                  Way::Dda => "Desktop Duplication",
--- 
-2.53.0
-

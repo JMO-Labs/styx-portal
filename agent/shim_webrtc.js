@@ -22,10 +22,14 @@ try{sessionStorage.setItem(FELL,why)}catch(e){}
 mode('websockets').catch(function(){try{sessionStorage.removeItem(FELL)}catch(e){}
 note('WebRTC could not connect','Switching to WebSockets did not work either. Reload to try again, or ask your administrator.',[['Reload',function(){location.reload()},true],['Dismiss',shut]])})}
 function retry(){mode('webrtc').catch(function(){note('Could not switch back to WebRTC','The stream stays on WebSockets.',[['Dismiss',shut]])})}
+// When a WebRTC open reached each step, first time only: says where a slow open's time went.
+var steps={};function step(k){try{if(!(k in steps))steps[k]=Math.round(performance.now())}catch(e){}}
 function watch(pc){var t=null;if(!pc.addEventListener)return;
+pc.addEventListener('signalingstatechange',function(){if(pc.remoteDescription)step('offer_ms')});
+pc.addEventListener('iceconnectionstatechange',function(){if(/^(connected|completed)$/.test(pc.iceConnectionState))step('ice_ms')});
 pc.addEventListener('signalingstatechange',function(){if(t||!pc.remoteDescription||pc.connectionState==='connected')return;
 t=setTimeout(function(){if(pc.connectionState==='connected'||pc.connectionState==='closed'||!sigs)return;stuck++;if(stuck>=(ever?2:1))fall('stuck')},HANG)});
-pc.addEventListener('connectionstatechange',function(){if(pc.connectionState==='connected'){ever=true;stuck=0;clearTimeout(t)}})}
+pc.addEventListener('connectionstatechange',function(){if(pc.connectionState==='connected'){step('link_ms');ever=true;stuck=0;clearTimeout(t)}})}
 addEventListener('message',function(e){var m=e.data;if(!m||m.type!=='transportAdvice'||m.offer!=='websockets'||e.origin!==location.origin||sub||view)return;e.stopImmediatePropagation();fall('failed')});
 var tries=0,probe=setInterval(function(){var m=window.__SELKIES_STREAMING_MODE__;if(!m&&++tries<60)return;clearInterval(probe);
 var f=null;try{f=sessionStorage.getItem(FELL);sessionStorage.removeItem(FELL)}catch(e){}
@@ -42,8 +46,8 @@ e.muted=true;on.forEach(function(n){addEventListener(n,loud,true)});return play.
 function post(path,body){try{fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true}).catch(function(){})}catch(e){}}
 // How long this open took, for the agent's log. A tab that was hidden meanwhile draws late, so it says nothing.
 var seen=!document.hidden;document.addEventListener('visibilitychange',function(){seen=false});
-addEventListener('selkiesStreamShown',function(){if(!seen||sub)return;var n=performance.getEntriesByType('navigation')[0];
-post('styx/opened',{ms:Math.round(performance.now()),page_ms:Math.round(n?n.responseEnd:0),webrtc:rtc})},{once:true});
+addEventListener('selkiesStreamShown',function(){if(!seen||sub)return;var n=performance.getEntriesByType('navigation')[0],d={ms:Math.round(performance.now()),page_ms:Math.round(n?n.responseEnd:0),webrtc:rtc};
+if(!rtc)return post('styx/opened',d);relay().then(function(b){d.relayed=b>0;for(var k in steps)d[k]=steps[k];post('styx/opened',d)})},{once:true});
 // The size the page asked the engine for (manual, or scaled to its limits), where it said one; else the window's.
 var dpi,ask;function refit(){if(rtc&&!sub)post('styx/refit',{sid:sid,w:ask?ask[0]:innerWidth,h:ask?ask[1]:innerHeight,dpr:ask?1:devicePixelRatio||1,dpi:dpi})}
 function asked(w,h){w=+w;h=+h;if(w>0&&h>0&&!(ask&&ask[0]===w&&ask[1]===h)){ask=[w,h];refitSoon()}}
@@ -56,7 +60,7 @@ var W=window.WebSocket;
 function SW(u,p){var s=String(u),sig=s.indexOf('/api/webrtc/signaling')>=0;
 if(sig&&sub)owner=own()||owner;
 if(sig)s+=(s.indexOf('?')<0?'?':'&')+'styx_vid='+encodeURIComponent(sid)+(sub?'&styx_sub='+encodeURIComponent(owner):'');
-var w=p===undefined?new W(s):new W(s,p);if(sig){w.addEventListener('open',function(){sigs++;rtc=true;claim();refitSoon()});w.addEventListener('close',function(){sigs=Math.max(0,sigs-1)})}return w}
+var w=p===undefined?new W(s):new W(s,p);if(sig){w.addEventListener('open',function(){step('signal_ms');sigs++;rtc=true;claim();refitSoon()});w.addEventListener('close',function(){sigs=Math.max(0,sigs-1)})}return w}
 SW.prototype=W.prototype;SW.CONNECTING=0;SW.OPEN=1;SW.CLOSING=2;SW.CLOSED=3;window.WebSocket=SW;
 async function relay(){var tot=0;
 for(var pc of pcs){var sel=pc.__styxSel||(pc.__styxSel={});

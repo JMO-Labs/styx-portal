@@ -1,4 +1,4 @@
-From 9b6137a2124747d3283ee6633447fa9806e8ac5b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 11:11:20 -0500
 Subject: [PATCH] feat(wayland): let a display size the host's virtual monitor
@@ -147,6 +147,3 @@ index 6a55ba6c2..954ab4313 100644
      /// An arranged host moves its outputs after the portal announced their streams: the
      /// pointer aims by where the output is now, the announced position only as a fallback.
      #[test]
--- 
-2.53.0
-

@@ -33,6 +33,7 @@ const win = {
   setTimeout, clearTimeout, setInterval: () => 0, String, Promise,
 };
 win.window = win; win.self = win;
+win.performance = {now: () => 412.6, getEntriesByType: () => [{responseEnd: 66.2}]};
 vm.createContext(win);
 vm.runInContext(body, win);
 new win.WebSocket('wss://h/w/x/api/webrtc/signaling/?a=1');
@@ -44,13 +45,12 @@ listeners.keydown[0]({});                       // WebSockets session: shim stay
 assert.strictEqual(posts.length, 0);
 socks[0].on.open();                             // a WebRTC signaling socket opened
 listeners.keydown[0]({});
-win.performance = {now: () => 412.6, getEntriesByType: () => [{responseEnd: 66.2}]};
 listeners.selkiesStreamShown[0]({});
-assert.deepStrictEqual(posts.pop(), ['styx/opened', {ms: 413, page_ms: 66, webrtc: true}]);
 docOn.visibilitychange();                       // hidden meanwhile: the time would say nothing
 listeners.selkiesStreamShown[0]({});
-assert(!posts.some(p => p[0] === 'styx/opened'));
 setTimeout(() => {
+  assert.deepStrictEqual(posts.filter(p => p[0] === 'styx/opened'),
+    [['styx/opened', {ms: 413, page_ms: 66, webrtc: true, relayed: true, signal_ms: 413}]]);
   const act = posts.filter(p => p[0] === 'styx/activity');
   assert.deepStrictEqual(act[0], ['styx/activity', {sid: 'sid-1', relay_bytes: 1000, active: true}]);
   pc.rx = 400; // counter went backwards (pair swap): total never decreases

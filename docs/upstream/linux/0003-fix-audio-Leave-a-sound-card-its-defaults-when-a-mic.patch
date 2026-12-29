@@ -1,4 +1,4 @@
-From 9676caebf497ca079b569b4dd0f2a3af4ed6a21c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Mon, 28 Dec 2026 20:29:15 -0500
 Subject: [PATCH] fix(audio): Leave a sound card its defaults when a microphone
@@ -114,6 +114,3 @@ index 680ec8737..9d0dbdb06 100644
      #[tokio::test]
      async fn recorders_lists_uncorked_streams_of_the_virtual_source_only() {
          install_test_settings();
--- 
-2.53.0
-

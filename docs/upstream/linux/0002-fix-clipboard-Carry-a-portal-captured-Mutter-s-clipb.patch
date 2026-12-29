@@ -1,4 +1,4 @@
-From 56018713498e454898cc9e5ab93a657a8d557a95 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 20:33:00 -0500
 Subject: [PATCH] fix(clipboard): Carry a portal-captured Mutter's clipboard
@@ -166,7 +166,7 @@ index a067ac98d..6adb831d0 100644
      /// the stream then only pauses, so nothing else says so. Never true of a portal session.
      pub fn ended(&self) -> bool {
 diff --git a/crates/selkies/src/input/handler.rs b/crates/selkies/src/input/handler.rs
-index d7326a9d0..d91b715ac 100644
+index 4d41f33b4..629f9dccb 100644
 --- a/crates/selkies/src/input/handler.rs
 +++ b/crates/selkies/src/input/handler.rs
 @@ -85,6 +85,8 @@ pub struct InputConfig {
@@ -195,7 +195,7 @@ index d7326a9d0..d91b715ac 100644
              #[cfg(target_os = "linux")]
              pen_tablet: s.wayland_host_display().trim().is_empty()
                  || pixelflux::uinput::available(),
-@@ -2944,6 +2949,19 @@ impl AppCompositor for Dispatcher {
+@@ -2955,6 +2960,19 @@ impl AppCompositor for Dispatcher {
      }
  }
  
@@ -215,7 +215,7 @@ index d7326a9d0..d91b715ac 100644
  impl Session for Dispatcher {
      /// Another machine's clipboard is reached as a compositor's is: through its capture.
      fn is_wayland(&self) -> bool {
-@@ -2966,11 +2984,14 @@ impl Session for Dispatcher {
+@@ -2977,11 +2995,14 @@ impl Session for Dispatcher {
      }
  
      fn app_display(&self) -> String {
@@ -232,7 +232,7 @@ index d7326a9d0..d91b715ac 100644
      }
  
      fn invalidate_app_display_if_dead(&self, display: &str) -> bool {
-@@ -2989,7 +3010,8 @@ impl Session for Dispatcher {
+@@ -3000,7 +3021,8 @@ impl Session for Dispatcher {
          // An explicitly configured socket cannot auto-detect to anything else: tear down any
          // dead watch so the clipboard monitor retries arming it, without repeatedly dropping and
          // re-adopting the same configured display.
@@ -277,6 +277,3 @@ index 552209cdf..823db101f 100644
  #[tokio::test]
  async fn a_session_without_a_nested_compositor_leaves_the_users_desktop_alone() {
      let (runtime, _listeners) = live_sockets(&["wayland-1", "wayland-0"]);
--- 
-2.53.0
-

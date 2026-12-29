@@ -1,4 +1,4 @@
-From 527ded9f291abe506e9b3302fbe797df9e94277d Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:01:36 -0500
 Subject: [PATCH] fix(windows): Keep input off the desktops a capture may not
@@ -175,6 +175,3 @@ index e489e47de..3f38d3dda 100644
      }
  }
  
--- 
-2.53.0
-

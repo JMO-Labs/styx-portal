@@ -1,4 +1,4 @@
-From 46bdf0c667b18802eb3cff997a47b7723ee0a7dd Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 01:54:20 -0500
 Subject: [PATCH] fix(webrtc): restore the rate a stall cut without waiting out
@@ -261,6 +261,3 @@ index b4f2ba8bf..78e513878 100644
      #[test]
      fn a_slower_path_restores_nothing() {
          let mut steer = CongestionSteer::default();
--- 
-2.53.0
-

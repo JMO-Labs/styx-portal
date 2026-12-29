@@ -1,4 +1,4 @@
-From 31623a66efb304c75aeedd742d665f020a2ac09b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:51:03 -0500
 Subject: [PATCH] fix(windows): Show the desktops Windows keeps for itself only
@@ -108,6 +108,3 @@ index c3c0d39cf..f327860d0 100644
          }
          let monitor = monitors::on(device).ok_or_else(|| format!("{device} shows no monitor"))?;
          let factory = adapters::factory()?;
--- 
-2.53.0
-

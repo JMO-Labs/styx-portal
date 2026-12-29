@@ -131,17 +131,29 @@ fn webrtc_size((w, h): (u32, u32)) -> (u32, u32) {
     (px(w), px(h))
 }
 
-/// `POST /styx/opened {ms, page_ms, webrtc}`: how long a page took to show its first picture, for
-/// the log only.
+/// `POST /styx/opened {ms, page_ms, webrtc, relayed?, signal_ms?, offer_ms?, ice_ms?, link_ms?}`:
+/// how long a page took to show its first picture, and over WebRTC to reach each step, for the log
+/// only.
 pub async fn opened(req: axum::extract::Request) -> Response {
     let d = match json_body(req).await {
         Ok(d) => d,
         Err(r) => return r,
     };
-    let ms = |k| d.get(k).and_then(Value::as_u64).filter(|v| *v <= 600_000);
-    if let (Some(ms), Some(page_ms)) = (ms("ms"), ms("page_ms")) {
+    let ms_of = |k| d.get(k).and_then(Value::as_u64).filter(|v| *v <= 600_000);
+    if let (Some(ms), Some(page_ms)) = (ms_of("ms"), ms_of("page_ms")) {
         let webrtc = d.get("webrtc").and_then(Value::as_bool) == Some(true);
-        tracing::info!(ms, page_ms, webrtc, "a page showed its first picture");
+        let relayed = d.get("relayed").and_then(Value::as_bool);
+        tracing::info!(
+            ms,
+            page_ms,
+            webrtc,
+            relayed,
+            signal_ms = ms_of("signal_ms"),
+            offer_ms = ms_of("offer_ms"),
+            ice_ms = ms_of("ice_ms"),
+            link_ms = ms_of("link_ms"),
+            "a page showed its first picture"
+        );
     }
     empty(204)
 }

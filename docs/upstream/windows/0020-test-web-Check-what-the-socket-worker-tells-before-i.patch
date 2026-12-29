@@ -1,4 +1,4 @@
-From 62cf9c924618ddb60260822c1d78f2937d96e35c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 14:52:47 -0500
 Subject: [PATCH] test(web): Check what the socket worker tells before it is
@@ -26,6 +26,3 @@ index 1d50b8599..0886c54fe 100644
  startWorker(workerSource(readSource(CORE), 'SOCKET_WORKER_SRC'), 'socket-worker.js', scope);
  
  /** Opens a socket, `streaming` once its first binary message came. */
--- 
-2.53.0
-
