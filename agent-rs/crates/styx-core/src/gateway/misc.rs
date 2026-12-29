@@ -131,6 +131,21 @@ fn webrtc_size((w, h): (u32, u32)) -> (u32, u32) {
     (px(w), px(h))
 }
 
+/// `POST /styx/opened {ms, page_ms, webrtc}`: how long a page took to show its first picture, for
+/// the log only.
+pub async fn opened(req: axum::extract::Request) -> Response {
+    let d = match json_body(req).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let ms = |k| d.get(k).and_then(Value::as_u64).filter(|v| *v <= 600_000);
+    if let (Some(ms), Some(page_ms)) = (ms("ms"), ms("page_ms")) {
+        let webrtc = d.get("webrtc").and_then(Value::as_bool) == Some(true);
+        tracing::info!(ms, page_ms, webrtc, "a page showed its first picture");
+    }
+    empty(204)
+}
+
 /// `POST /styx/viewport {w, h, display?, opening?}`: the stream size in physical pixels the page asked the
 /// engine for (its `r,WxH`), reported to the platform so a later stream can get it natively.
 /// `display: "display2"` is a second-screen page, which repeats it while open and sends

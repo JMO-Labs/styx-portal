@@ -15,7 +15,7 @@ HARNESS = r"""
 const assert = require('assert'), vm = require('vm');
 const html = process.argv[process.argv.length - 1];
 const body = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'));
-const posts = [], socks = [], listeners = {};
+const posts = [], socks = [], listeners = {}, docOn = {};
 class FakeWS { constructor(u) { this.url = String(u); this.on = {}; socks.push(this) } addEventListener(e, f) { this.on[e] = f } }
 class FakePC { getStats() {
   const m = new Map([
@@ -26,7 +26,7 @@ class FakePC { getStats() {
   return Promise.resolve(m) } }
 const win = {
   WebSocket: FakeWS, RTCPeerConnection: FakePC, crypto: {randomUUID: () => 'sid-1'},
-  document: {visibilityState: 'visible', addEventListener() {}}, navigator: {getGamepads: () => []},
+  document: {visibilityState: 'visible', hidden: false, addEventListener(e, f) { docOn[e] = f }}, navigator: {getGamepads: () => []},
   innerWidth: 1280, innerHeight: 647, devicePixelRatio: 2, encodeURIComponent, console, Date, Math, JSON,
   addEventListener: (e, f) => { (listeners[e] = listeners[e] || []).push(f) },
   fetch: (u, o) => { posts.push([u, JSON.parse(o.body)]); return Promise.resolve() },
@@ -44,6 +44,12 @@ listeners.keydown[0]({});                       // WebSockets session: shim stay
 assert.strictEqual(posts.length, 0);
 socks[0].on.open();                             // a WebRTC signaling socket opened
 listeners.keydown[0]({});
+win.performance = {now: () => 412.6, getEntriesByType: () => [{responseEnd: 66.2}]};
+listeners.selkiesStreamShown[0]({});
+assert.deepStrictEqual(posts.pop(), ['styx/opened', {ms: 413, page_ms: 66, webrtc: true}]);
+docOn.visibilitychange();                       // hidden meanwhile: the time would say nothing
+listeners.selkiesStreamShown[0]({});
+assert(!posts.some(p => p[0] === 'styx/opened'));
 setTimeout(() => {
   const act = posts.filter(p => p[0] === 'styx/activity');
   assert.deepStrictEqual(act[0], ['styx/activity', {sid: 'sid-1', relay_bytes: 1000, active: true}]);

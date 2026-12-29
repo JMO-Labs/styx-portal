@@ -292,6 +292,22 @@ async fn viewport_reports_the_requested_stream_size_to_the_platform() {
 }
 
 #[tokio::test]
+async fn a_pages_first_picture_report_is_taken_from_its_own_origin_only() {
+    let (_e, g) = gw().await;
+    let post = |origin: String| {
+        client()
+            .post(g.url("/styx/opened"))
+            .basic_auth(USER, Some(PASS))
+            .header("Origin", origin)
+            .json(&json!({"ms":412,"page_ms":66,"webrtc":true}))
+            .send()
+    };
+    assert_eq!(post(g.url("")).await.unwrap().status(), 204);
+    let evil = post("https://evil.example".into()).await.unwrap();
+    assert_eq!(evil.status(), 403);
+}
+
+#[tokio::test]
 async fn an_opening_page_gets_the_size_its_transport_will_ask_for() {
     // The viewer's pick goes before the portal's setting; the WebRTC page caps its longer side.
     for (portal, picked, want) in [

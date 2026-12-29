@@ -40,6 +40,10 @@ return p.catch(function(x){if(x.name!=='NotAllowedError')throw x;var on=['pointe
 function loud(){var a=navigator.userActivation;if(a&&!a.isActive)return;on.forEach(function(n){removeEventListener(n,loud,true)});e.muted=false;if(e.paused)play.call(e).catch(function(){})}
 e.muted=true;on.forEach(function(n){addEventListener(n,loud,true)});return play.call(e)})};
 function post(path,body){try{fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),keepalive:true}).catch(function(){})}catch(e){}}
+// How long this open took, for the agent's log. A tab that was hidden meanwhile draws late, so it says nothing.
+var seen=!document.hidden;document.addEventListener('visibilitychange',function(){seen=false});
+addEventListener('selkiesStreamShown',function(){if(!seen||sub)return;var n=performance.getEntriesByType('navigation')[0];
+post('styx/opened',{ms:Math.round(performance.now()),page_ms:Math.round(n?n.responseEnd:0),webrtc:rtc})},{once:true});
 // The size the page asked the engine for (manual, or scaled to its limits), where it said one; else the window's.
 var dpi,ask;function refit(){if(rtc&&!sub)post('styx/refit',{sid:sid,w:ask?ask[0]:innerWidth,h:ask?ask[1]:innerHeight,dpr:ask?1:devicePixelRatio||1,dpi:dpi})}
 function asked(w,h){w=+w;h=+h;if(w>0&&h>0&&!(ask&&ask[0]===w&&ask[1]===h)){ask=[w,h];refitSoon()}}

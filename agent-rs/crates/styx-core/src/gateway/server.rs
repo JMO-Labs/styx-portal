@@ -298,6 +298,7 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
         "/styx/refit" if post => super::webrtc::refit(req).await,
         "/styx/gamemode" if post => misc::gamemode(&sh, req).await,
         "/styx/thumb" if post => misc::thumb(&sh, req).await,
+        "/styx/opened" if post => misc::opened(req).await,
         "/styx/viewport" if post => misc::viewport(&sh, req).await,
         "/" if get => index_page(&sh, req.headers()).await,
         "/styx-favicon" if get => misc::favicon(&sh),
