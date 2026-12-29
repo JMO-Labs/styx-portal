@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 04:21:49 -0500
-Subject: [PATCH 18/24] feat(windows): Log how long a capture's first picture
- took
+Subject: [PATCH] feat(windows): Log how long a capture's first picture took
 
 ---
  crates/pixelflux/src/windows/dda.rs | 14 ++++++++++++++

@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 14:52:47 -0500
-Subject: [PATCH 20/24] test(web): Check what the socket worker tells before it
- is kept
+Subject: [PATCH] test(web): Check what the socket worker tells before it is
+ kept
 
 ---
  tests/tools/socket_worker_path_audit.ts | 7 +++++--

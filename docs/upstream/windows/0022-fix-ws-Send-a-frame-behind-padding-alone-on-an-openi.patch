@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Tue, 29 Dec 2026 10:12:06 -0500
-Subject: [PATCH 22/24] fix(ws): Send a frame behind padding alone on an
- opening path
+Subject: [PATCH] fix(ws): Send a frame behind padding alone on an opening path
 
 A page acks its frames as they arrive and, over a still screen, repeats the
 last ack once a second. Padding written behind the last frame is counted

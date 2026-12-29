@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:15:25 -0500
-Subject: [PATCH 13/24] feat(windows): Scale a session's virtual displays to
- its density
+Subject: [PATCH] feat(windows): Scale a session's virtual displays to its
+ density
 
 ---
  crates/selkies/src/display/dpi_win.rs   |  33 +++-

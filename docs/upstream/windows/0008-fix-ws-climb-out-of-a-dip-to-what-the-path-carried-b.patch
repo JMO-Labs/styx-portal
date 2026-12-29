@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 03:33:43 -0500
-Subject: [PATCH 08/24] fix(ws): climb out of a dip to what the path carried
- before it
+Subject: [PATCH] fix(ws): climb out of a dip to what the path carried before
+ it
 
 A dip of a second or two overwrote the capacity the path had shown, and
 once the path delivered past the dip's rate the target climbed by half a

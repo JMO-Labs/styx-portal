@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:15:31 -0500
-Subject: [PATCH 01/24] feat(windows): Capture the desktop shown now where the
- server is SYSTEM's
+Subject: [PATCH] feat(windows): Capture the desktop shown now where the server
+ is SYSTEM's
 
 SYSTEM may open every desktop, the lock screen's among them, but a thread
 sees only the one it is on. A capture now moves its thread to the desktop

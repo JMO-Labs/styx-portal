@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 09:12:24 -0500
-Subject: [PATCH 19/24] fix(core): Keep the decoder through settings that
- change nothing
+Subject: [PATCH] fix(core): Keep the decoder through settings that change
+ nothing
 
 A server announces its settings again after a capture restart, and the
 page answered with a request for the size it already had, closing its

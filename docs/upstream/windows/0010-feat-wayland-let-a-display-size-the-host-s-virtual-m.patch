@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 11:11:20 -0500
-Subject: [PATCH 10/24] feat(wayland): let a display size the host's virtual
- monitor over its open stream
+Subject: [PATCH] feat(wayland): let a display size the host's virtual monitor
+ over its open stream
 
 ---
  crates/pixelflux/src/wayland/host.rs | 76 ++++++++++++++++++++++++----

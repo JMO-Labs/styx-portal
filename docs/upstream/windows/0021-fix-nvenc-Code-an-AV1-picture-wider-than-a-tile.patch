@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Tue, 29 Dec 2026 08:46:30 -0500
-Subject: [PATCH 21/24] fix(nvenc): Code an AV1 picture wider than a tile
+Subject: [PATCH] fix(nvenc): Code an AV1 picture wider than a tile
 
 AV1 caps a tile at 4096 pixels of width, and the session always asked for
 one column. At widths just over the cap the driver refused it as an

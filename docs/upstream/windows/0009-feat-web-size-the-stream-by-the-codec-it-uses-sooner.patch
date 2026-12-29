@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Thu, 24 Dec 2026 11:11:20 -0500
-Subject: [PATCH 09/24] feat(web): size the stream by the codec it uses, sooner
- after a resize
+Subject: [PATCH] feat(web): size the stream by the codec it uses, sooner after
+ a resize
 
 ---
  web/selkies-web-core/lib/stream-density.ts | 10 ++++++

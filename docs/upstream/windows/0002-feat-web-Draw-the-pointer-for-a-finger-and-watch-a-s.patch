@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 02:15:57 -0500
-Subject: [PATCH 02/24] feat(web): Draw the pointer for a finger and watch a
- socket's path on Windows too
+Subject: [PATCH] feat(web): Draw the pointer for a finger and watch a socket's
+ path on Windows too
 
 ---
  tests/tools/socket_worker_path_audit.ts | 97 +++++++++++++++++++++++++

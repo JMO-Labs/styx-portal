@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Mon, 28 Dec 2026 20:29:15 -0500
-Subject: [PATCH 3/4] fix(audio): Leave a sound card its defaults when a
- microphone starts beside devices made before
+Subject: [PATCH] fix(audio): Leave a sound card its defaults when a microphone
+ starts beside devices made before
 
 ---
  crates/selkies/src/audio/control.rs | 60 ++++++++++++++++++++++++++---

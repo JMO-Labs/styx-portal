@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Tue, 29 Dec 2026 10:34:27 -0500
-Subject: [PATCH 24/24] feat(rtc): Answer the first DTLS hello without a cookie
+Subject: [PATCH] feat(rtc): Answer the first DTLS hello without a cookie
  exchange
 
 A HelloVerifyRequest proves the client's address, which ICE has done before
@@ -314,13 +314,13 @@ index 21e679dca..502dd73a1 100644
              Err((
                  Some(Alert {
 diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
-index c1ae6903f..d476a5c25 100644
+index c4eb4350b..3354e6bf5 100644
 --- a/release-notes/2.4.0.md
 +++ b/release-notes/2.4.0.md
 @@ -160,6 +160,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies
  - A cut of 6 to 10 s left the picture standing for about 20 s after the path was back. The page asks for a new one at once now, and replaces a session that stays without video after 1.5 s. A path that falls silent while the server still answers is replaced after three seconds; the picture stood for about seven.
  - A connection waits 300 ms for a STUN server instead of up to five seconds, which every one did in a network without a way out.
- - A page behind a router, or one that needs a relay, sees the picture sooner: the path is used once it answers, where the server waited half a second for the first and two seconds for the second. A relayed path still leaves a direct one half a second to answer.
+ - A page behind a router, or one that needs a relay, sees the picture sooner: the path is used once it answers, where the server waited half a second for the first and two seconds for the second. A relayed path still leaves a direct one half a second to answer, and up to two on a slow path.
 +- Encryption starts one round trip sooner, as the path it runs over has already proven the address of the browser.
  - A STUN server is asked over IPv6 as well, so a host whose public IPv6 address changes is found without `webrtc_public_ip`. ([#1015](https://github.com/selkies-project/selkies/issues/1015))
  - With `webrtc_public_ip` set, media leaves by the interface the browser reached, on a host with a VPN too.

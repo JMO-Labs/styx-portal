@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 03:52:51 -0500
-Subject: [PATCH 16/24] feat(web): Replace a dead WebSocket as soon as a second
- one is refused
+Subject: [PATCH] feat(web): Replace a dead WebSocket as soon as a second one
+ is refused
 
 A path that dies without closing its socket froze the picture for six seconds.
 On a path that was steady, four silent seconds now have the socket worker try a
