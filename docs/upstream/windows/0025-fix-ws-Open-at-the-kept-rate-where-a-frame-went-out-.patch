@@ -1,0 +1,116 @@
+From 9d64598fe94c2555e78d71353cbcb5f7f71adbdd Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Mon, 28 Dec 2026 23:13:25 -0500
+Subject: [PATCH] fix(ws): Open at the kept rate where a frame went out before
+ the pong
+
+A page tells the rate its display last held, and the stream opens at it once
+the socket's opening ping is answered. Where the first frame left before the
+pong came, the kept rate was dropped, and the stream opened at 4 Mbit/s
+whatever its path carries. On a path with a delay the first frame nearly
+always leaves first.
+
+The ping is written before any video, so its round trip is the path's own
+whether a frame followed it or not. The kept rate is taken as the pong comes,
+unless the steer has begun on a rate by then.
+---
+ crates/selkies/src/ws/link.rs         |  6 ++++--
+ crates/selkies/src/ws/server.rs       |  4 ++--
+ crates/selkies/src/ws/server_tests.rs | 28 +++++++++++++++++++--------
+ 3 files changed, 26 insertions(+), 12 deletions(-)
+
+diff --git a/crates/selkies/src/ws/link.rs b/crates/selkies/src/ws/link.rs
+index 8b4a55368..ab2170f3f 100644
+--- a/crates/selkies/src/ws/link.rs
++++ b/crates/selkies/src/ws/link.rs
+@@ -537,10 +537,12 @@ impl DisplayLink {
+     /// Fold the round trip of a ping written before any video was into the floor. The least
+     /// round trip among the first acked frames has the queue the stream opened with in it, and a
+     /// floor learned from those alone reads that queue as the path's own. The rate the page kept
+-    /// waited for it: the link goes there now, and gives it, where no frame has gone out yet.
++    /// waited for it: the link goes there now, and gives it, unless the steer has begun on a rate
++    /// of its own. A frame that went out meanwhile was written behind the ping and is not in its
++    /// round trip.
+     pub fn seed_floor(&mut self, rtt_ms: f64, now: f64) -> Option<f64> {
+         self.rtt_floor_ms = Some(self.rtt_floors.observe(rtt_ms, now));
+-        let kept = self.kept_kbps.take().filter(|_| !self.has_sent_any_frame);
++        let kept = self.kept_kbps.take().filter(|_| self.link_steer.is_none());
+         self.link_kbps = kept.or(self.link_kbps);
+         kept
+     }
+diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
+index ffb369f9a..e3bbe83fa 100644
+--- a/crates/selkies/src/ws/server.rs
++++ b/crates/selkies/src/ws/server.rs
+@@ -286,8 +286,8 @@ impl WsService {
+ 
+     /// Give the link of the display `client` owns the round trip of its socket's opening ping for
+     /// its floor: as the page takes the display, or as the pong comes behind that, its ping still
+-    /// written before any video. A display that waited for it and has sent no frame yet goes to
+-    /// the rate its page kept.
++    /// written before any video. A display that waited for it and is not steered yet goes to the
++    /// rate its page kept.
+     pub(crate) fn seed_floor(&self, client: &Client) {
+         let Some(rtt_ms) = client.opening_rtt_ms() else {
+             return;
+diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
+index 700277099..2d48b3969 100644
+--- a/crates/selkies/src/ws/server_tests.rs
++++ b/crates/selkies/src/ws/server_tests.rs
+@@ -5141,11 +5141,11 @@ fn pings(page: &RigPage) -> Vec<Bytes> {
+         .collect()
+ }
+ 
+-/// The rate a page kept starts its display only where the socket's opening ping was answered
+-/// before the first frame, the round trip then the link's floor: with the page's SETTINGS, or
+-/// once its pong comes behind them, the running capture then moved to it. One answered later is
+-/// the floor still, no video having gone out before the ping. What waited for one page's pong is
+-/// not the next one's.
++/// The rate a page kept starts its display only once the socket's opening ping was answered, the
++/// round trip then the link's floor: with the page's SETTINGS, or as its pong comes behind them,
++/// the running capture then moved to it. A frame sent before the pong changes nothing, no video
++/// having gone out before the ping. A rate the steer has begun on stands, and what waited for one
++/// page's pong is not the next one's.
+ #[tokio::test]
+ async fn a_kept_rate_starts_a_display_whose_path_the_opening_ping_has_read() {
+     use crate::ws::steer::START_KBPS;
+@@ -5170,7 +5170,12 @@ async fn a_kept_rate_starts_a_display_whose_path_the_opening_ping_has_read() {
+     owner.say(KEPT).await;
+     assert_eq!((started(&rig), coded(&rig)), ((Some(2000.0), true), 2000));
+ 
+-    for (sent, handed) in [(false, false), (true, false), (false, true)] {
++    for (sent, steered, handed) in [
++        (false, false, false),
++        (true, false, false),
++        (true, true, false),
++        (false, false, true),
++    ] {
+         let rig = Rig::new();
+         let mut owner = rig.controller().await;
+         owner.say(KEPT).await;
+@@ -5183,16 +5188,23 @@ async fn a_kept_rate_starts_a_display_whose_path_the_opening_ping_has_read() {
+         if sent {
+             link.lock().note_send(1, 1000, crate::ws::now());
+         }
++        if steered {
++            link.lock().link_steer = Some(crate::ws::steer::CongestionSteer::default());
++        }
+         if handed {
+             link.lock().forget_path();
+         }
+         let opening = pings(&owner).first().cloned().expect("an opening ping");
+         owner.client().note_pong(&opening);
+-        let kbps = if sent || handed { START_KBPS } else { 2000.0 };
++        let kbps = if steered || handed {
++            START_KBPS
++        } else {
++            2000.0
++        };
+         assert_eq!(
+             (started(&rig), coded(&rig)),
+             ((Some(kbps), true), kbps as i32),
+-            "a frame sent before the pong: {sent}, the display handed on: {handed}"
++            "a frame sent before the pong: {sent}, steered: {steered}, handed on: {handed}"
+         );
+     }
+ }
