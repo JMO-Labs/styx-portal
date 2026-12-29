@@ -16,6 +16,8 @@ VERSION = "selkies 2.3.0"
 BIN = "engines/selkies-2.3.0/bin/selkies"
 WEB = "engines/selkies-web-2.3.0-styx1"      # upstream client + PR #694; drop once released
 SIZE_MONITOR = "PIXELFLUX_SIZE_HOST_MONITOR"  # engine env: a resize goes over the open stream
+# Log text of an engine whose microphone leaves the local speakers and microphone the defaults.
+KEEPS_CARD = "The sound card stays the default sink"
 _CACHE: dict = {}                            # (path, mtime_ns[, feature]) -> bool
 # No "pulse": libpulse opens $XDG_RUNTIME_DIR/pulse with O_NOFOLLOW (ELOOP on a
 # link); rs reaches it through PULSE_SERVER instead.
@@ -56,23 +58,37 @@ def effective_engine(cfg: dict, install: Path) -> str:
     return "rs" if selected(cfg) == "rs" and rs_binary(install) else "py"
 
 
-def resizes_live(cfg: dict, install: Path) -> bool:
-    """Whether the engine in use can size the seat's monitor over its open stream."""
+def _has(cfg: dict, install: Path, text: str) -> bool:
+    """Whether the binary of the engine in use holds `text`: how a patched one is told."""
     b = rs_binary(install) if selected(cfg) == "rs" else None
     try:
-        key = b and (str(b), b.stat().st_mtime_ns, SIZE_MONITOR)
+        key = b and (str(b), b.stat().st_mtime_ns, text)
         if key and key not in _CACHE:
             with open(b, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-                _CACHE[key] = m.find(SIZE_MONITOR.encode()) >= 0
+                _CACHE[key] = m.find(text.encode()) >= 0
         return _CACHE.get(key, False)
     except (OSError, ValueError):       # gone or empty: the refit path needs nothing of it
         return False
+
+
+def resizes_live(cfg: dict, install: Path) -> bool:
+    """Whether the engine in use can size the seat's monitor over its open stream."""
+    return _has(cfg, install, SIZE_MONITOR)
+
+
+def takes_microphone(cfg: dict, install: Path) -> bool:
+    """Whether the engine in use can take the viewer's microphone and leave the local
+    session its own sound; the stock one makes the seat's devices everybody's default."""
+    return _has(cfg, install, KEEPS_CARD)
 
 
 def launch(cfg: dict, cmd: list, env: dict, install: Path,
            seat: dict | None) -> tuple[list, dict]:
     """build_selkies_cmd's tail: the 2.3 argv/env, or the 2.2.1 one unchanged."""
     if effective_engine(cfg, install) == "rs":
+        if seat is not None and takes_microphone(cfg, install):   # off until the viewer asks
+            cmd = [a.removesuffix("|locked") if a.startswith("--microphone-enabled=") else a
+                   for a in cmd]
         out = rs_cmd(cmd, env, install, seat)
         if out:
             return out

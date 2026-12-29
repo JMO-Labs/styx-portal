@@ -40,7 +40,9 @@ Admin changes apply as soon as nobody is connected (within about a second of the
 | **Audio** | Automatic. In seat mode audio is isolated into a dedicated sink, so nothing plays from the machine's physical speakers. Audio adds roughly 100–250 ms of latency; turn it off for competitive play. |
 | **Clipboard** | Automatic two-way sync in Chromium-based browsers once you allow the site's **Clipboard** permission (lock icon → Site settings → Clipboard → Allow). Firefox blocks programmatic clipboard reads, so local-to-remote paste goes through the sidebar's clipboard panel. |
 | **Files** | Sidebar **Files** section. Uploads land in `~/Downloads` on the workstation; the download popup lists the same directory. |
-| **Microphone, webcam, gamepad, printing** | Off in current agents. |
+| **Microphone** | Off until you turn it on in the side menu. Always off on some Linux workstations. |
+| **Gamepad** | Works on Windows workstations. Off on Linux. |
+| **Webcam, printing** | Off in current agents. |
 | **Second screen** | GNOME seats and Windows workstations in privacy mode; see [Two screens](#two-screens). Off elsewhere. |
 
 ## Two screens
