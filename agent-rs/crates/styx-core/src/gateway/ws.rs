@@ -1,4 +1,4 @@
-//! Stream WebSocket proxy: busy refusal, idle/max-session cuts, starvation and
+//! Stream WebSocket proxy: busy refusal, idle cuts, starvation and
 //! activity tracking (contract §4.5, §5.1-5.6).
 use super::activity::{Msg, StallClock, is_frame};
 use super::server::{Shared, origin_ok, text};
@@ -122,29 +122,18 @@ pub async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
     let shared = is_shared(&qs);
     let takeover = flags.takeover && !shared;
     let now = now_unix();
-    let (busy, ended) = {
+    let busy = if shared || takeover {
+        None
+    } else {
         let rt = sh.rt.lock().unwrap();
-        (
-            if shared || takeover {
-                None
-            } else {
-                rt.viewers
-                    .busy_label(&vid, now, sh.cfg.hold().as_secs_f64())
-            },
-            sh.cfg.max_session_s > 0
-                && rt
-                    .viewers
-                    .is_ended(&vid, now, sh.cfg.timing.grace.as_secs_f64()),
-        )
+        rt.viewers
+            .busy_label(&vid, now, sh.cfg.hold().as_secs_f64())
     };
     if let Some(why) = sh.platform.hold() {
         return up.on_upgrade(move |s| reject(s, FINAL_CODE, why));
     }
     if let Some(who) = busy {
         return up.on_upgrade(move |s| reject(s, BUSY_CODE, format!("busy:{who}")));
-    }
-    if ended {
-        return up.on_upgrade(|s| reject(s, FINAL_CODE, "session ended"));
     }
     // Close the old device's sockets before the engine sees the new controller (it would
     // supersede the old one with its own close); the guard holds the connection count.
@@ -180,7 +169,7 @@ async fn session(
     let sock = sh.next_sock();
     let (ktx, krx) = unbounded_channel();
     let opened = now_unix();
-    let (first, start, ready) = {
+    let (first, ready) = {
         let mut rt = sh.rt.lock().unwrap();
         let before = rt.ws_conns + rt.rtc_conns;
         rt.ws_conns += 1;
@@ -195,10 +184,8 @@ async fn session(
         }
         rt.viewers.attach(&vid, sock, shared, opened);
         rt.viewers.register(&vid, sock, &label, ktx);
-        let grace = sh.cfg.timing.grace.as_secs_f64();
-        let start = rt.viewers.session_start(&vid, opened, grace);
         sh.write_state_locked(&mut rt);
-        (before == 0, start, rt.ready.clone())
+        (before == 0, rt.ready.clone())
     };
     drop(handover); // counted: the old sockets' closes can no longer zero the count
     if first {
@@ -208,7 +195,7 @@ async fn session(
             ready.cancel();
         });
     }
-    let closed = pump(&sh, socket, up, &vid, (opened, start), krx, &ready).await;
+    let closed = pump(&sh, socket, up, &vid, opened, krx, &ready).await;
     // A page that left early: the platform hears of the end only after the start.
     ready.cancelled().await;
     let now = now_unix();
@@ -238,7 +225,7 @@ async fn pump(
     socket: WebSocket,
     up: Upstream,
     vid: &str,
-    (opened, start): (f64, f64),
+    opened: f64,
     mut kick: UnboundedReceiver<(u16, String)>,
     ready: &CancellationToken,
 ) -> bool {
@@ -319,16 +306,6 @@ async fn pump(
             } else {
                 Duration::from_secs(3600)
             };
-            let max_wait = if sh.cfg.max_session_s > 0 {
-                let left = start + sh.cfg.max_session_s as f64 - now;
-                if left <= 0.0 {
-                    sh.rt.lock().unwrap().viewers.mark_ended(vid);
-                    return Some((FINAL_CODE, "max-session".to_string()));
-                }
-                Duration::from_secs_f64(left.min(3600.0))
-            } else {
-                Duration::from_secs(3600)
-            };
             tokio::select! {
                 _ = tick.tick() => {
                     let quiet = epoch.elapsed().saturating_sub(Duration::from_millis(last_rx.load(Ordering::Relaxed)));
@@ -337,7 +314,7 @@ async fn pump(
                     }
                     let _ = csink.lock().await.send(Message::Ping(Vec::new().into())).await;
                 }
-                _ = tokio::time::sleep(idle_wait.min(max_wait).min(HOLD_CHECK)) => {}
+                _ = tokio::time::sleep(idle_wait.min(HOLD_CHECK)) => {}
                 _ = sh.cancel.cancelled() => return None,
             }
         }

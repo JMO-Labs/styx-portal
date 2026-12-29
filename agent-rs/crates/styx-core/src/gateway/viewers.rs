@@ -60,9 +60,7 @@ struct Rec {
     socks: HashSet<u64>,
     shared: bool,
     last_input: f64,
-    start: Option<f64>,
     left_at: Option<f64>,
-    ended: bool,
     label: String,
     kicks: Vec<(u64, Kick)>,
 }
@@ -186,33 +184,6 @@ impl Viewers {
                 !r.shared && r.left_at.is_some_and(|l| now - l <= grace) && alone()
             })
     }
-
-    /// First-open time of this vid's session; kept while it has sockets or left less
-    /// than `grace` seconds ago, otherwise a new session starts now. Call after `attach`.
-    pub fn session_start(&mut self, vid: &str, now: f64, grace: f64) -> f64 {
-        let r = self.by_vid.entry(vid.to_string()).or_default();
-        match (r.start, r.left_at.take()) {
-            (Some(s), Some(l)) if now - l <= grace => s,
-            (Some(s), None) => s,
-            _ => {
-                r.start = Some(now);
-                r.ended = false;
-                now
-            }
-        }
-    }
-
-    pub fn mark_ended(&mut self, vid: &str) {
-        if let Some(r) = self.by_vid.get_mut(vid) {
-            r.ended = true;
-        }
-    }
-
-    pub fn is_ended(&self, vid: &str, now: f64, grace: f64) -> bool {
-        self.by_vid.get(vid).is_some_and(|r| {
-            r.ended && (!r.socks.is_empty() || r.left_at.is_some_and(|l| now - l <= grace))
-        })
-    }
 }
 
 #[cfg(test)]
@@ -301,36 +272,6 @@ mod tests {
         assert!(!v.has_live_owner("A"));
         v.attach("B", 2, false, T);
         assert!(v.has_live_owner("B"));
-    }
-    #[test]
-    fn session_start_survives_reconnect_within_grace() {
-        let mut v = Viewers::default();
-        v.attach("A", 1, false, T);
-        assert_eq!(v.session_start("A", T, 60.0), T);
-        v.detach("A", 1, T + 10.0);
-        v.attach("A", 2, false, T + 20.0);
-        assert_eq!(v.session_start("A", T + 20.0, 60.0), T, "kept within grace");
-        v.detach("A", 2, T + 30.0);
-        v.attach("A", 3, false, T + 100.0);
-        assert_eq!(
-            v.session_start("A", T + 100.0, 60.0),
-            T + 100.0,
-            "restarted after grace"
-        );
-    }
-    #[test]
-    fn ended_blocks_reconnect_until_grace() {
-        let mut v = Viewers::default();
-        v.attach("A", 1, false, T);
-        v.session_start("A", T, 60.0);
-        v.mark_ended("A");
-        v.detach("A", 1, T + 5.0);
-        assert!(v.is_ended("A", T + 10.0, 60.0));
-        assert!(!v.is_ended("A", T + 70.0, 60.0));
-        assert!(!v.is_ended("nobody", T, 60.0));
-        v.attach("A", 2, false, T + 70.0);
-        assert_eq!(v.session_start("A", T + 70.0, 60.0), T + 70.0);
-        assert!(!v.is_ended("A", T + 71.0, 60.0));
     }
     #[test]
     fn busy_label_is_the_active_vids() {
