@@ -124,13 +124,13 @@ def test_stall_clock_reports_gap_only_while_video_on():
     c = gateway.StallClock(0.0)
     assert c.tick("kd,65", 5.0) is None            # video not started
     assert c.tick("START_VIDEO", 5.5) is None
-    assert c.tick("m2,1,1", 6.0) is None           # 0.5 s: under threshold
-    assert c.tick("pong,1", 7.5) == pytest.approx(1.5)
-    assert c.tick(b"\x00", 7.6) is None            # binary never flips the flag
-    assert c.tick("STOP_VIDEO", 8.0) is None
+    assert c.tick("m2,1,1", 6.6) is None           # 1.1 s: a still page's own pace
+    assert c.tick("pong,1", 9.1) == pytest.approx(2.5)
+    assert c.tick(b"\x00", 9.2) is None            # binary never flips the flag
+    assert c.tick("STOP_VIDEO", 9.5) is None
     assert c.tick("m2,1,1", 20.0) is None          # video stopped: silence is fine
     assert c.tick("START_VIDEO", 20.5) is None
-    assert c.tick("m2,1,1", 22.0) == pytest.approx(1.5)
+    assert c.tick("m2,1,1", 23.0) == pytest.approx(2.5)
 
 
 def test_is_bare_motion():

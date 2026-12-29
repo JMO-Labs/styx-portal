@@ -678,7 +678,7 @@ Let `K = ("selkies","standby","shell","clipboard","gateway")`.
 
 ### 11.10 Stall clock (`test_gateway_misc.py:123-133`)
 
-`StallClock(0.0)`: `tick("kd,65",5.0)`→∅ (video off) · `tick("START_VIDEO",5.5)`→∅ · `tick("m2,1,1",6.0)`→∅ (0.5 s) · `tick("pong,1",7.5)`→1.5 · `tick(b"\x00",7.6)`→∅ · `tick("STOP_VIDEO",8.0)`→∅ · `tick("m2,1,1",20.0)`→∅ · `tick("START_VIDEO",20.5)`→∅ · `tick("m2,1,1",22.0)`→1.5. (`STALL_LOG_S = 1.0`; log only.)
+`StallClock(0.0)`: `tick("kd,65",5.0)`→∅ (video off) · `tick("START_VIDEO",5.5)`→∅ · `tick("m2,1,1",6.6)`→∅ (1.1 s) · `tick("pong,1",9.1)`→2.5 · `tick(b"\x00",9.2)`→∅ · `tick("STOP_VIDEO",9.5)`→∅ · `tick("m2,1,1",20.0)`→∅ · `tick("START_VIDEO",20.5)`→∅ · `tick("m2,1,1",23.0)`→2.5. (`STALL_LOG_S = 2.0`; log only.)
 
 ### 11.11 Query splitting (`test_gateway_webrtc.py:433-441`; `split_vid` derived)
 
