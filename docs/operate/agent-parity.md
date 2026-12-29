@@ -10,7 +10,8 @@ What each workstation agent does today, read from the code at Linux agent 1.7.0 
 | Gamepads | With our patched engine, where the operator enrolled with `--gamepads` | Yes (ViGEmBus) | By design: it [opens up the local screen](workstations-enroll.md#server-setup) |
 | Microphone | GNOME seat with our patched engine; locked off elsewhere | Yes, the viewer turns it on | Locked with the stock engine: it would make the seat's sound devices the whole machine's defaults |
 | Hardware codecs on AMD and Intel | What the driver reports, AV1 first | H.264 only is asked for | **Gap** on Windows |
-| Display sized before the stream starts | Starts at the last size; no early report from the page | Yes | **Gap** |
+| Display sized before the stream starts | Starts at the last size; no early report from the page | Yes | By design: measured on Linux, a window of another size shows its first picture 20 to 50 ms later than one that matches |
+| Still screen sharpened after opening | Yes, with an engine that has patch `linux/0005` | Yes | Same, once that engine is installed |
 | Standby engine for a fast restart | GNOME seat only | No; a lost engine is started again at once | Windows is back in under a second without one |
 | Portal preview | GNOME seat only, taken every minute | Sent by the page that streams, kept after it ends | **Gap** on other seats |
 | Longest session | WebRTC only | WebRTC and WebSockets | **Gap**; the setting is named for WebRTC |
