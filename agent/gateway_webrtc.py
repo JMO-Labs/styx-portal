@@ -155,8 +155,11 @@ class WebRTCGateway:
             return web.Response(status=403, text="forbidden origin")
         ms, page = d.get("ms"), d.get("page_ms")
         if all(type(v) is int and 0 <= v <= MAX_OPEN_MS for v in (ms, page)):
+            steps = "".join(f", {k[:-3]} {d[k]} ms" for k in ("signal_ms", "offer_ms", "ice_ms", "link_ms")
+                            if type(d.get(k)) is int and 0 <= d[k] <= MAX_OPEN_MS)
             self.log(f"first picture {ms} ms after opening (page loaded after {page} ms, "
-                     f"{'webrtc' if d.get('webrtc') is True else 'websockets'})")
+                     f"{'webrtc' if d.get('webrtc') is True else 'websockets'}"
+                     f"{', relayed' if d.get('relayed') is True else ''}{steps})")
         return web.Response(status=204)
 
     async def refit(self, request):

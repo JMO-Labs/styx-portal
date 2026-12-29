@@ -575,7 +575,8 @@ async def test_sub_refusal_and_close_are_logged(tmp_path, capsys):
 async def test_a_pages_first_picture_is_logged_and_nonsense_is_not(tmp_path, capsys):
     up, client, _ = await _pair(tmp_path)
     try:
-        for body in ({"ms": 412, "page_ms": 66, "webrtc": True}, {"ms": "x\ny", "page_ms": 1},
+        for body in ({"ms": 412, "page_ms": 66, "webrtc": True, "relayed": True, "ice_ms": 300, "link_ms": "x\ny"},
+                     {"ms": "x\ny", "page_ms": 1},
                      {"ms": True, "page_ms": 1}, {"ms": -1, "page_ms": 1}, {"ms": 9**9, "page_ms": 1}):
             assert (await client.post("/styx/opened", json=body, headers=HDR)).status == 204
         evil = {**HDR, "Origin": "https://evil.example"}
@@ -584,4 +585,4 @@ async def test_a_pages_first_picture_is_logged_and_nonsense_is_not(tmp_path, cap
         await client.close()
         await up.close()
     lines = [x for x in capsys.readouterr().out.splitlines() if "first picture" in x]
-    assert len(lines) == 1 and "412 ms after opening (page loaded after 66 ms, webrtc)" in lines[0]
+    assert len(lines) == 1 and "412 ms after opening (page loaded after 66 ms, webrtc, relayed, ice 300 ms)" in lines[0]

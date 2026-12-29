@@ -299,7 +299,7 @@ async fn a_pages_first_picture_report_is_taken_from_its_own_origin_only() {
             .post(g.url("/styx/opened"))
             .basic_auth(USER, Some(PASS))
             .header("Origin", origin)
-            .json(&json!({"ms":412,"page_ms":66,"webrtc":true}))
+            .json(&json!({"ms":412,"page_ms":66,"webrtc":true,"relayed":true,"ice_ms":300}))
             .send()
     };
     assert_eq!(post(g.url("")).await.unwrap().status(), 204);
