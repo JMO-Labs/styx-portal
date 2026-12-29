@@ -341,13 +341,13 @@ rm -rf "$INSTALL_DIR/wheelhouse" "$INSTALL_DIR"/*.tar.gz
 # its owner, not a member of the "input" group, which could read every key typed on the machine,
 # and leaves it closed: the agent opens it while an engine runs that puts nothing but gamepads
 # there. An owner can always open it, though, so any program of this user could: hence the flag.
+GAMEPAD_RULE=/etc/udev/rules.d/72-styx-gamepad.rules
 gamepad_rule() {
-  local uid; uid=$(id -u)
-  # first: no access without the agent's stop, crash or rollback closing it again
+  local uid; uid=$(id -u)   # the drop-in first: the agent's stop, crash or rollback closes it
   mkdir -p "$UNIT_DIR/styx-agent.service.d" || return 1
   printf '[Service]\nExecStopPost=-/bin/chmod 0 /dev/uinput\n' \
     > "$UNIT_DIR/styx-agent.service.d/gamepads.conf" && systemctl --user daemon-reload || return 1
-  sudo tee /etc/udev/rules.d/72-styx-gamepad.rules >/dev/null <<EOF || return 1
+  sudo tee "$GAMEPAD_RULE" >/dev/null <<EOF || return 1
 # Written by the Styx agent's enroll.sh --gamepads: gamepads from the browser for user $uid.
 KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="$uid", MODE="0000", OPTIONS+="static_node=uinput"
 SUBSYSTEM=="input", ATTRS{phys}=="virtual/input/selkies_ev*", OWNER="$uid", ENV{ID_SEAT}="seat-selkies", TAG-="uaccess"
@@ -358,6 +358,11 @@ EOF
 if [[ "$GAMEPADS" == 1 ]]; then
   note "gamepads: any program run as $USER, a viewer's included, can now type and click on this machine's own screen"
   gamepad_rule || note "WARNING: gamepads stay off (no access to /dev/uinput). Everything else works."
+elif [[ "$UPGRADE" != 1 && -e "$GAMEPAD_RULE" ]]; then   # an update keeps an earlier yes
+  note "taking back the gamepad access of an earlier enrollment (--gamepads keeps it)"
+  sudo sh -c "rm -f $GAMEPAD_RULE && chown root /dev/uinput && udevadm control --reload" \
+    || fail E05 "$GAMEPAD_RULE is still there. Remove it and run this again."
+  rm -f "$UNIT_DIR/styx-agent.service.d/gamepads.conf"
 fi
 
 if [[ "$UPGRADE" == 1 ]]; then
