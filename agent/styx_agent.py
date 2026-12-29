@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-AGENT_VERSION = "1.5.9"
+AGENT_VERSION = "1.6.0"
 HOME = Path.home()
 INSTALL_DIR = HOME / ".local/share/styx-agent"
 CONFIG_PATH = HOME / ".config/styx-agent/config.json"
@@ -205,6 +205,12 @@ def run(cfg: dict) -> int:
             engine.ensure_seat_sink()   # seat audio -> styx-seat via PULSE_SINK
         except Exception as e:
             print(f"seat sink setup failed: {e}", flush=True)
+        gseat.source = ""
+        if engine_rs.takes_microphone(cfg, Path(cfg["install_dir"])):
+            try:
+                gseat.source = engine.ensure_mic_source()   # seat apps record the viewer
+            except Exception as e:
+                print(f"seat microphone setup failed: {e}", flush=True)
         size = refit.read_size(gseat.size_file) or (
             int(ss.get("seat_width") or 2560), int(ss.get("seat_height") or 1440))
         gseat.fps = parse_fps(ss.get("framerate"))

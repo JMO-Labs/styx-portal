@@ -295,6 +295,21 @@ def test_rs_gnome_seat_reaches_pulse_by_server_path(tmp_path, monkeypatch):
     assert env["PULSE_SERVER"] == "tcp:10.0.0.5"
 
 
+def test_microphone_only_on_a_seat_whose_engine_keeps_the_local_sound(tmp_path, monkeypatch):
+    _shared_runtime(tmp_path, monkeypatch)
+    cfg, _ = _setup(tmp_path, monkeypatch, mode="seat", display="")
+    install = Path(cfg["install_dir"])
+    locked, viewers = "--microphone-enabled=false|locked", "--microphone-enabled=false"
+    assert not engine_rs.takes_microphone(cfg, install)
+    assert locked in engine.build_selkies_cmd(cfg, 18444, SEAT)[0]
+    b = install / engine_rs.BIN
+    b.write_text(b.read_text() + f"# {engine_rs.KEEPS_CARD}\n")
+    engine_rs._CACHE.clear()
+    cmd = engine.build_selkies_cmd(cfg, 18444, SEAT)[0]
+    assert viewers in cmd and locked not in cmd
+    assert locked in engine.build_selkies_cmd(cfg, 18444, None)[0]
+
+
 def test_live_probe_has_timeout(monkeypatch):
     seen = []
 

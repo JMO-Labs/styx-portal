@@ -17,7 +17,9 @@ def test_launch_script_scrubs_display_and_sets_activation_env_before_exec():
     assert unset < act < exe
     assert "DISPLAY=" in lines[act] and "WAYLAND_DISPLAY=wayland-70" in lines[act]
     assert "PULSE_SINK=styx-seat" in lines[act]
-    assert "export PULSE_SINK=styx-seat" in s
+    assert "export PULSE_SINK=styx-seat" in s and "PULSE_SOURCE" not in s
+    mic = seat_gnome.build_launch_script("s", "/b", "/p", source="Mic")
+    assert "export PULSE_SINK=s PULSE_SOURCE=Mic" in mic and mic.count("PULSE_SOURCE=Mic") == 2
     assert "--no-x11" not in lines[exe]   # Xwayland on demand for X11 apps (Steam)
     pc = next(i for i, ln in enumerate(lines) if ln.startswith("export PULSE_CLIENTCONFIG="))
     assert pc < exe and "auto-connect-display = no" in s   # else libpulse deadlocks the shell
