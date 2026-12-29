@@ -38,6 +38,7 @@ pub struct FakePlatform {
     uploads_pending: AtomicBool,
     spawns: AtomicUsize,
     fail_spawn: AtomicBool,
+    program: Mutex<PathBuf>,
     deny_files: AtomicBool,
     last: Mutex<Option<FakeProcessHandle>>,
     stream_events: Mutex<Vec<bool>>,
@@ -51,6 +52,11 @@ pub struct FakePlatform {
 }
 
 impl FakePlatform {
+    /// The engine `decorate_engine` names.
+    pub fn set_program(&self, program: &Path) {
+        *self.program.lock().unwrap() = program.to_path_buf();
+    }
+
     pub fn new(files_dir: Option<PathBuf>) -> Self {
         Self {
             files_dir,
@@ -58,6 +64,7 @@ impl FakePlatform {
             uploads_pending: AtomicBool::new(false),
             spawns: AtomicUsize::new(0),
             fail_spawn: AtomicBool::new(false),
+            program: Mutex::default(),
             deny_files: AtomicBool::new(false),
             last: Mutex::new(None),
             stream_events: Mutex::new(vec![]),
@@ -143,7 +150,9 @@ impl Platform for FakePlatform {
     fn engine_id(&self) -> String {
         "fake-engine".into()
     }
-    fn decorate_engine(&self, _spec: &mut EngineSpec) {}
+    fn decorate_engine(&self, spec: &mut EngineSpec) {
+        spec.program = self.program.lock().unwrap().clone();
+    }
     fn spawn_engine(&self, _spec: &EngineSpec, _log: &Path) -> io::Result<Box<dyn EngineProcess>> {
         if self.fail_spawn.load(Ordering::SeqCst) {
             return Err(io::Error::other("spawn refused"));

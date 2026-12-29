@@ -16,7 +16,8 @@ What each workstation agent does today, read from the code at Linux agent 1.7.0 
 | Portal preview | GNOME seat only, taken every minute | Sent by the page that streams, kept after it ends | **Gap** on other seats |
 | Longest session | WebRTC only | WebRTC only | Same after Windows agent 0.4.3 |
 | GPU use in the portal | amdgpu only | Any card | **Gap** for NVIDIA and Intel |
-| `doctor` and manual `rollback` commands | Yes | No | **Gap** on Windows |
+| `doctor` command | Yes | Yes | Same after Windows agent 0.4.3 |
+| Manual `rollback` command | Yes | No; a failed update goes back by itself | **Gap** on Windows |
 | Following the viewer's size | GNOME seat; mirroring keeps the monitor's own size | Yes | By design: mirroring never resizes the user's monitor |
 | Second screen | GNOME seat | With privacy mode on | Each needs a virtual monitor |
 | Game mode | Pins the seat's size | The page's side only | By design: the Windows display follows the page |

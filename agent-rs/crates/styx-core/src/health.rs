@@ -153,13 +153,21 @@ pub fn write_state_err(dir: &Path, err: &str) {
     let _ = write_atomic(&dir.join(STATE_FILE), v.to_string().as_bytes());
 }
 
+/// The last heartbeat's record and time.
+fn last_heartbeat(dir: &Path) -> Option<(Value, f64)> {
+    let v: Value = serde_json::from_slice(&std::fs::read(dir.join(STATE_FILE)).ok()?).ok()?;
+    let ts = number(v.get("ts"))?;
+    Some((v, ts))
+}
+
+/// Seconds since the last heartbeat was tried.
+pub fn heartbeat_age(dir: &Path, now: f64) -> Option<f64> {
+    last_heartbeat(dir).map(|(_, ts)| now - ts)
+}
+
 /// `status` command text and exit code.
 pub fn status_line(dir: &Path, now: f64) -> (String, i32) {
-    let st = std::fs::read(dir.join(STATE_FILE))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| number(v.get("ts")).map(|ts| (v, ts)));
-    let Some((v, ts)) = st else {
+    let Some((v, ts)) = last_heartbeat(dir) else {
         return (
             "no heartbeat recorded yet — is the service running? (styx-agent status)".into(),
             1,

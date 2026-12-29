@@ -19,9 +19,9 @@ fn unknown_command_exits_2() {
     assert_eq!(o.status.code(), Some(2));
     assert!(
         String::from_utf8_lossy(&o.stderr).contains(
-            "Unknown command: bogus (expected run|status|update|enroll|deregister|service)"
+            "Unknown command: bogus (expected run|status|doctor|update|enroll|deregister|service)"
         ) || String::from_utf8_lossy(&o.stdout).contains(
-            "Unknown command: bogus (expected run|status|update|enroll|deregister|service)"
+            "Unknown command: bogus (expected run|status|doctor|update|enroll|deregister|service)"
         )
     );
 }

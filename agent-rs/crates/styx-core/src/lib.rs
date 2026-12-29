@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod agent_run;
 pub mod config;
+pub mod doctor;
 pub mod engine_spec;
 pub mod favicon;
 pub mod fsutil;
