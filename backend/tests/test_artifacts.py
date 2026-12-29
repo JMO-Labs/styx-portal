@@ -79,5 +79,9 @@ async def test_artifact_sha256_match_cached(tmp_path, monkeypatch):
     assert (await artifacts.ensure_artifact(name)).read_bytes() == b"ok"
 
 
+def test_our_engine_build_is_prebuilt():
+    assert artifacts.ARTIFACTS["selkies-2.3.0-styx-x86_64-linux-gnu.tar.gz"] is None
+
+
 def test_web_carrier_is_prebuilt():
     assert artifacts.ARTIFACTS["selkies-web-2.3.0-styx1.tar.gz"] is None

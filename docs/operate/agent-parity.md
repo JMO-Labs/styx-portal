@@ -1,14 +1,14 @@
 # Linux and Windows agents compared
 
-What each workstation agent does today, read from the code at Linux agent 1.6.0 and Windows agent 0.4.3. Update the row when a change adds or removes a difference.
+What each workstation agent does today, read from the code at Linux agent 1.6.1 and Windows agent 0.4.3. Update the row when a change adds or removes a difference.
 
 ## Where they differ
 
 | Feature | Linux | Windows | State |
 |---|---|---|---|
-| Engine a new enrollment gets | Stock selkies 2.3.0 release, web client with one patch | Our patched build | **Gap.** `docs/upstream` is not applied to what the portal serves |
+| Engine a new enrollment gets | Our patched build where the operator put it on the server, else the stock 2.3.0 release | Our patched build | [Build it](workstations-enroll.md#server-setup) before enrolling |
 | Gamepads | Locked off | Yes (ViGEmBus) | **Gap** |
-| Microphone | GNOME seat with our patched engine; locked off elsewhere | Yes, the viewer turns it on | **Gap** on new enrollments, which get the stock engine: it would make the seat's sound devices the whole machine's defaults |
+| Microphone | GNOME seat with our patched engine; locked off elsewhere | Yes, the viewer turns it on | Locked with the stock engine: it would make the seat's sound devices the whole machine's defaults |
 | Hardware codecs on AMD and Intel | What the driver reports, AV1 first | H.264 only is asked for | **Gap** on Windows |
 | Display sized before the stream starts | Starts at the last size; no early report from the page | Yes | **Gap** |
 | Standby engine for a fast restart | GNOME seat only | No; a lost engine is started again at once | Windows is back in under a second without one |

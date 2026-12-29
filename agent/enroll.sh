@@ -278,9 +278,14 @@ SELKIES_RS=2.3.0
 SELKIES_WEB=2.3.0-styx1
 note "downloading selkies $SELKIES_RS engine (cached on server)…"
 ENG="$INSTALL_DIR/engines"; mkdir -p "$ENG/selkies-$SELKIES_RS"
-fetch "$SERVER/api/enroll/artifacts/selkies-$SELKIES_RS-x86_64-linux-gnu.tar.gz" -o "$INSTALL_DIR/selkies-rs.tar.gz" \
-  && tar -xzf "$INSTALL_DIR/selkies-rs.tar.gz" -C "$ENG/selkies-$SELKIES_RS" --strip-components=1 \
-  && [[ -x "$ENG/selkies-$SELKIES_RS/bin/selkies" ]] \
+engine_from() {   # "-styx": our build with its own web client; "": the upstream release
+  rm -rf "$ENG/selkies-$SELKIES_RS/web"   # never left beside the upstream engine
+  fetch "$SERVER/api/enroll/artifacts/selkies-$SELKIES_RS$1-x86_64-linux-gnu.tar.gz" -o "$INSTALL_DIR/selkies-rs.tar.gz" \
+    && tar -xzf "$INSTALL_DIR/selkies-rs.tar.gz" -C "$ENG/selkies-$SELKIES_RS" --strip-components=1 \
+    && [[ -x "$ENG/selkies-$SELKIES_RS/bin/selkies" ]]
+}
+engine_from -styx 2>/dev/null \
+  || { note "no patched engine on the server; taking the upstream release"; engine_from ""; } \
   || fail E05 "selkies $SELKIES_RS engine unavailable or corrupt. Server mid-restart? Retry; see docs/WORKSTATIONS.md."
 mkdir -p "$ENG/selkies-web-$SELKIES_WEB"
 if fetch "$SERVER/api/enroll/artifacts/selkies-web-$SELKIES_WEB.tar.gz" -o "$INSTALL_DIR/selkies-web.tar.gz" \
