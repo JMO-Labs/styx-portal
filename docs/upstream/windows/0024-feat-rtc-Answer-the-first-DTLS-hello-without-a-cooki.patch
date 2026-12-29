@@ -1,0 +1,327 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Tue, 29 Dec 2026 10:34:27 -0500
+Subject: [PATCH 24/24] feat(rtc): Answer the first DTLS hello without a cookie
+ exchange
+
+A HelloVerifyRequest proves the client's address, which ICE has done before
+the handshake starts: a datagram from an address that passed no check is
+dropped, and the answer goes to the selected pair. rtc-dtls gains an option
+to go from the first ClientHello to the ServerHello, off by default, and the
+transport sets it.
+---
+ Cargo.toml                                    |  3 +-
+ crates/selkies-rtc/src/crypto/tests.rs        | 48 ++++++++++
+ crates/selkies-rtc/src/dtls/mod.rs            |  6 +-
+ .../vendor/rtc-dtls/rtc-dtls-selkies.patch    | 90 ++++++++++++++++++-
+ .../selkies-rtc/vendor/rtc-dtls/src/config.rs | 14 +++
+ .../vendor/rtc-dtls/src/flight/flight0.rs     |  7 +-
+ release-notes/2.4.0.md                        |  1 +
+ 7 files changed, 164 insertions(+), 5 deletions(-)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 32f7a0b2f..9a5ab343d 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -89,7 +89,8 @@ opt-level = 3
+ [profile.dev.package.crc32fast]
+ opt-level = 3
+ 
+-# rtc-dtls carries the SRTP profile chosen by the server's order and rtc-srtp the in-place RTP
++# rtc-dtls carries the SRTP profile chosen by the server's order and a handshake without the
++# HelloVerifyRequest over a path ICE has checked, and rtc-srtp the in-place RTP
+ # encryption, both with code-scanning fixes, rtc-sctp the Selkies SCTP fixes, and rtc-ice and
+ # rtc-turn STUN transaction ids drawn from the crypto provider, until they land upstream
+ # (crates/selkies-rtc/vendor/*/*-selkies.patch). Where 0.21.2 changed what it fixes, rtc-sctp keeps
+diff --git a/crates/selkies-rtc/src/crypto/tests.rs b/crates/selkies-rtc/src/crypto/tests.rs
+index c0efa85d8..be91539a0 100644
+--- a/crates/selkies-rtc/src/crypto/tests.rs
++++ b/crates/selkies-rtc/src/crypto/tests.rs
+@@ -713,6 +713,54 @@ fn a_dtls_handshake_and_a_record_each_way_succeed_under_every_suite() {
+     }
+ }
+ 
++/// A server told its transport has proven the client's address answers the first ClientHello
++/// with its ServerHello, one round trip sooner than the HelloVerifyRequest it sends otherwise.
++#[test]
++fn a_server_over_a_checked_path_answers_the_first_hello_with_its_own() {
++    const HELLO_VERIFY_REQUEST: u8 = 3;
++    const SERVER_HELLO: u8 = 2;
++    /// The record header, which the handshake message's type follows.
++    const RECORD_HEADER: usize = 13;
++
++    let client_addr = SocketAddr::from(([127, 0, 0, 1], 4444));
++    let server_addr = SocketAddr::from(([127, 0, 0, 1], 4445));
++    let suite = CipherSuiteId::Tls_Ecdhe_Ecdsa_With_Aes_128_Gcm_Sha256;
++    for (skip, answer) in [(false, HELLO_VERIFY_REQUEST), (true, SERVER_HELLO)] {
++        let provider: Arc<dyn RTCCryptoProvider> = Arc::new(AwsLcProvider::new());
++        let certificate =
++            Certificate::generate_self_signed(vec!["localhost".to_owned()], provider.crypto())
++                .unwrap();
++        let config = ConfigBuilder::default()
++            .with_crypto_provider(provider)
++            .with_cipher_suites(vec![suite])
++            .with_certificates(vec![certificate])
++            .with_skip_hello_verify(skip)
++            .build(false, None)
++            .unwrap();
++        let mut server = Endpoint::new(server_addr, TransportProtocol::UDP, Some(Arc::new(config)));
++        let mut client = Endpoint::new(client_addr, TransportProtocol::UDP, None);
++        client
++            .connect(Instant::now(), server_addr, dtls_config(suite, true), None)
++            .unwrap();
++        deliver(&mut client, &mut server, client_addr);
++        let first = server.poll_transmit().expect("the server answers");
++        assert_eq!(first.message[RECORD_HEADER], answer, "skip {skip}");
++        client
++            .read(Instant::now(), server_addr, None, first.message)
++            .unwrap();
++        let (mut client_done, mut server_done) = (false, false);
++        for _ in 0..32 {
++            client_done |= deliver(&mut server, &mut client, server_addr)
++                .iter()
++                .any(|event| matches!(event, EndpointEvent::HandshakeComplete));
++            server_done |= deliver(&mut client, &mut server, client_addr)
++                .iter()
++                .any(|event| matches!(event, EndpointEvent::HandshakeComplete));
++        }
++        assert!(client_done && server_done, "skip {skip}: no handshake");
++    }
++}
++
+ /// A client that offers no AES-GCM SRTP profile is given SRTP_AES128_CM_HMAC_SHA1_80 by a
+ /// server offering Selkies' three, and the keys both sides export from the handshake carry
+ /// RTP and RTCP each way: the profile's whole path, AES-CM keystream included, on this
+diff --git a/crates/selkies-rtc/src/dtls/mod.rs b/crates/selkies-rtc/src/dtls/mod.rs
+index 6f21ca07d..29815d61d 100644
+--- a/crates/selkies-rtc/src/dtls/mod.rs
++++ b/crates/selkies-rtc/src/dtls/mod.rs
+@@ -281,7 +281,11 @@ impl Dtls {
+                 }
+             })));
+         if !is_client {
+-            builder = builder.with_client_auth(ClientAuthType::RequireAnyClientCert);
++            // ICE passes on no datagram from an address it has not authenticated, and the answer goes
++            // to the pair it selected: the client's address is proven.
++            builder = builder
++                .with_client_auth(ClientAuthType::RequireAnyClientCert)
++                .with_skip_hello_verify(true);
+         }
+         builder
+             .build(is_client, Some(PEER_KEY))
+diff --git a/crates/selkies-rtc/vendor/rtc-dtls/rtc-dtls-selkies.patch b/crates/selkies-rtc/vendor/rtc-dtls/rtc-dtls-selkies.patch
+index e14d9b261..7776e0513 100644
+--- a/crates/selkies-rtc/vendor/rtc-dtls/rtc-dtls-selkies.patch
++++ b/crates/selkies-rtc/vendor/rtc-dtls/rtc-dtls-selkies.patch
+@@ -1,3 +1,70 @@
++diff --git a/src/config.rs b/src/config.rs
++index bc21c05..5f49aea 100644
++--- a/src/config.rs
+++++ b/src/config.rs
++@@ -119,6 +119,7 @@ pub struct ConfigBuilder {
++     psk: Option<PskCallback>,
++     psk_identity_hint: Option<Vec<u8>>,
++     insecure_skip_verify: bool,
+++    skip_hello_verify: bool,
++     insecure_hashes: bool,
++     insecure_verification: bool,
++     verify_peer_certificate: Option<VerifyPeerCertificateFn>,
++@@ -144,6 +145,7 @@ impl Default for ConfigBuilder {
++             psk: None,
++             psk_identity_hint: None,
++             insecure_skip_verify: false,
+++            skip_hello_verify: false,
++             insecure_hashes: false,
++             insecure_verification: false,
++             verify_peer_certificate: None,
++@@ -237,6 +239,14 @@ impl ConfigBuilder {
++         self
++     }
++ 
+++    /// Whether a server answers the first ClientHello with its ServerHello, where the transport
+++    /// has already proven the client's address, as ICE's connectivity checks do. The
+++    /// HelloVerifyRequest it leaves out costs a round trip and proves no more than that.
+++    pub fn with_skip_hello_verify(mut self, skip_hello_verify: bool) -> Self {
+++        self.skip_hello_verify = skip_hello_verify;
+++        self
+++    }
+++
++     /// insecure_skip_verify controls whether a client verifies the
++     /// server's certificate chain and host name.
++     /// If insecure_skip_verify is true, TLS accepts any certificate
++@@ -585,6 +595,7 @@ impl ConfigBuilder {
++             local_certificates: self.certificates,
++             name_to_certificate: Default::default(),
++             insecure_skip_verify: self.insecure_skip_verify,
+++            skip_hello_verify: self.skip_hello_verify,
++             insecure_verification: self.insecure_verification,
++             verify_peer_certificate: self.verify_peer_certificate.take(),
++             roots_cas: self.roots_cas,
++@@ -644,6 +655,7 @@ pub struct HandshakeConfig {
++     pub(crate) local_certificates: Vec<Certificate>,
++     pub(crate) name_to_certificate: HashMap<String, Certificate>,
++     pub(crate) insecure_skip_verify: bool,
+++    pub(crate) skip_hello_verify: bool,
++     pub(crate) insecure_verification: bool,
++     pub(crate) verify_peer_certificate: Option<VerifyPeerCertificateFn>,
++     pub(crate) roots_cas: rustls::RootCertStore,
++@@ -674,6 +686,7 @@ impl fmt::Debug for HandshakeConfig {
++             .field("local_certificates", &self.local_certificates)
++             .field("name_to_certificate", &self.name_to_certificate)
++             .field("insecure_skip_verify", &self.insecure_skip_verify)
+++            .field("skip_hello_verify", &self.skip_hello_verify)
++             .field("insecure_verification", &self.insecure_verification)
++             .field("roots_cas", &self.roots_cas)
++             .field("retransmit_interval", &self.retransmit_interval)
++@@ -701,6 +714,7 @@ impl HandshakeConfig {
++             local_certificates: vec![],
++             name_to_certificate: HashMap::new(),
++             insecure_skip_verify: false,
+++            skip_hello_verify: false,
++             insecure_verification: false,
++             verify_peer_certificate: None,
++             roots_cas: rustls::RootCertStore::empty(),
+ diff --git a/src/crypto/crypto_cbc.rs b/src/crypto/crypto_cbc.rs
+ index e7c56da..6ad9418 100644
+ --- a/src/crypto/crypto_cbc.rs
+@@ -331,10 +398,16 @@ index 8ea2379..a59f536 100644
+  
+      Ok(())
+ diff --git a/src/flight/flight0.rs b/src/flight/flight0.rs
+-index 24c9d7f..21e679d 100644
++index 24c9d7f..502dd73 100644
+ --- a/src/flight/flight0.rs
+ +++ b/src/flight/flight0.rs
+-@@ -111,9 +111,12 @@ impl Flight for Flight0 {
++@@ -1,4 +1,5 @@
++ use super::flight2::*;
+++use super::flight4::*;
++ use super::*;
++ use crate::config::*;
++ use crate::conn::*;
++@@ -111,9 +112,12 @@ impl Flight for Flight0 {
+                          }
+                      }
+                      Extension::UseSrtp(e) => {
+@@ -348,6 +421,19 @@ index 24c9d7f..21e679d 100644
+                          ) {
+                              state.srtp_protection_profile = profile;
+                          } else {
++@@ -168,7 +172,11 @@ impl Flight for Flight0 {
++                 };
++             }
++ 
++-            Ok(Box::new(Flight2 {}))
+++            if cfg.skip_hello_verify {
+++                Ok(Box::new(Flight4 {}))
+++            } else {
+++                Ok(Box::new(Flight2 {}))
+++            }
++         } else {
++             Err((
++                 Some(Alert {
+ diff --git a/src/flight/flight4.rs b/src/flight/flight4.rs
+ index 781d826..8c2aebc 100644
+ --- a/src/flight/flight4.rs
+diff --git a/crates/selkies-rtc/vendor/rtc-dtls/src/config.rs b/crates/selkies-rtc/vendor/rtc-dtls/src/config.rs
+index bc21c05d5..5f49aea94 100644
+--- a/crates/selkies-rtc/vendor/rtc-dtls/src/config.rs
++++ b/crates/selkies-rtc/vendor/rtc-dtls/src/config.rs
+@@ -119,6 +119,7 @@ pub struct ConfigBuilder {
+     psk: Option<PskCallback>,
+     psk_identity_hint: Option<Vec<u8>>,
+     insecure_skip_verify: bool,
++    skip_hello_verify: bool,
+     insecure_hashes: bool,
+     insecure_verification: bool,
+     verify_peer_certificate: Option<VerifyPeerCertificateFn>,
+@@ -144,6 +145,7 @@ impl Default for ConfigBuilder {
+             psk: None,
+             psk_identity_hint: None,
+             insecure_skip_verify: false,
++            skip_hello_verify: false,
+             insecure_hashes: false,
+             insecure_verification: false,
+             verify_peer_certificate: None,
+@@ -237,6 +239,14 @@ impl ConfigBuilder {
+         self
+     }
+ 
++    /// Whether a server answers the first ClientHello with its ServerHello, where the transport
++    /// has already proven the client's address, as ICE's connectivity checks do. The
++    /// HelloVerifyRequest it leaves out costs a round trip and proves no more than that.
++    pub fn with_skip_hello_verify(mut self, skip_hello_verify: bool) -> Self {
++        self.skip_hello_verify = skip_hello_verify;
++        self
++    }
++
+     /// insecure_skip_verify controls whether a client verifies the
+     /// server's certificate chain and host name.
+     /// If insecure_skip_verify is true, TLS accepts any certificate
+@@ -585,6 +595,7 @@ impl ConfigBuilder {
+             local_certificates: self.certificates,
+             name_to_certificate: Default::default(),
+             insecure_skip_verify: self.insecure_skip_verify,
++            skip_hello_verify: self.skip_hello_verify,
+             insecure_verification: self.insecure_verification,
+             verify_peer_certificate: self.verify_peer_certificate.take(),
+             roots_cas: self.roots_cas,
+@@ -644,6 +655,7 @@ pub struct HandshakeConfig {
+     pub(crate) local_certificates: Vec<Certificate>,
+     pub(crate) name_to_certificate: HashMap<String, Certificate>,
+     pub(crate) insecure_skip_verify: bool,
++    pub(crate) skip_hello_verify: bool,
+     pub(crate) insecure_verification: bool,
+     pub(crate) verify_peer_certificate: Option<VerifyPeerCertificateFn>,
+     pub(crate) roots_cas: rustls::RootCertStore,
+@@ -674,6 +686,7 @@ impl fmt::Debug for HandshakeConfig {
+             .field("local_certificates", &self.local_certificates)
+             .field("name_to_certificate", &self.name_to_certificate)
+             .field("insecure_skip_verify", &self.insecure_skip_verify)
++            .field("skip_hello_verify", &self.skip_hello_verify)
+             .field("insecure_verification", &self.insecure_verification)
+             .field("roots_cas", &self.roots_cas)
+             .field("retransmit_interval", &self.retransmit_interval)
+@@ -701,6 +714,7 @@ impl HandshakeConfig {
+             local_certificates: vec![],
+             name_to_certificate: HashMap::new(),
+             insecure_skip_verify: false,
++            skip_hello_verify: false,
+             insecure_verification: false,
+             verify_peer_certificate: None,
+             roots_cas: rustls::RootCertStore::empty(),
+diff --git a/crates/selkies-rtc/vendor/rtc-dtls/src/flight/flight0.rs b/crates/selkies-rtc/vendor/rtc-dtls/src/flight/flight0.rs
+index 21e679dca..502dd73a1 100644
+--- a/crates/selkies-rtc/vendor/rtc-dtls/src/flight/flight0.rs
++++ b/crates/selkies-rtc/vendor/rtc-dtls/src/flight/flight0.rs
+@@ -1,4 +1,5 @@
+ use super::flight2::*;
++use super::flight4::*;
+ use super::*;
+ use crate::config::*;
+ use crate::conn::*;
+@@ -171,7 +172,11 @@ impl Flight for Flight0 {
+                 };
+             }
+ 
+-            Ok(Box::new(Flight2 {}))
++            if cfg.skip_hello_verify {
++                Ok(Box::new(Flight4 {}))
++            } else {
++                Ok(Box::new(Flight2 {}))
++            }
+         } else {
+             Err((
+                 Some(Alert {
+diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
+index c1ae6903f..d476a5c25 100644
+--- a/release-notes/2.4.0.md
++++ b/release-notes/2.4.0.md
+@@ -160,6 +160,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies
+ - A cut of 6 to 10 s left the picture standing for about 20 s after the path was back. The page asks for a new one at once now, and replaces a session that stays without video after 1.5 s. A path that falls silent while the server still answers is replaced after three seconds; the picture stood for about seven.
+ - A connection waits 300 ms for a STUN server instead of up to five seconds, which every one did in a network without a way out.
+ - A page behind a router, or one that needs a relay, sees the picture sooner: the path is used once it answers, where the server waited half a second for the first and two seconds for the second. A relayed path still leaves a direct one half a second to answer.
++- Encryption starts one round trip sooner, as the path it runs over has already proven the address of the browser.
+ - A STUN server is asked over IPv6 as well, so a host whose public IPv6 address changes is found without `webrtc_public_ip`. ([#1015](https://github.com/selkies-project/selkies/issues/1015))
+ - With `webrtc_public_ip` set, media leaves by the interface the browser reached, on a host with a VPN too.
+ - The microphone and the webcam are sent again after a session was replaced, where they were shown as on and sent nothing.

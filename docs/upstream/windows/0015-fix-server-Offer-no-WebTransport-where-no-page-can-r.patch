@@ -1,7 +1,8 @@
-From 30af8148198a7f97ffae451292f8cbd740f57626 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 17:46:42 -0500
-Subject: [PATCH] fix(server): Offer no WebTransport where no page can reach it
+Subject: [PATCH 15/24] fix(server): Offer no WebTransport where no page can
+ reach it
 
 ---
  crates/selkies/src/server/stack.rs | 4 ++--
@@ -60,6 +61,3 @@ index ab6b6c708..e941b309a 100644
  }
  
  /// Audio comes in datagrams, and bulk messages in shards of their own, numbered; a page is told
--- 
-2.53.0
-

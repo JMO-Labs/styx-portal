@@ -1,7 +1,7 @@
-From cbcb22b22b0a2191f191edb237fb023072633ef7 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:15:22 -0500
-Subject: [PATCH] fix(http): Check Origin on the virtual display route
+Subject: [PATCH 12/24] fix(http): Check Origin on the virtual display route
 
 A page of another site could change the virtual displays with the login a
 browser replays: the route now takes the check its siblings have.
@@ -10,7 +10,7 @@ browser replays: the route now takes the check its siblings have.
  1 file changed, 9 insertions(+)
 
 diff --git a/crates/selkies/src/http/route_tests.rs b/crates/selkies/src/http/route_tests.rs
-index 574a6c53b..b9bef1789 100644
+index 15d9386b7..57ea6677b 100644
 --- a/crates/selkies/src/http/route_tests.rs
 +++ b/crates/selkies/src/http/route_tests.rs
 @@ -1343,6 +1343,15 @@ async fn switch_origin_cases() {
@@ -29,6 +29,3 @@ index 574a6c53b..b9bef1789 100644
      run(
          basic_cfg(),
          &hdrs(&h),
--- 
-2.53.0
-

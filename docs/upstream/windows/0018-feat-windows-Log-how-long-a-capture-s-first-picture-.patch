@@ -1,7 +1,8 @@
-From ef08e351e040f8402932ba3ba7b33308df09a9ef Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 04:21:49 -0500
-Subject: [PATCH] feat(windows): Log how long a capture's first picture took
+Subject: [PATCH 18/24] feat(windows): Log how long a capture's first picture
+ took
 
 ---
  crates/pixelflux/src/windows/dda.rs | 14 ++++++++++++++
@@ -46,6 +47,3 @@ index 49f3f8077..1c54576b4 100644
              self.black = false;
              self.captured_ns = Some(crate::clock::now_ns());
              return Ok(true);
--- 
-2.53.0
-

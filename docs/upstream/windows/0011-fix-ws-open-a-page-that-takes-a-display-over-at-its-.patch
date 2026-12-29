@@ -1,53 +1,60 @@
-From 9bfcc713972cfafb8bd15ad228e7f8134430581a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: styx-build <build@localhost>
 Date: Wed, 23 Dec 2026 03:29:06 -0500
-Subject: [PATCH] fix(ws): open a page that takes a display over at its own
- rate
+Subject: [PATCH 11/24] fix(ws): open a page that takes a display over at its
+ own rate
 
 A page that claims a running display kept the rate the page before it had reached: 50 Mbit/s
 into a 10 Mbit/s path put its picture nine seconds behind. It now opens as a fresh display does,
 at the rate it remembers or the default start, and climbs.
 ---
  crates/selkies/src/ws/handler.rs      |  1 +
- crates/selkies/src/ws/server.rs       | 24 ++++++++++++++++
- crates/selkies/src/ws/server_tests.rs | 40 +++++++++++++++++++++++++++
- 3 files changed, 65 insertions(+)
+ crates/selkies/src/ws/server.rs       | 31 +++++++++++++++++++
+ crates/selkies/src/ws/server_tests.rs | 43 +++++++++++++++++++++++++++
+ 3 files changed, 75 insertions(+)
 
 diff --git a/crates/selkies/src/ws/handler.rs b/crates/selkies/src/ws/handler.rs
-index 1d2026c6e..5d5b24054 100644
+index 1d992d200..50feced7a 100644
 --- a/crates/selkies/src/ws/handler.rs
 +++ b/crates/selkies/src/ws/handler.rs
-@@ -1332,6 +1332,7 @@ impl Connection {
-                 if let Some(link) = service.link(display_id) {
+@@ -1339,6 +1339,7 @@ impl Connection {
                      link.lock().forget_path();
                  }
+                 self.client.open_flight();
 +                service.reopen_rate(display_id, parsed.cc_start_kbps.as_ref());
                  service.seed_floor(&self.client);
              }
              self.client
 diff --git a/crates/selkies/src/ws/server.rs b/crates/selkies/src/ws/server.rs
-index 162333d09..ffb369f9a 100644
+index d25d944bc..2eaea764f 100644
 --- a/crates/selkies/src/ws/server.rs
 +++ b/crates/selkies/src/ws/server.rs
-@@ -1500,6 +1500,30 @@ impl WsService {
+@@ -1505,6 +1505,37 @@ impl WsService {
          }
      }
  
 +    /// Bring a steered display's running capture down to the rate a page new to it opens at
 +    /// (`steer::start_kbps`): the rate in force is one the page before it had a path for, and a
-+    /// slower path would queue seconds of it before the first steer tick. Never raised, which the
-+    /// climb does.
++    /// slower path would queue seconds of it before the first steer tick. A higher rate the page
++    /// kept waits for the frames that show its path still carries it (`DisplayLink::kept_kbps`).
++    /// Never raised, which the climb does.
 +    pub(crate) fn reopen_rate(&self, display_id: &str, remembered: Option<&serde_json::Value>) {
 +        let known = self.st.lock().displays.get(display_id).cloned();
 +        let (Some(d), Some(link)) = (known, self.link(display_id)) else {
 +            return;
 +        };
 +        let (lo, hi) = settings().video_bitrate();
-+        let seeded = crate::ws::steer::start_kbps(remembered, lo.as_f64(), hi.as_f64());
-+        if !self.steers(display_id, &d) || seeded >= self.held_kbps(display_id, &d) {
++        let kept = crate::ws::steer::start_kbps(remembered, lo.as_f64(), hi.as_f64());
++        let seeded = kept.min(crate::ws::steer::start_kbps(None, lo.as_f64(), hi.as_f64()));
++        let held = self.held_kbps(display_id, &d);
++        if !self.steers(display_id, &d) || seeded >= held {
 +            return;
 +        }
-+        link.lock().link_kbps = Some(seeded);
++        {
++            let mut link = link.lock();
++            link.link_kbps = Some(seeded);
++            link.kept_kbps = (kept > seeded).then_some(kept);
++        }
 +        let kbps = kbps_i32(seeded);
 +        if let Some(capture) = self.capture_of(display_id)
 +            && capture.update_video_bitrate(kbps).is_ok()
@@ -61,16 +68,17 @@ index 162333d09..ffb369f9a 100644
      /// the server's `enable_rate_control` lock and a stopped display's start gating.
      pub async fn handle_opcode_rate_control(&self, mode: &str, display_id: &str) {
 diff --git a/crates/selkies/src/ws/server_tests.rs b/crates/selkies/src/ws/server_tests.rs
-index 288ee3f9a..700277099 100644
+index 485deecc7..67504f376 100644
 --- a/crates/selkies/src/ws/server_tests.rs
 +++ b/crates/selkies/src/ws/server_tests.rs
-@@ -2302,6 +2302,46 @@ async fn a_display_left_during_the_shutdown_ends_its_capture() {
+@@ -2302,6 +2302,49 @@ async fn a_display_left_during_the_shutdown_ends_its_capture() {
      assert!(!capture.is_capturing_now(), "nobody is left to watch it");
  }
  
 +/// A page that takes a running display over opens at the default start, whatever rate the page
-+/// before it had reached, and the encoder is there before the key frame it opens on; one that
-+/// remembers its own rate opens at that, and neither raises the rate in force.
++/// before it had reached, and the encoder is there before the key frame it opens on. One that
++/// remembers a lower rate opens at that, a higher one waits for the frames that show its path,
++/// and none raises the rate in force.
 +#[tokio::test]
 +async fn a_page_taking_over_opens_at_its_own_rate() {
 +    use crate::ws::steer::START_KBPS;
@@ -82,10 +90,11 @@ index 288ee3f9a..700277099 100644
 +    }
 +    let capture = rig.primary_capture();
 +    let link = rig.service.link(PRIMARY_DISPLAY).unwrap();
-+    for (held, remembered, want) in [
-+        (7_500.0, "", START_KBPS),
-+        (7_500.0, r#","ccStartKbps":6000"#, 6_000.0),
-+        (2_000.0, "", 2_000.0),
++    for (held, remembered, want, kept) in [
++        (7_500.0, "", START_KBPS, None),
++        (7_500.0, r#","ccStartKbps":3000"#, 3_000.0, None),
++        (7_500.0, r#","ccStartKbps":6000"#, START_KBPS, Some(6_000.0)),
++        (2_000.0, "", 2_000.0, None),
 +    ] {
 +        link.lock().link_kbps = Some(held);
 +        capture.calls.lock().clear();
@@ -93,6 +102,7 @@ index 288ee3f9a..700277099 100644
 +        next.say(&format!(r#"SETTINGS,{{"tabId":"a","initialClientWidth":1280,"initialClientHeight":720,"encoder":"h264enc"{remembered}}}"#)).await;
 +        settle().await;
 +        assert_eq!(link.lock().link_kbps, Some(want), "held {held}");
++        assert_eq!(link.lock().kept_kbps, kept, "held {held}");
 +        let calls = capture.calls.lock().clone();
 +        let rate = format!("bitrate {want}");
 +        assert!(
@@ -111,6 +121,3 @@ index 288ee3f9a..700277099 100644
  #[tokio::test]
  async fn an_owner_gone_for_good_promotes_the_page_beside_it() {
      let rig = Rig::new();
--- 
-2.53.0
-

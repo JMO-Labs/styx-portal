@@ -1,7 +1,7 @@
-From c650c111cf02f69e677494ae34c429ec7ad48a77 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Mon, 28 Dec 2026 21:24:02 -0500
-Subject: [PATCH] fix(input): Keep a session's keyboard and pointer off the
+Subject: [PATCH 4/4] fix(input): Keep a session's keyboard and pointer off the
  kernel's devices unless asked
 
 ---
@@ -48,6 +48,3 @@ index cd345ba4d..d28f11d5a 100644
      #[test]
      #[ignore]
      fn emitted_events_reach_the_device_byte_for_byte() {
--- 
-2.53.0
-

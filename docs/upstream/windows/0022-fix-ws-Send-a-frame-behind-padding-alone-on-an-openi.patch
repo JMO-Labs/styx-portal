@@ -1,21 +1,21 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
-Date: Mon, 28 Dec 2026 13:57:10 -0500
-Subject: [PATCH 24/24] fix(ws): Send a frame behind padding alone on an
+Date: Tue, 29 Dec 2026 10:12:06 -0500
+Subject: [PATCH 22/24] fix(ws): Send a frame behind padding alone on an
  opening path
 
-A page acks its frames as they arrive and, over a still screen, repeats the last ack
-once a second. Padding written behind the last frame is counted only with that repeat, so a large
-frame that came after it waited up to a second as though a frame were in flight. Padding keeps
-its bound, and holds no frame back.
+A page acks its frames as they arrive and, over a still screen, repeats the
+last ack once a second. Padding written behind the last frame is counted
+only with that repeat, so a large frame that came after it waited as though
+a frame were in flight. Padding keeps its bound, and holds no frame back.
 ---
  crates/selkies/src/ws/client.rs |  6 +++++
- crates/selkies/src/ws/flight.rs | 39 +++++++++++++++++++++++++++++----
- crates/selkies/src/ws/relay.rs  | 16 +++++++++-----
- 3 files changed, 52 insertions(+), 9 deletions(-)
+ crates/selkies/src/ws/flight.rs | 46 +++++++++++++++++++++++++++------
+ crates/selkies/src/ws/relay.rs  | 16 ++++++++----
+ 3 files changed, 55 insertions(+), 13 deletions(-)
 
 diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
-index 6052b0baf..8dda009ff 100644
+index fa16d4d70..e7254a66f 100644
 --- a/crates/selkies/src/ws/client.rs
 +++ b/crates/selkies/src/ws/client.rs
 @@ -962,6 +962,12 @@ impl Client {
@@ -32,40 +32,46 @@ index 6052b0baf..8dda009ff 100644
      pub fn paced_within(&self, span: f64) -> bool {
          self.flight.lock().paced_within(now(), span)
 diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
-index 96855bb5b..c0203d6a5 100644
+index 4705a3e91..e055df162 100644
 --- a/crates/selkies/src/ws/flight.rs
 +++ b/crates/selkies/src/ws/flight.rs
-@@ -387,15 +387,24 @@ impl Flight {
-         self.opening = None;
+@@ -401,18 +401,26 @@ impl Flight {
+         self.ponged = self.ponged.max(through);
      }
  
--    /// Whether the opening allowance has no room for `more` bytes at `now`. A frame of any size
--    /// goes where no bulk frame is in flight: nothing would be counted to make room for it.
+-    /// Whether the opening allowance has no room for `more` bytes at `now`. With no bulk frame in
+-    /// flight one goes whatever its size: nothing would be counted meanwhile, so no wait would
+-    /// make room for it.
 +    /// Whether the opening allowance has no room for a frame of `more` bytes at `now`. One of any
 +    /// size goes where no other is in flight: the page counts at once what carries a frame, and
 +    /// the padding behind its last only with the ack it repeats over a still screen.
      fn opening_full(&self, now: f64, more: usize) -> bool {
-+        self.out.iter().any(|sent| sent.frame.is_some()) && self.opening_spent(now, more)
++        let arrived = self.delivered.max(self.ponged);
++        let mut out = self.out.iter();
++        out.any(|sent| sent.frame.is_some() && sent.through > arrived)
++            && self.opening_spent(now, more)
 +    }
 +
 +    /// Whether what is in flight at `now` leaves no room in the opening allowance for padding.
 +    pub fn opening_holds_padding(&self, now: f64) -> bool {
-+        self.delivered < self.bulk_written && self.opening_spent(now, 0)
++        self.delivered.max(self.ponged) < self.bulk_written && self.opening_spent(now, 0)
 +    }
 +
 +    fn opening_spent(&self, now: f64, more: usize) -> bool {
          let Some((from, Some(began))) = self.opening else {
              return false;
          };
-         let counted = from.max(self.delivered);
--        self.delivered < self.bulk_written
--            && now - began <= FLIGHT_UNANSWERED_S
-+        now - began <= FLIGHT_UNANSWERED_S
+-        let arrived = self.delivered.max(self.ponged);
+-        if arrived >= self.bulk_written {
+-            return false;
+-        }
+-        let counted = from.max(arrived);
++        let counted = from.max(self.delivered).max(self.ponged);
+         now - began <= FLIGHT_UNANSWERED_S
              && self.written - counted + more as u64 > FLIGHT_OPENING_BYTES + (counted - from)
      }
- 
-@@ -2313,6 +2322,28 @@ mod tests {
-         assert!(!alone.paced && alone.room, "none is");
+@@ -2313,6 +2321,28 @@ mod tests {
+         assert!(worst(true) < 3.0, "{}", worst(true));
      }
  
 +    #[test]
@@ -94,10 +100,10 @@ index 96855bb5b..c0203d6a5 100644
      fn an_opening_path_keeps_its_allowance_while_the_stamps_pause() {
          let mut flight = Flight::default();
 diff --git a/crates/selkies/src/ws/relay.rs b/crates/selkies/src/ws/relay.rs
-index 6ba1414ad..88a94cd2d 100644
+index 3fce941a3..72271bc76 100644
 --- a/crates/selkies/src/ws/relay.rs
 +++ b/crates/selkies/src/ws/relay.rs
-@@ -1555,6 +1555,7 @@ impl VideoRelay {
+@@ -1549,6 +1549,7 @@ impl VideoRelay {
              // Read before this relay's lock is taken: neither lock is taken under the other,
              // here or where the writer asks `waiting`.
              let paced = self.client.paced();
@@ -105,7 +111,7 @@ index 6ba1414ad..88a94cd2d 100644
              let (item, train, pad, wait) = {
                  let mut inner = self.inner.lock();
                  if inner.stopped {
-@@ -1574,12 +1575,17 @@ impl VideoRelay {
+@@ -1568,12 +1569,17 @@ impl VideoRelay {
                      None => {
                          let at = now();
                          // No padding goes into a path the writer paces: it would stand there
@@ -128,6 +134,3 @@ index 6ba1414ad..88a94cd2d 100644
                                  PAD_STEP_S
                              } else {
                                  (inner.pad_next - at).max(0.0)
--- 
-2.53.0
-

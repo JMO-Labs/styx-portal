@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Tue, 29 Dec 2026 10:34:27 -0500
+Subject: [PATCH 23/24] fix(ice): Use a page's path through a router or a relay
+ sooner
+
+The controlling agent held a server-reflexive pair for 500 ms and a relayed
+one for 2 s from the start of the checks, the defaults of rtc-ice, though
+the pair had answered within a round trip. A peer-reflexive pair was already
+taken at once. A server-reflexive one is now too, and a relayed one after
+500 ms, since a selected pair stays and a direct one may still answer.
+---
+ crates/selkies-rtc/src/ice/agent.rs |  8 +++++
+ crates/selkies-rtc/src/ice/tests.rs | 50 +++++++++++++++++++++++++++++
+ release-notes/2.4.0.md              |  1 +
+ 3 files changed, 59 insertions(+)
+
+diff --git a/crates/selkies-rtc/src/ice/agent.rs b/crates/selkies-rtc/src/ice/agent.rs
+index 8f2791a57..c9fa7169e 100644
+--- a/crates/selkies-rtc/src/ice/agent.rs
++++ b/crates/selkies-rtc/src/ice/agent.rs
+@@ -132,6 +132,10 @@ pub struct FullAgent {
+     nomination: Option<(SocketAddr, SocketAddr, Protocol, Vec<u8>)>,
+ }
+ 
++/// How long a relayed pair leaves a direct one to answer. A selected pair stays, so a relay is not
++/// taken at once; a direct pair answers in a round trip or two, or not at all.
++const RELAY_WAIT: Duration = Duration::from_millis(500);
++
+ impl FullAgent {
+     fn new(
+         now: Instant,
+@@ -158,6 +162,10 @@ impl FullAgent {
+             // A browser hides its host candidates behind mDNS, so its direct path usually
+             // arrives as peer-reflexive and must not wait a second to be nominated.
+             prflx_acceptance_min_wait: Some(Duration::ZERO),
++            // Behind a router the page's address is the one its candidate names. A better pair, on
++            // the same network, has answered by the time this one can.
++            srflx_acceptance_min_wait: Some(Duration::ZERO),
++            relay_acceptance_min_wait: Some(RELAY_WAIT),
+             ..AgentConfig::default()
+         };
+         let agent = Agent::new(now, Arc::new(config), stun::crypto()).map_err(|e| e.to_string())?;
+diff --git a/crates/selkies-rtc/src/ice/tests.rs b/crates/selkies-rtc/src/ice/tests.rs
+index 87e8a641d..f90cb5f3e 100644
+--- a/crates/selkies-rtc/src/ice/tests.rs
++++ b/crates/selkies-rtc/src/ice/tests.rs
+@@ -2837,6 +2837,56 @@ async fn a_turns_connection_settles_on_the_hybrid_group_and_takes_a_classical_se
+     }
+ }
+ 
++/// A page behind a router is taken at once at the address its candidate names, and a relayed one
++/// after the wait that leaves a direct pair time to answer.
++#[tokio::test]
++async fn a_page_behind_a_router_is_not_kept_waiting() {
++    let mut took = Vec::new();
++    for kind in [CandidateType::Srflx, CandidateType::Relay] {
++        let mut server = Harness::new(loopback_config(true, false)).await;
++        let mut client = Harness::new(loopback_config(false, false)).await;
++        let now = Instant::now();
++        for c in client.host_candidates() {
++            let seen = Candidate {
++                kind,
++                related_address: Some("0.0.0.0".into()),
++                related_port: Some(0),
++                ..c
++            };
++            server.conn.add_remote_candidate(now, Some(seen));
++        }
++        server.conn.add_remote_candidate(now, None);
++        for c in server.host_candidates() {
++            client.conn.add_remote_candidate(now, Some(c));
++        }
++        client.conn.add_remote_candidate(now, None);
++        server
++            .conn
++            .set_remote_parameters(client.conn.local_parameters());
++        client
++            .conn
++            .set_remote_parameters(server.conn.local_parameters());
++        let started = Instant::now();
++        server.start();
++        client.start();
++        assert!(
++            both_complete(&mut server, &mut client, Duration::from_secs(15)).await,
++            "{kind:?}: no pair"
++        );
++        took.push(started.elapsed());
++        assert_eq!(server.conn.selected_pair().unwrap().1.kind, kind);
++        server.conn.close();
++        client.conn.close();
++    }
++    let (router, relay) = (took[0], took[1]);
++    assert!(relay >= Duration::from_millis(500), "relay after {relay:?}");
++    assert!(relay < Duration::from_millis(1900), "relay after {relay:?}");
++    assert!(
++        router < Duration::from_millis(450),
++        "router after {router:?}"
++    );
++}
++
+ /// A relay that lands after the checks began joins them: the server's host candidate and the
+ /// client's are kept apart, so only the trickled relay can carry the pair, which the client
+ /// learns as a candidate after the server's end of gathering.
+diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
+index 504928d12..c1ae6903f 100644
+--- a/release-notes/2.4.0.md
++++ b/release-notes/2.4.0.md
+@@ -159,6 +159,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies
+ 
+ - A cut of 6 to 10 s left the picture standing for about 20 s after the path was back. The page asks for a new one at once now, and replaces a session that stays without video after 1.5 s. A path that falls silent while the server still answers is replaced after three seconds; the picture stood for about seven.
+ - A connection waits 300 ms for a STUN server instead of up to five seconds, which every one did in a network without a way out.
++- A page behind a router, or one that needs a relay, sees the picture sooner: the path is used once it answers, where the server waited half a second for the first and two seconds for the second. A relayed path still leaves a direct one half a second to answer.
+ - A STUN server is asked over IPv6 as well, so a host whose public IPv6 address changes is found without `webrtc_public_ip`. ([#1015](https://github.com/selkies-project/selkies/issues/1015))
+ - With `webrtc_public_ip` set, media leaves by the interface the browser reached, on a host with a VPN too.
+ - The microphone and the webcam are sent again after a session was replaced, where they were shown as on and sent nothing.

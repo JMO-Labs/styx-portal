@@ -1,7 +1,7 @@
-From ed6f7be34e0d98e33b9806f2135dadf81b956db4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sun, 27 Dec 2026 03:52:51 -0500
-Subject: [PATCH] fix(ws): Keep a page that a slow link still feeds
+Subject: [PATCH 17/24] fix(ws): Keep a page that a slow link still feeds
 
 The first picture went out whole, before any stamp had read the path, and a
 page over 200 kbit/s heard nothing for the six seconds it takes a path for dead
@@ -14,7 +14,7 @@ page went on counting what the proxy held: what the page counts is progress too.
  2 files changed, 113 insertions(+), 9 deletions(-)
 
 diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
-index 45c7ca7ac..0bd5d149b 100644
+index 63df8a7ab..fa16d4d70 100644
 --- a/crates/selkies/src/ws/client.rs
 +++ b/crates/selkies/src/ws/client.rs
 @@ -13,8 +13,8 @@
@@ -39,7 +39,7 @@ index 45c7ca7ac..0bd5d149b 100644
  /// The longest a frame's pieces take, whatever the path read: a pace read off a path that
  /// delivered little while it was paced would otherwise hold the frame, and the picture,
  /// behind it for as long as no frame completes to read a new one.
-@@ -780,12 +784,17 @@ impl Client {
+@@ -783,12 +787,17 @@ impl Client {
  
      /// A count that grows while the peer takes what was written: the bytes it acknowledged
      /// where the kernel reports them, else the write backlog negated, so a backlog that
@@ -62,7 +62,7 @@ index 45c7ca7ac..0bd5d149b 100644
      }
  
      fn enqueue(
-@@ -1485,7 +1494,8 @@ struct Pieces {
+@@ -1515,7 +1524,8 @@ struct Pieces {
  
  impl Pieces {
      /// `out` cut into pieces, where it is a video frame toward a page that joins them and would
@@ -72,7 +72,7 @@ index 45c7ca7ac..0bd5d149b 100644
      fn cut(client: &Client, out: &Outgoing) -> Option<Pieces> {
          if out.bulk.is_none() || !client.frag() || client.link.sends_apart() {
              return None;
-@@ -1499,7 +1509,19 @@ impl Pieces {
+@@ -1529,7 +1539,19 @@ impl Pieces {
          if client.path_drained() {
              return None;
          }
@@ -93,7 +93,7 @@ index 45c7ca7ac..0bd5d149b 100644
          let probed = client.probed_path(now()).unwrap_or(narrow);
          let piece = ((narrow * PIECE_S) as usize).max(PIECE_MIN_BYTES);
          // A frame the path, as it showed last, takes within a piece's time goes whole.
-@@ -2845,6 +2867,45 @@ mod tests {
+@@ -2875,6 +2897,45 @@ mod tests {
          writer.abort();
      }
  
@@ -139,7 +139,7 @@ index 45c7ca7ac..0bd5d149b 100644
      /// A frame a paced path takes longer than `PIECE_STARVES_S` to carry starves the audio,
      /// and one past `PIECE_NARROWED_S` narrows it, and its pieces say so; one cut that crosses
      /// within that does neither, and nor does any once the path is no longer paced.
-@@ -3256,6 +3317,38 @@ mod tests {
+@@ -3286,6 +3347,38 @@ mod tests {
          fast.stop();
      }
  
@@ -179,10 +179,10 @@ index 45c7ca7ac..0bd5d149b 100644
      async fn a_gzip_capable_client_takes_large_text_compressed() {
          let page = Page::new(3, "controller");
 diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
-index 32135073d..789ef1e0e 100644
+index 93606ac7c..4705a3e91 100644
 --- a/crates/selkies/src/ws/flight.rs
 +++ b/crates/selkies/src/ws/flight.rs
-@@ -1096,6 +1096,17 @@ impl Flight {
+@@ -1171,6 +1171,17 @@ impl Flight {
              .reduce(f64::max)
      }
  
@@ -200,6 +200,3 @@ index 32135073d..789ef1e0e 100644
      /// Whether bulk frames are paced to what the path delivers.
      pub fn paced(&self) -> bool {
          self.paced
--- 
-2.53.0
-

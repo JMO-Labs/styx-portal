@@ -1,7 +1,7 @@
-From e7cfb49f4e9c247a88977b9a1f6c35e952a94220 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 13:40:56 -0500
-Subject: [PATCH] feat(vaapi): Hold an AMD GPU at its peak clocks while the
+Subject: [PATCH 1/4] feat(vaapi): Hold an AMD GPU at its peak clocks while the
  picture moves
 
 The driver picks clocks by load, and a stream is little load: each picture is
@@ -404,6 +404,3 @@ index ce30f6612..2854f1340 100644
          if !self.rate.cbr {
              self.qp = self
                  .codec
--- 
-2.53.0
-

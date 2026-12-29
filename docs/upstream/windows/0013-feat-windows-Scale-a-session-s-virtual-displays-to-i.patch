@@ -1,8 +1,8 @@
-From 465496913bc8c0b3e4d19efc95bcb5a1f1f26a38 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: sgtslaughta <sgtslaughta@dev.local>
 Date: Sat, 26 Dec 2026 03:15:25 -0500
-Subject: [PATCH] feat(windows): Scale a session's virtual displays to its
- density
+Subject: [PATCH 13/24] feat(windows): Scale a session's virtual displays to
+ its density
 
 ---
  crates/selkies/src/display/dpi_win.rs   |  33 +++-
@@ -335,6 +335,3 @@ index 36126d3a3..ec7d153ca 100644
              {
                  entry.insert("locked".into(), json!(true));
              }
--- 
-2.53.0
-
