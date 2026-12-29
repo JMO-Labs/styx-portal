@@ -94,3 +94,19 @@ def test_enroll_falls_back_to_the_upstream_engine_without_our_client(tmp_path):
 
 def test_enroll_fails_without_any_engine(tmp_path):
     assert _install_engine(tmp_path)[0] == 5
+
+
+def test_only_a_new_enrollment_without_the_flag_takes_gamepads_back(tmp_path):
+    sh = (AGENT / "enroll.sh").read_text()
+    step = sh[sh.index("GAMEPAD_RULE="):]
+    step = step[:step.index('if [[ "$UPGRADE" == 1 ]]; then')]
+    rule = tmp_path / "72.rules"
+    step = step.replace("/etc/udev/rules.d/72-styx-gamepad.rules", str(rule))
+    head = (f'set -euo pipefail; UNIT_DIR="{tmp_path}"; note() {{ :; }}; fail() {{ exit 5; }}\n'
+            'chown() { :; }; udevadm() { :; }; export -f chown udevadm\n'
+            'sudo() { shift; bash "$@"; }\n')
+    for upgrade, kept in ((1, True), (0, False)):
+        rule.touch()
+        rc = subprocess.run(["bash", "-c", f"GAMEPADS=0 UPGRADE={upgrade}\n" + head + step],
+                            capture_output=True).returncode
+        assert rc == 0 and rule.exists() is kept

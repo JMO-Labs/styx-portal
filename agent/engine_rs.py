@@ -19,6 +19,9 @@ WEB = "engines/selkies-web-2.3.0-styx1"      # upstream client + PR #694; drop o
 SIZE_MONITOR = "PIXELFLUX_SIZE_HOST_MONITOR"  # engine env: a resize goes over the open stream
 # Log text of an engine whose microphone leaves the local speakers and microphone the defaults.
 KEEPS_CARD = "The sound card stays the default sink"
+KERNEL_INPUT = "PIXELFLUX_KERNEL_INPUT"      # in an engine whose keyboard keeps off /dev/uinput
+UINPUT = "/dev/uinput"                       # ours where enroll.sh --gamepads was run
+UINPUT_RULE = "/etc/udev/rules.d/72-styx-gamepad.rules"
 _CACHE: dict = {}                            # (path, mtime_ns[, feature]) -> bool
 # No "pulse": libpulse opens $XDG_RUNTIME_DIR/pulse with O_NOFOLLOW (ELOOP on a
 # link); rs reaches it through PULSE_SERVER instead.
@@ -84,12 +87,29 @@ def takes_microphone(cfg: dict, install: Path) -> bool:
     return _has(cfg, install, KEEPS_CARD)
 
 
+def open_uinput(cfg: dict, install: Path) -> bool:
+    """Open /dev/uinput to an engine that makes only gamepads there and close it to any
+    other, which would put the viewer's keyboard and mouse on the local screen's seat.
+    True when gamepads work."""
+    safe = _has(cfg, install, KERNEL_INPUT)
+    try:
+        if os.stat(UINPUT).st_uid == os.getuid():
+            os.chmod(UINPUT, 0o600 if safe else 0)
+    except OSError:
+        pass
+    return safe and os.access(UINPUT, os.W_OK)
+
+
 def launch(cfg: dict, cmd: list, env: dict, install: Path,
            seat: dict | None) -> tuple[list, dict]:
     """build_selkies_cmd's tail: the 2.3 argv/env, or the 2.2.1 one unchanged."""
+    pads = open_uinput(cfg, install)
     if effective_engine(cfg, install) == "rs":
         if seat is not None and takes_microphone(cfg, install):   # off until the viewer asks
             cmd = [a.removesuffix("|locked") if a.startswith("--microphone-enabled=") else a
+                   for a in cmd]
+        if pads:
+            cmd = ["--gamepad-enabled=true" if a.startswith("--gamepad-enabled=") else a
                    for a in cmd]
         out = rs_cmd(cmd, env, install, seat)
         if out:

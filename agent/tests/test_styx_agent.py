@@ -29,7 +29,7 @@ def test_load_config(tmp_path):
 
 
 def test_agent_version_bumped():
-    assert styx_agent.AGENT_VERSION == "1.6.1"
+    assert styx_agent.AGENT_VERSION == "1.7.0"
 
 
 def test_gateway_cmd_secrets_via_env(tmp_path):
@@ -72,7 +72,7 @@ def test_health_payload_reports_mode_and_engine(tmp_path):
     h = styx_agent.health_payload(cfg, selkies_alive=True, gateway_alive=False)
     assert h["mode"] == "seat"
     assert h["engine"] == "pixelflux"
-    assert h["agent_version"] == "1.6.1"
+    assert h["agent_version"] == "1.7.0"
     assert "needs_consent" not in h
     assert h["selkies_alive"] is True and h["gateway_alive"] is False
     assert h["active_connections"] == 0
@@ -185,7 +185,7 @@ def test_run_config_from_0411_is_accepted(tmp_path, monkeypatch):
     monkeypatch.setattr(styx_agent.seat_gnome, "gnome_available", lambda: (True, ""))
     assert styx_agent.pick_seat_shell(cfg) == "gnome"
     p = styx_agent.health_payload(cfg, True, True)
-    assert p["agent_version"] == "1.6.1" and "needs_consent" not in p
+    assert p["agent_version"] == "1.7.0" and "needs_consent" not in p
 
 
 def test_rollback_swaps_dirs(tmp_path, monkeypatch):
@@ -274,6 +274,21 @@ def test_uninstall_removes_prev(monkeypatch, tmp_path):
     monkeypatch.setattr(styx_agent.subprocess, "run", lambda *a, **k: None)
     assert styx_agent.uninstall(None) == 0
     assert not inst.exists() and not prev.exists()
+
+
+def test_uninstall_takes_the_gamepad_access_back(monkeypatch, tmp_path, capsys):
+    ran = []
+    rule, drop = tmp_path / "72.rules", tmp_path / ".config/systemd/user/styx-agent.service.d"
+    rule.touch()
+    drop.mkdir(parents=True)
+    for k, v in dict(INSTALL_DIR=tmp_path / "i", CONFIG_PATH=tmp_path / "c", HOME=tmp_path).items():
+        monkeypatch.setattr(styx_agent, k, v)
+    monkeypatch.setattr(styx_agent.engine_rs, "UINPUT_RULE", str(rule))
+    monkeypatch.setattr(styx_agent.subprocess, "run", lambda c, **k: ran.append(c)
+                        or styx_agent.subprocess.CompletedProcess(c, 1))
+    assert styx_agent.uninstall(None) == 0
+    assert ran[-1][0] == "sudo" and str(rule) in ran[-1][-1] and not drop.exists()
+    assert "Not done. Run: sudo" in capsys.readouterr().out
 
 
 def test_snap_scope_props_pins_caller_and_strips_exec():

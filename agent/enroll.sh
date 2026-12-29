@@ -5,7 +5,7 @@
 # Upgrade an enrolled box:  ... | bash -s -- --upgrade --server https://SERVER
 set -euo pipefail
 
-TOKEN="" SERVER="" CA_PIN="" FORCE_DISPLAY="" FORCE_MODE="auto" UPGRADE=0
+TOKEN="" SERVER="" CA_PIN="" FORCE_DISPLAY="" FORCE_MODE="auto" UPGRADE=0 GAMEPADS=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --token)   TOKEN="$2"; shift 2 ;;
@@ -18,6 +18,7 @@ while [[ $# -gt 0 ]]; do
     # Re-install code + wheels over an enrolled agent: keeps config.json, skips
     # token/registration, backs up the old install to <install>.prev.
     --upgrade) UPGRADE=1; shift ;;
+    --gamepads) GAMEPADS=1; shift ;;   # asks for sudo; what it opens up is said below
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -279,8 +280,8 @@ SELKIES_WEB=2.3.0-styx1
 note "downloading selkies $SELKIES_RS engine (cached on server)…"
 ENG="$INSTALL_DIR/engines"; mkdir -p "$ENG/selkies-$SELKIES_RS"
 engine_from() {   # "-styx": our build with its own web client; "": the upstream release
-  rm -rf "$ENG/selkies-$SELKIES_RS/web"   # never left beside the upstream engine
   fetch "$SERVER/api/enroll/artifacts/selkies-$SELKIES_RS$1-x86_64-linux-gnu.tar.gz" -o "$INSTALL_DIR/selkies-rs.tar.gz" \
+    && rm -rf "$ENG/selkies-$SELKIES_RS/web" \
     && tar -xzf "$INSTALL_DIR/selkies-rs.tar.gz" -C "$ENG/selkies-$SELKIES_RS" --strip-components=1 \
     && [[ -x "$ENG/selkies-$SELKIES_RS/bin/selkies" ]]
 }
@@ -293,7 +294,8 @@ if fetch "$SERVER/api/enroll/artifacts/selkies-web-$SELKIES_WEB.tar.gz" -o "$INS
   :
 else
   rm -rf "$ENG/selkies-web-$SELKIES_WEB"
-  note "WARNING: selkies web client artifact missing — run scripts/build_selkies_web.sh on the server."
+  [[ -f "$ENG/selkies-$SELKIES_RS/web/index.html" ]] \
+    || note "WARNING: selkies web client artifact missing — run scripts/build_selkies_web.sh on the server."
 fi
 
 note "downloading wheels (cached on server)…"
@@ -334,6 +336,34 @@ if [[ "$MODE" == "seat" ]]; then
   fi
 fi
 rm -rf "$INSTALL_DIR/wheelhouse" "$INSTALL_DIR"/*.tar.gz
+
+# --gamepads: a viewer's gamepad becomes a real one through /dev/uinput. The rule makes this user
+# its owner, not a member of the "input" group, which could read every key typed on the machine,
+# and leaves it closed: the agent opens it while an engine runs that puts nothing but gamepads
+# there. An owner can always open it, though, so any program of this user could: hence the flag.
+GAMEPAD_RULE=/etc/udev/rules.d/72-styx-gamepad.rules
+gamepad_rule() {
+  local uid; uid=$(id -u)   # the drop-in first: the agent's stop, crash or rollback closes it
+  mkdir -p "$UNIT_DIR/styx-agent.service.d" || return 1
+  printf '[Service]\nExecStopPost=-/bin/chmod 0 /dev/uinput\n' \
+    > "$UNIT_DIR/styx-agent.service.d/gamepads.conf" && systemctl --user daemon-reload || return 1
+  sudo tee "$GAMEPAD_RULE" >/dev/null <<EOF || return 1
+# Written by the Styx agent's enroll.sh --gamepads: gamepads from the browser for user $uid.
+KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="$uid", MODE="0000", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", ATTRS{phys}=="virtual/input/selkies_ev*", OWNER="$uid", ENV{ID_SEAT}="seat-selkies", TAG-="uaccess"
+EOF
+  sudo modprobe uinput && sudo udevadm control --reload \
+    && sudo udevadm trigger --settle /sys/devices/virtual/misc/uinput
+}
+if [[ "$GAMEPADS" == 1 ]]; then
+  note "gamepads: any program run as $USER, a viewer's included, can now type and click on this machine's own screen"
+  gamepad_rule || note "WARNING: gamepads stay off (no access to /dev/uinput). Everything else works."
+elif [[ "$UPGRADE" != 1 && -e "$GAMEPAD_RULE" ]]; then   # an update keeps an earlier yes
+  note "taking back the gamepad access of an earlier enrollment (--gamepads keeps it)"
+  sudo sh -c "rm -f $GAMEPAD_RULE && chown root /dev/uinput && udevadm control --reload" \
+    || fail E05 "$GAMEPAD_RULE is still there. Remove it and run this again."
+  rm -f "$UNIT_DIR/styx-agent.service.d/gamepads.conf"
+fi
 
 if [[ "$UPGRADE" == 1 ]]; then
   systemctl --user start styx-agent
