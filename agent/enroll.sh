@@ -5,7 +5,7 @@
 # Upgrade an enrolled box:  ... | bash -s -- --upgrade --server https://SERVER
 set -euo pipefail
 
-TOKEN="" SERVER="" CA_PIN="" FORCE_DISPLAY="" FORCE_MODE="auto" UPGRADE=0
+TOKEN="" SERVER="" CA_PIN="" FORCE_DISPLAY="" FORCE_MODE="auto" UPGRADE=0 GAMEPADS=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --token)   TOKEN="$2"; shift 2 ;;
@@ -18,6 +18,7 @@ while [[ $# -gt 0 ]]; do
     # Re-install code + wheels over an enrolled agent: keeps config.json, skips
     # token/registration, backs up the old install to <install>.prev.
     --upgrade) UPGRADE=1; shift ;;
+    --gamepads) GAMEPADS=1; shift ;;   # asks for sudo; what it opens up is said below
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -223,23 +224,6 @@ else
   fi
 fi
 
-# A viewer's gamepad becomes a real one through /dev/uinput. The rule makes this user its owner,
-# not a member of the "input" group, which could read every key typed on the machine, and leaves
-# it closed: the agent opens it for an engine that puts nothing but gamepads there. The pad
-# itself keeps off the seat of whoever sits at the machine.
-gamepad_rule() {
-  local uid; uid=$(id -u)
-  sudo tee /etc/udev/rules.d/72-styx-gamepad.rules >/dev/null <<EOF || return 1
-# Written by the Styx agent's enroll.sh: gamepads from the browser for user $uid.
-KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="$uid", MODE="0000", OPTIONS+="static_node=uinput"
-SUBSYSTEM=="input", ATTRS{phys}=="virtual/input/selkies_ev*", OWNER="$uid", ENV{ID_SEAT}="seat-selkies", TAG-="uaccess"
-EOF
-  sudo modprobe uinput && sudo udevadm control --reload \
-    && sudo udevadm trigger --settle /sys/devices/virtual/misc/uinput
-}
-if gamepad_rule; then note "gamepads: ready"
-else note "WARNING: gamepads stay off (no access to /dev/uinput). Everything else works."; fi
-
 GPU_VENDOR="none"
 if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
   GPU_VENDOR="nvidia"; note "NVIDIA GPU — NVENC hardware encoding"
@@ -310,7 +294,8 @@ if fetch "$SERVER/api/enroll/artifacts/selkies-web-$SELKIES_WEB.tar.gz" -o "$INS
   :
 else
   rm -rf "$ENG/selkies-web-$SELKIES_WEB"
-  note "WARNING: selkies web client artifact missing — run scripts/build_selkies_web.sh on the server."
+  [[ -f "$ENG/selkies-$SELKIES_RS/web/index.html" ]] \
+    || note "WARNING: selkies web client artifact missing — run scripts/build_selkies_web.sh on the server."
 fi
 
 note "downloading wheels (cached on server)…"
@@ -351,6 +336,29 @@ if [[ "$MODE" == "seat" ]]; then
   fi
 fi
 rm -rf "$INSTALL_DIR/wheelhouse" "$INSTALL_DIR"/*.tar.gz
+
+# --gamepads: a viewer's gamepad becomes a real one through /dev/uinput. The rule makes this user
+# its owner, not a member of the "input" group, which could read every key typed on the machine,
+# and leaves it closed: the agent opens it while an engine runs that puts nothing but gamepads
+# there. An owner can always open it, though, so any program of this user could: hence the flag.
+gamepad_rule() {
+  local uid; uid=$(id -u)
+  # first: no access without the agent's stop, crash or rollback closing it again
+  mkdir -p "$UNIT_DIR/styx-agent.service.d" || return 1
+  printf '[Service]\nExecStopPost=-/bin/chmod 0 /dev/uinput\n' \
+    > "$UNIT_DIR/styx-agent.service.d/gamepads.conf" && systemctl --user daemon-reload || return 1
+  sudo tee /etc/udev/rules.d/72-styx-gamepad.rules >/dev/null <<EOF || return 1
+# Written by the Styx agent's enroll.sh --gamepads: gamepads from the browser for user $uid.
+KERNEL=="uinput", SUBSYSTEM=="misc", OWNER="$uid", MODE="0000", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", ATTRS{phys}=="virtual/input/selkies_ev*", OWNER="$uid", ENV{ID_SEAT}="seat-selkies", TAG-="uaccess"
+EOF
+  sudo modprobe uinput && sudo udevadm control --reload \
+    && sudo udevadm trigger --settle /sys/devices/virtual/misc/uinput
+}
+if [[ "$GAMEPADS" == 1 ]]; then
+  note "gamepads: any program run as $USER, a viewer's included, can now type and click on this machine's own screen"
+  gamepad_rule || note "WARNING: gamepads stay off (no access to /dev/uinput). Everything else works."
+fi
 
 if [[ "$UPGRADE" == 1 ]]; then
   systemctl --user start styx-agent

@@ -276,6 +276,21 @@ def test_uninstall_removes_prev(monkeypatch, tmp_path):
     assert not inst.exists() and not prev.exists()
 
 
+def test_uninstall_takes_the_gamepad_access_back(monkeypatch, tmp_path, capsys):
+    ran = []
+    rule, drop = tmp_path / "72.rules", tmp_path / ".config/systemd/user/styx-agent.service.d"
+    rule.touch()
+    drop.mkdir(parents=True)
+    for k, v in dict(INSTALL_DIR=tmp_path / "i", CONFIG_PATH=tmp_path / "c", HOME=tmp_path).items():
+        monkeypatch.setattr(styx_agent, k, v)
+    monkeypatch.setattr(styx_agent.engine_rs, "UINPUT_RULE", str(rule))
+    monkeypatch.setattr(styx_agent.subprocess, "run", lambda c, **k: ran.append(c)
+                        or styx_agent.subprocess.CompletedProcess(c, 1))
+    assert styx_agent.uninstall(None) == 0
+    assert ran[-1][0] == "sudo" and str(rule) in ran[-1][-1] and not drop.exists()
+    assert "Not done. Run: sudo" in capsys.readouterr().out
+
+
 def test_snap_scope_props_pins_caller_and_strips_exec():
     import pytest
     pytest.importorskip("dbus")

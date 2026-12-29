@@ -20,7 +20,8 @@ SIZE_MONITOR = "PIXELFLUX_SIZE_HOST_MONITOR"  # engine env: a resize goes over t
 # Log text of an engine whose microphone leaves the local speakers and microphone the defaults.
 KEEPS_CARD = "The sound card stays the default sink"
 KERNEL_INPUT = "PIXELFLUX_KERNEL_INPUT"      # in an engine whose keyboard keeps off /dev/uinput
-UINPUT = "/dev/uinput"                       # ours where enroll.sh's gamepad rule is in place
+UINPUT = "/dev/uinput"                       # ours where enroll.sh --gamepads was run
+UINPUT_RULE = "/etc/udev/rules.d/72-styx-gamepad.rules"
 _CACHE: dict = {}                            # (path, mtime_ns[, feature]) -> bool
 # No "pulse": libpulse opens $XDG_RUNTIME_DIR/pulse with O_NOFOLLOW (ELOOP on a
 # link); rs reaches it through PULSE_SERVER instead.

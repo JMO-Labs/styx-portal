@@ -584,10 +584,16 @@ def uninstall(cfg: dict | None) -> int:
                   "remove it from the admin Workstations panel.")
     unit = HOME / ".config/systemd/user/styx-agent.service"
     unit.unlink(missing_ok=True)
+    shutil.rmtree(unit.with_name(unit.name + ".d"), ignore_errors=True)
     subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
     for d in (INSTALL_DIR, INSTALL_DIR.with_name(INSTALL_DIR.name + ".prev")):
         shutil.rmtree(d, ignore_errors=True)  # .prev: ~1.5 GB upgrade backup
     CONFIG_PATH.unlink(missing_ok=True)
+    if os.path.exists(engine_rs.UINPUT_RULE):
+        undo = f"rm -f {engine_rs.UINPUT_RULE} && chown root {engine_rs.UINPUT} && udevadm control --reload"
+        print("Taking back the gamepad access (requires sudo):")
+        if subprocess.run(["sudo", "sh", "-c", undo]).returncode:
+            print(f"Not done. Run: sudo sh -c '{undo}'")
     print("Styx agent removed.")
     return 0
 

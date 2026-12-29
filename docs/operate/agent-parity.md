@@ -7,7 +7,7 @@ What each workstation agent does today, read from the code at Linux agent 1.7.0 
 | Feature | Linux | Windows | State |
 |---|---|---|---|
 | Engine a new enrollment gets | Our patched build where the operator put it on the server, else the stock 2.3.0 release | Our patched build | [Build it](workstations-enroll.md#server-setup) before enrolling |
-| Gamepads | With our patched engine and the installer's `/dev/uinput` rule; locked off elsewhere | Yes (ViGEmBus) | By design: the stock engine would put the viewer's keyboard on the local screen's seat |
+| Gamepads | With our patched engine, where the operator enrolled with `--gamepads` | Yes (ViGEmBus) | By design: it [opens up the local screen](workstations-enroll.md#server-setup) |
 | Microphone | GNOME seat with our patched engine; locked off elsewhere | Yes, the viewer turns it on | Locked with the stock engine: it would make the seat's sound devices the whole machine's defaults |
 | Hardware codecs on AMD and Intel | What the driver reports, AV1 first | H.264 only is asked for | **Gap** on Windows |
 | Display sized before the stream starts | Starts at the last size; no early report from the page | Yes | **Gap** |
