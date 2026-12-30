@@ -10,7 +10,7 @@ Subject: [PATCH] fix(server): Offer no WebTransport where no page can reach it
  3 files changed, 13 insertions(+), 4 deletions(-)
 
 diff --git a/crates/selkies/src/server/stack.rs b/crates/selkies/src/server/stack.rs
-index 031b7bc3e..c529b7daf 100644
+index 66bd5407c..9047031f0 100644
 --- a/crates/selkies/src/server/stack.rs
 +++ b/crates/selkies/src/server/stack.rs
 @@ -118,8 +118,8 @@ pub struct WsStreaming {

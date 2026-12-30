@@ -321,10 +321,10 @@ index 000000000..4d93b9832
 +    }
 +}
 diff --git a/crates/selkies/src/settings/mod.rs b/crates/selkies/src/settings/mod.rs
-index 36126d3a3..ec7d153ca 100644
+index f6ee85e55..9b2e20606 100644
 --- a/crates/selkies/src/settings/mod.rs
 +++ b/crates/selkies/src/settings/mod.rs
-@@ -1643,8 +1643,8 @@ impl Settings {
+@@ -1656,8 +1656,8 @@ impl Settings {
              }
              let overridden = self.overridden.contains(def.name);
              entry.insert("overridden".into(), json!(overridden));

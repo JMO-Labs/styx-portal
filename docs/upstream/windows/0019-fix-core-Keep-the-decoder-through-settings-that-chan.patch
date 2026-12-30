@@ -16,10 +16,10 @@ full color or software encoding that changed.
  1 file changed, 11 insertions(+), 7 deletions(-)
 
 diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
-index 8a4f8c6e4..71f657071 100644
+index 09fff1e76..ad3a065aa 100644
 --- a/web/selkies-web-core/selkies-ws-core.ts
 +++ b/web/selkies-web-core/selkies-ws-core.ts
-@@ -6151,8 +6151,9 @@ const initializeInput = (): void => {
+@@ -6155,8 +6155,9 @@ const initializeInput = (): void => {
    /**
     * Sends the aligned, capped viewport size and restyles the canvas in auto
     * mode. A pinned primary fits its existing buffer locally. Secondary
@@ -31,7 +31,7 @@ index 8a4f8c6e4..71f657071 100644
     * `stream_resolution`.
     */
    const handleResizeUI = (): void => {
-@@ -6187,8 +6188,9 @@ const initializeInput = (): void => {
+@@ -6191,8 +6192,9 @@ const initializeInput = (): void => {
        return;
      }
  
@@ -42,7 +42,7 @@ index 8a4f8c6e4..71f657071 100644
      resetCanvasStyle(autoWidth, autoHeight);
    };
  
-@@ -6716,12 +6718,13 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6720,12 +6722,13 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
        }
        break;
      }
@@ -57,7 +57,7 @@ index 8a4f8c6e4..71f657071 100644
        window.manual_resolution = false;
        manual_width = null;
        manual_height = null;
-@@ -6733,7 +6736,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6737,7 +6740,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
          const currentWindowRes = window.webrtcInput ? window.webrtcInput.getWindowResolution() : [window.innerWidth, window.innerHeight];
          const [autoWidth, autoHeight] = capCssForStream(currentWindowRes[0], currentWindowRes[1], streamDensity(), streamSideCap(currentEncoderMode));
          resetCanvasStyle(autoWidth, autoHeight);
@@ -66,7 +66,7 @@ index 8a4f8c6e4..71f657071 100644
            console.log("Clearing VNC stripe decoders due to resolution reset to window.");
            clearAllVncStripeDecoders();
            if (canvasContext) canvasContext.setTransform(1, 0, 0, 1, 0, 0);
-@@ -6746,6 +6749,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
+@@ -6750,6 +6753,7 @@ function receiveMessage(event: Pick<MessageEvent<DashboardMessage>, 'origin' | '
        enableAutoResize();
        sendFullSettingsUpdateToServer('manual resolution cleared');
        break;
@@ -74,7 +74,7 @@ index 8a4f8c6e4..71f657071 100644
      case 'settings':
        console.log('Received settings message:', message.settings);
        handleSettingsMessage(withoutHeldDerived(prefixedStorageKey, message.settings!, message.derived ?? []), false, true, message.derived);
-@@ -7241,8 +7245,8 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+@@ -7245,8 +7249,8 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
      video_fullcolor = nextFullcolor;
      storeBool('video_fullcolor', video_fullcolor);
      settingsChanged = true;
@@ -84,7 +84,7 @@ index 8a4f8c6e4..71f657071 100644
        clearObservedDecodeFacts();
        syncDecodePaceForStream(currentDecodePaceStream(), send);
      }
-@@ -7274,10 +7278,10 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
+@@ -7278,10 +7282,10 @@ function handleSettingsMessage(settings: Record<string, unknown>, fromServer?: b
      settingsChanged = true;
    }
    if (settings.use_cpu !== undefined) {
