@@ -17,6 +17,8 @@
 | `0018` first picture | One log line per capture says how long its first picture took. | Maybe. |
 | `0019` kept decoder | Settings that change nothing no longer close the page's decoder, which froze the picture until the next key frame. | Yes. |
 | `0020` lint | A check of our own test tool. | No. |
+| `0021` early capture | The capture and its encoder open as the page answers, not once it is connected. The first open after a start shows its picture about 6 ms after connecting, where it took 0.09 s (relay) to 0.18 s (router) on the test VM. | Yes. |
+| `0022` no media for nobody | A page that left while its capture was starting could leave it running with nobody watching, and a start that waited for the page's size could reopen a capture the service had just closed. | Yes. |
 
 Upstream has taken our wide AV1 windows on NVIDIA (1062), faster WebRTC opens (1063), large windows behind padding (1065), a display about to sleep (1067), kept capture size (957), shut clipboard (958), composited cursor (980), black first picture (981) and dead WebRTC path (988), gamepad blue screen (1013), picture before the panel (1025, 1038) smaller core (1041), slow start (1050, without our `0022`), still screen (1056) and kept rate (1057, corrected on the way in: as we had it, a path that had become slower showed 20 pictures in 12 s instead of 328), and has the two stall fixes of 976 in a version of its own, so they are patches no more. The base holds the fixes of the 2.3.2 security release (GHSA-jw9g-cp92-g9m6).
 

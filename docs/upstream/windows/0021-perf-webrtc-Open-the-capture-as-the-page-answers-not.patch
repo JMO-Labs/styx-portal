@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Wed, 30 Dec 2026 08:59:47 -0500
+Subject: [PATCH] perf(webrtc): Open the capture as the page answers, not once
+ it is connected
+
+---
+ crates/selkies/src/webrtc/engine.rs | 37 +++++++++++++++++++++++++-
+ crates/selkies/src/webrtc/tests.rs  | 40 +++++++++++++++++++++++++++++
+ 2 files changed, 76 insertions(+), 1 deletion(-)
+
+diff --git a/crates/selkies/src/webrtc/engine.rs b/crates/selkies/src/webrtc/engine.rs
+index 1087c3c81..32e8b0697 100644
+--- a/crates/selkies/src/webrtc/engine.rs
++++ b/crates/selkies/src/webrtc/engine.rs
+@@ -455,6 +455,9 @@ pub struct RtcEngine {
+     /// Peers between their start and their entry in `peers`, by the display each streams: their
+     /// senders already ride the display's graph, so the display stays consumed.
+     starting: Mutex<HashMap<String, String>>,
++    /// Held while a display's media starts: a controller's answer starts it and its connection asks
++    /// for it again, which has to find it running and not half open.
++    media_start: tokio::sync::Mutex<()>,
+     pub(crate) displays: Mutex<HashMap<String, Arc<DisplayGraph>>>,
+     pub(crate) last_cursor: Mutex<Option<Json>>,
+     common: Mutex<HashMap<(String, bool), CommonFrames<u64>>>,
+@@ -478,6 +481,7 @@ impl RtcEngine {
+             certificate,
+             peers: Mutex::new(PeerTable::default()),
+             starting: Mutex::new(HashMap::new()),
++            media_start: tokio::sync::Mutex::new(()),
+             displays: Mutex::new(HashMap::new()),
+             last_cursor: Mutex::new(None),
+             common: Mutex::new(HashMap::new()),
+@@ -1245,7 +1249,10 @@ impl RtcEngine {
+                 if healed && let Some(channel) = &channel {
+                     self.host().data_healed(peer_id, channel);
+                 }
+-                self.host().start_display_media(&display).await;
++                {
++                    let _one = self.media_start.lock().await;
++                    self.host().start_display_media(&display).await;
++                }
+                 info!(target: "webrtc", "Peer connection established for {peer_id} ({}).", client_type.as_str());
+             }
+             PeerState::Closed => {
+@@ -1293,9 +1300,37 @@ impl RtcEngine {
+             .map_err(|e| e.to_string())?;
+         self.settle_video_codec(peer_id, &settled).await;
+         self.settle_audio_codec(peer_id, &settled).await;
++        let (engine, peer) = (self.clone(), peer_id.to_string());
++        tokio::spawn(async move { engine.start_media_early(&peer).await });
+         Ok(())
+     }
+ 
++    /// Start the media of a controller's display once its answer has settled the codecs: opening a
++    /// capture and an encoder takes as long as ICE and DTLS do over a relay, and what is coded
++    /// before the peer connects is dropped, a key frame following as it does. A controller gone
++    /// meanwhile leaves nothing running behind it.
++    pub(crate) async fn start_media_early(self: &Arc<Self>, peer_id: &str) {
++        let _one = self.media_start.lock().await;
++        let display = {
++            let peers = self.peers.lock();
++            match peers.get(peer_id) {
++                Some(p) if p.client_type == ClientType::Controller => p.display_id.clone(),
++                _ => return,
++            }
++        };
++        let host = self.host();
++        host.start_display_media(&display).await;
++        let consumed = self
++            .peers
++            .lock()
++            .iter()
++            .any(|(_, p)| p.display_id == display)
++            || self.starting.lock().values().any(|d| *d == display);
++        if !consumed {
++            host.stop_display_media(&display).await;
++        }
++    }
++
+     /// Add a candidate a peer trickled.
+     pub fn set_ice(&self, candidate: Option<IceCandidate>, peer_id: &str) -> Result<(), String> {
+         let peers = self.peers.lock();
+diff --git a/crates/selkies/src/webrtc/tests.rs b/crates/selkies/src/webrtc/tests.rs
+index adb8656c9..1aca95fd8 100644
+--- a/crates/selkies/src/webrtc/tests.rs
++++ b/crates/selkies/src/webrtc/tests.rs
+@@ -1320,12 +1320,18 @@ struct RecordingHost {
+     policy_off: Mutex<HashSet<String>>,
+     key_frames: Mutex<Vec<String>>,
+     healed: Mutex<Vec<String>>,
++    /// Makes the start of a display's media wait until told.
++    held: Mutex<Option<Arc<tokio::sync::Notify>>>,
+ }
+ 
+ #[async_trait]
+ impl EngineHost for RecordingHost {
+     async fn start_display_media(&self, display: &str) {
+         self.started.lock().push(display.to_string());
++        let held = self.held.lock().clone();
++        if let Some(held) = held {
++            held.notified().await;
++        }
+     }
+     async fn stop_display_media(&self, display: &str) {
+         self.stopped.lock().push(display.to_string());
+@@ -1386,6 +1392,40 @@ fn has_graph(engine: &RtcEngine, display: &str) -> bool {
+     engine.displays.lock().contains_key(display)
+ }
+ 
++#[tokio::test]
++async fn lifecycle_a_controllers_answer_starts_the_media_and_a_viewers_does_not() {
++    let (engine, host) = engine_rig();
++    start(&engine, "v1", ClientType::Viewer, "primary").await;
++    start(&engine, "c1", ClientType::Controller, "primary").await;
++    engine.start_media_early("v1").await;
++    engine.start_media_early("gone").await;
++    assert!(host.started.lock().is_empty());
++    engine.start_media_early("c1").await;
++    assert_eq!(*host.started.lock(), ["primary"]);
++    assert!(host.stopped.lock().is_empty());
++    engine.stop_all_rtc_connections().await;
++}
++
++#[tokio::test]
++async fn lifecycle_a_controller_gone_while_its_media_starts_leaves_none_running() {
++    let (engine, host) = engine_rig();
++    start(&engine, "c1", ClientType::Controller, "primary").await;
++    let hold = Arc::new(tokio::sync::Notify::new());
++    *host.held.lock() = Some(hold.clone());
++    let early = tokio::spawn({
++        let engine = engine.clone();
++        async move { engine.start_media_early("c1").await }
++    });
++    while host.started.lock().is_empty() {
++        tokio::task::yield_now().await;
++    }
++    engine.stop_rtc_connection("c1", "controller").await;
++    host.stopped.lock().clear();
++    hold.notify_one();
++    early.await.unwrap();
++    assert_eq!(*host.stopped.lock(), ["primary"]);
++}
++
+ #[tokio::test]
+ async fn lifecycle_a_lone_viewer_and_a_joining_controller_share_the_graph() {
+     let (engine, host) = engine_rig();
