@@ -10,10 +10,10 @@ leaving had scheduled, so the capture ran on for nobody. A start that waited for
 while the service ended opened the capture the service had just stopped. Both now look again before
 they start anything.
 ---
- crates/selkies/src/webrtc/engine.rs  | 31 +++++++++-------
+ crates/selkies/src/webrtc/engine.rs  | 31 +++++++------
  crates/selkies/src/webrtc/service.rs |  4 ++
- crates/selkies/src/webrtc/tests.rs   | 55 ++++++++++++++++++++++++++--
- 3 files changed, 74 insertions(+), 16 deletions(-)
+ crates/selkies/src/webrtc/tests.rs   | 68 ++++++++++++++++++++++++++--
+ 3 files changed, 87 insertions(+), 16 deletions(-)
 
 diff --git a/crates/selkies/src/webrtc/engine.rs b/crates/selkies/src/webrtc/engine.rs
 index 32e8b0697..9017af66e 100644
@@ -89,7 +89,7 @@ index 35d52b99b..1d7aa8c60 100644
              error!(target: "webrtc", "Primary pipeline did not start: {e}");
              return;
 diff --git a/crates/selkies/src/webrtc/tests.rs b/crates/selkies/src/webrtc/tests.rs
-index 1aca95fd8..458a65769 100644
+index 1aca95fd8..c5ea3652e 100644
 --- a/crates/selkies/src/webrtc/tests.rs
 +++ b/crates/selkies/src/webrtc/tests.rs
 @@ -1416,9 +1416,7 @@ async fn lifecycle_a_controller_gone_while_its_media_starts_leaves_none_running(
@@ -103,7 +103,7 @@ index 1aca95fd8..458a65769 100644
      engine.stop_rtc_connection("c1", "controller").await;
      host.stopped.lock().clear();
      hold.notify_one();
-@@ -1426,6 +1424,37 @@ async fn lifecycle_a_controller_gone_while_its_media_starts_leaves_none_running(
+@@ -1426,6 +1424,50 @@ async fn lifecycle_a_controller_gone_while_its_media_starts_leaves_none_running(
      assert_eq!(*host.stopped.lock(), ["primary"]);
  }
  
@@ -119,29 +119,42 @@ index 1aca95fd8..458a65769 100644
 +}
 +
 +#[tokio::test]
-+async fn lifecycle_a_peer_gone_before_its_turn_starts_no_media() {
++async fn lifecycle_a_peer_that_connects_and_goes_before_its_turn_starts_no_media() {
 +    let (engine, host) = engine_rig();
 +    start(&engine, "c1", ClientType::Controller, "primary").await;
 +    let hold = Arc::new(tokio::sync::Notify::new());
 +    *host.held.lock() = Some(hold.clone());
-+    let turns = [(); 2].map(|()| {
++    let answered = tokio::spawn({
 +        let engine = engine.clone();
-+        tokio::spawn(async move { engine.start_media_early("c1").await })
++        async move { engine.start_media_early("c1").await }
 +    });
 +    media_starting(&host).await;
++    let connected = tokio::spawn({
++        let engine = engine.clone();
++        async move {
++            engine.on_connection_state("c1", PeerState::Connected).await;
++        }
++    });
++    // The key frame it asks for comes right before its turn.
++    tokio::time::timeout(Duration::from_secs(5), async {
++        while host.key_frames.lock().is_empty() {
++            tokio::time::sleep(Duration::from_millis(5)).await;
++        }
++    })
++    .await
++    .expect("the connection");
 +    engine.stop_rtc_connection("c1", "controller").await;
 +    *host.held.lock() = None;
 +    hold.notify_one();
-+    for turn in turns {
-+        turn.await.unwrap();
-+    }
++    answered.await.unwrap();
++    connected.await.unwrap();
 +    assert_eq!(*host.started.lock(), ["primary"]);
 +}
 +
  #[tokio::test]
  async fn lifecycle_a_lone_viewer_and_a_joining_controller_share_the_graph() {
      let (engine, host) = engine_rig();
-@@ -2590,6 +2619,26 @@ async fn media_size_holds_a_first_capture_for_its_page() {
+@@ -2590,6 +2632,26 @@ async fn media_size_holds_a_first_capture_for_its_page() {
      rig.service.shutdown().await;
  }
  
