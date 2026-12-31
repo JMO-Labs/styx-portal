@@ -1,6 +1,6 @@
 # Windows engine patches
 
-`docs/upstream/windows/*.patch` go on selkies-project/selkies main at `ab56d462` (pinned in `scripts/build_selkies_windows.sh`). Up to agent 0.1.87 this was 89 patches on an older Windows branch; upstream has since brought its own Windows engine, built on the pipeline Linux uses, and most of ours became part of it or unnecessary.
+`docs/upstream/windows/*.patch` go on selkies-project/selkies main at `fe521ed4` (pinned in `scripts/build_selkies_windows.sh`). Up to agent 0.1.87 this was 89 patches on an older Windows branch; upstream has since brought its own Windows engine, built on the pipeline Linux uses, and most of ours became part of it or unnecessary.
 
 | Patch | What it does | For upstream? |
 |---|---|---|
@@ -21,6 +21,6 @@ Upstream has taken our early capture (1087), no media for a page that is gone (1
 
 The agent also passes `--gamepad-driver=vigembus`: upstream uses ViGEmBus only where it is named.
 
-Our patch that restored the rate a stall had cut was dropped at `ab56d462`: upstream now asks the path what it carries after a queue cut the rate. `0006`, `0007` and `0013` were measured against that upstream alone, three runs each on the test VM. Over WebRTC on a path whose rate swings they gave 10 to 11 freezes in two minutes where upstream alone gave 15 to 21, 3.4 to 4.0 s frozen instead of 6.7 to 7.5, and about a third fewer lost packets, at 7.1 Mbit/s instead of 8.4. Over WebSockets the two did about the same.
+Our patch that restored the rate a stall had cut was dropped at `ab56d462`: upstream now asks the path what it carries after a queue cut the rate. `0006`, `0007` and `0013` were measured against that upstream alone, three runs each on the test VM. Over WebRTC on a path whose rate swings they gave 10 to 11 freezes in two minutes where upstream alone gave 15 to 21, 3.4 to 4.0 s frozen instead of 6.7 to 7.5, and about a third fewer lost packets, at 7.1 Mbit/s instead of 8.4. Over WebSockets the two did about the same. Each alone gives little of this, so keep them together; they are offered upstream in 1114.
 
 After moving the patches to a newer upstream, type-check the page (`npx tsc -b` in `web/selkies-web-core`; the bundler does not) and compare every line the old patches added with the new tree. A conflict settled by taking one whole side drops the hunks around it without a word.

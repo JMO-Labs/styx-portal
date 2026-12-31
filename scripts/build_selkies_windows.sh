@@ -8,7 +8,7 @@
 # WORK keeps the sources and build caches between runs; MEM and JOBS cap the build.
 # Output: selkies-<sha7>-styx-x86_64-pc-windows-gnu.zip, for build_windows_release.ps1 -EngineZip.
 set -euo pipefail
-SHA=ab56d462e599ce815050729e2bb661c351662396
+SHA=fe521ed4d6766d0b7bcbbd0644a7d4c74d3aa84a
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mkdir -p "${1:-.}" && cd "${1:-.}" && pwd)
 work=${WORK:-$HOME/.cache/styx-windows-engine}

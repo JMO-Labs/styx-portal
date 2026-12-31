@@ -7,10 +7,10 @@ Subject: [PATCH] feat(windows): Scale a session's virtual displays to its
 ---
  crates/selkies/src/display/dpi_win.rs   |  33 +++-
  crates/selkies/src/display/geometry.rs  |  13 +-
- crates/selkies/src/display/mod.rs       |   9 +-
+ crates/selkies/src/display/mod.rs       |  10 +-
  crates/selkies/src/display/win32_dpi.rs | 195 ++++++++++++++++++++++++
  crates/selkies/src/settings/mod.rs      |   4 +-
- 5 files changed, 241 insertions(+), 13 deletions(-)
+ 5 files changed, 242 insertions(+), 13 deletions(-)
  create mode 100644 crates/selkies/src/display/win32_dpi.rs
 
 diff --git a/crates/selkies/src/display/dpi_win.rs b/crates/selkies/src/display/dpi_win.rs
@@ -67,10 +67,10 @@ index b49354eb7..9034490c2 100644
  
  /// The cursor size is a Windows accessibility setting; the session does not change it.
 diff --git a/crates/selkies/src/display/geometry.rs b/crates/selkies/src/display/geometry.rs
-index 93b16837d..a336ba8ff 100644
+index acc9ffa26..088fd837d 100644
 --- a/crates/selkies/src/display/geometry.rs
 +++ b/crates/selkies/src/display/geometry.rs
-@@ -69,10 +69,19 @@ pub fn cursor_size_for_dpi(dpi: f64, base_size: i32) -> i32 {
+@@ -262,10 +262,19 @@ pub fn cursor_size_for_dpi(dpi: f64, base_size: i32) -> i32 {
  /// What a secondary display's DPI sync is refused with on X11.
  pub const DPI_FOLLOWS_PRIMARY: &str = "the desktop DPI follows the primary display";
  
@@ -93,7 +93,7 @@ index 93b16837d..a336ba8ff 100644
      } else if crate::settings::settings().was_provided("scaling_dpi") {
          Some("scaling_dpi is operator-overridden")
 diff --git a/crates/selkies/src/display/mod.rs b/crates/selkies/src/display/mod.rs
-index 8f308250c..acd76bbd0 100644
+index c874c443b..8142f571b 100644
 --- a/crates/selkies/src/display/mod.rs
 +++ b/crates/selkies/src/display/mod.rs
 @@ -97,6 +97,9 @@ mod vdd_driver;
@@ -106,16 +106,17 @@ index 8f308250c..acd76bbd0 100644
  #[cfg(target_os = "linux")]
  pub mod x11;
  #[cfg(target_os = "linux")]
-@@ -113,9 +116,9 @@ pub use capture::{
- pub use dpi::{applied_dpi, desktop_dpi, restore_dpi, set_cursor_size, set_dpi};
- pub use geometry::{
-     DPI_FOLLOWS_PRIMARY, RealizedFit, accepts_dpi_sync, align_dims_16, clamp_primary_feedback,
--    cursor_size_for_dpi, dpi_fixed, extended_layout, fit_res, is_duplicate_layout, layout_extent,
--    layouts_literal, output_layout_stage, parse_resize_dims, reconcile_realized_layout,
--    window_moves,
-+    cursor_size_for_dpi, dpi_fixed, dpi_is_windows_own, extended_layout, fit_res,
-+    is_duplicate_layout, layout_extent, layouts_literal, output_layout_stage, parse_resize_dims,
-+    reconcile_realized_layout, window_moves,
+@@ -115,9 +118,10 @@ pub use geometry::{
+     AGENT_DISPLAY_ID, AGENT_SCREEN_DEAD_ZONE, AGENT_SCREEN_MAX_ROOT, DPI_FOLLOWS_PRIMARY,
+     RealizedFit, accepts_dpi_sync, align_dims_16, clamp_primary_feedback,
+     compute_agent_screen_placement, crop_root_for_agent_screen, cursor_size_for_dpi, dpi_fixed,
+-    extended_layout, fit_res, is_duplicate_layout, layout_extent, layouts_literal,
+-    outer_edge_barriers, output_layout_stage, parse_agent_screen_dims, parse_resize_dims,
+-    reconcile_realized_layout, select_agent_output, validate_agent_screen_prop, window_moves,
++    dpi_is_windows_own, extended_layout, fit_res, is_duplicate_layout, layout_extent,
++    layouts_literal, outer_edge_barriers, output_layout_stage, parse_agent_screen_dims,
++    parse_resize_dims, reconcile_realized_layout, select_agent_output, validate_agent_screen_prop,
++    window_moves,
  };
  pub use monitors::{
      MultiMonitorWindowManager, announce_monitor_change, apply_monitor_layout,
