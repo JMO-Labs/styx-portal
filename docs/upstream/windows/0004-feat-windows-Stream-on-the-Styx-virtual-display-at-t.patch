@@ -157,7 +157,7 @@ index 6b74ea9e6..9cdc79577 100644
      #[test]
      fn a_display_is_captured_until_its_last_capture_ends() {
 diff --git a/crates/selkies/src/display/resize_win.rs b/crates/selkies/src/display/resize_win.rs
-index 8535633df..cd9be9622 100644
+index 6cf91493a..17810d848 100644
 --- a/crates/selkies/src/display/resize_win.rs
 +++ b/crates/selkies/src/display/resize_win.rs
 @@ -166,6 +166,10 @@ pub async fn resize_display(

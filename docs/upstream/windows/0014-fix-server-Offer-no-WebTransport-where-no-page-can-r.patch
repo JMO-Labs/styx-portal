@@ -25,10 +25,10 @@ index 66bd5407c..9047031f0 100644
          mode != "webtransport" || self.webtransport.has_addrs()
      }
 diff --git a/crates/selkies/src/wt/mod.rs b/crates/selkies/src/wt/mod.rs
-index 7224c5f8d..56f714f4a 100644
+index b3b917bd4..6c01fb7eb 100644
 --- a/crates/selkies/src/wt/mod.rs
 +++ b/crates/selkies/src/wt/mod.rs
-@@ -246,9 +246,10 @@ impl WebTransport {
+@@ -251,9 +251,10 @@ impl WebTransport {
          *self.addrs.lock() = addrs;
      }
  
@@ -42,10 +42,10 @@ index 7224c5f8d..56f714f4a 100644
  
      /// Bind UDP on those addresses and take sessions there until [`WebTransport::stop`]. A port
 diff --git a/crates/selkies/src/wt/tests.rs b/crates/selkies/src/wt/tests.rs
-index ab6b6c708..e941b309a 100644
+index dbd683536..7ab01773c 100644
 --- a/crates/selkies/src/wt/tests.rs
 +++ b/crates/selkies/src/wt/tests.rs
-@@ -517,6 +517,14 @@ async fn the_port_is_open_in_its_mode_alone() {
+@@ -518,6 +518,14 @@ async fn the_port_is_open_in_its_mode_alone() {
      served.wt.beside(Vec::new());
      assert!(!served.wt.has_addrs());
      assert!(matches!(served.wt.open().await, Err(ServeError::Nowhere)));
