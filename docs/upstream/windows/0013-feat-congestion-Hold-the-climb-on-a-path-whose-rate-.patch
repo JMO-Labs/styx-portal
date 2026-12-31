@@ -8,7 +8,7 @@ Subject: [PATCH] feat(congestion): Hold the climb on a path whose rate swings
  1 file changed, 104 insertions(+)
 
 diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
-index 77da89417..bc6931398 100644
+index 1745d7b09..27f9af0ba 100644
 --- a/crates/selkies/src/ws/steer.rs
 +++ b/crates/selkies/src/ws/steer.rs
 @@ -147,6 +147,12 @@ pub struct SteerTick {
@@ -112,7 +112,7 @@ index 77da89417..bc6931398 100644
          let SteerTick {
              current,
              ceiling,
-@@ -1877,6 +1950,37 @@ pub(crate) mod tests {
+@@ -1881,6 +1954,37 @@ pub(crate) mod tests {
          (steer, 5.0)
      }
  

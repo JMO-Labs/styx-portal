@@ -275,7 +275,7 @@ index 000000000..7086e1eed
 +    }
 +}
 diff --git a/crates/pixelflux/src/encoders/vaapi/mod.rs b/crates/pixelflux/src/encoders/vaapi/mod.rs
-index ce30f6612..2854f1340 100644
+index 7d22f3bdf..75f69392c 100644
 --- a/crates/pixelflux/src/encoders/vaapi/mod.rs
 +++ b/crates/pixelflux/src/encoders/vaapi/mod.rs
 @@ -39,6 +39,7 @@

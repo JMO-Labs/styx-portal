@@ -16,7 +16,7 @@ its own account.
  4 files changed, 45 insertions(+), 20 deletions(-)
 
 diff --git a/crates/pixelflux/src/lib.rs b/crates/pixelflux/src/lib.rs
-index e733466f4..945cff697 100644
+index 7b392f869..093e7a95d 100644
 --- a/crates/pixelflux/src/lib.rs
 +++ b/crates/pixelflux/src/lib.rs
 @@ -191,8 +191,8 @@ pub use wayland::compositor::{

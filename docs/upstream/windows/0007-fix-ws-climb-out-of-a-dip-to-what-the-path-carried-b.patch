@@ -14,7 +14,7 @@ measured as it nears any capacity, and probes gently past it.
  1 file changed, 79 insertions(+), 2 deletions(-)
 
 diff --git a/crates/selkies/src/ws/steer.rs b/crates/selkies/src/ws/steer.rs
-index 78e513878..77da89417 100644
+index 37849e6f1..1745d7b09 100644
 --- a/crates/selkies/src/ws/steer.rs
 +++ b/crates/selkies/src/ws/steer.rs
 @@ -73,7 +73,8 @@ pub struct SteerTick {
@@ -69,7 +69,7 @@ index 78e513878..77da89417 100644
              Some(capacity) if current < capacity * Self::NEAR => {
                  let step = if self.widened {
                      Self::START_STEP
-@@ -791,6 +804,7 @@ impl CongestionSteer {
+@@ -795,6 +808,7 @@ impl CongestionSteer {
      /// carries past it.
      pub fn raise_ceiling(&mut self, now: f64) {
          self.forget_wall();
@@ -77,7 +77,7 @@ index 78e513878..77da89417 100644
          self.capacity_kbps = None;
          self.cruise_kbps = None;
          self.restore_kbps = None;
-@@ -811,6 +825,7 @@ impl CongestionSteer {
+@@ -815,6 +829,7 @@ impl CongestionSteer {
      /// the climb to it, and a still screen's padding, ask the path to sustain it.
      pub fn widen(&mut self, kbps: f64, now: f64) {
          self.forget_wall();
@@ -85,7 +85,7 @@ index 78e513878..77da89417 100644
          self.landed_until = 0.0;
          self.landed_cap = None;
          self.cap_probing = false;
-@@ -1086,6 +1101,10 @@ impl CongestionSteer {
+@@ -1090,6 +1105,10 @@ impl CongestionSteer {
          }
          self.capacity_kbps = Some(delivered_kbps);
          self.capacity_at = now;
@@ -96,8 +96,8 @@ index 78e513878..77da89417 100644
          let backlog = (queue_s - Self::BACKLOG_S).max(0.0);
          let fraction = Self::DRAIN_FLOOR.max(Self::HEADROOM - backlog / Self::DRAIN_S);
          self.drain_until = now + (queue_s / (1.0 - fraction)).min(Self::DRAIN_MAX_S);
-@@ -3588,6 +3607,64 @@ pub(crate) mod tests {
-         assert!(!steer.restore_due(0.8));
+@@ -3575,6 +3594,64 @@ pub(crate) mod tests {
+         );
      }
  
 +    /// Clean ticks a second apart from `t` over a path of `path` kbps, the target after each.
