@@ -8,7 +8,7 @@
 # WORK keeps the sources and build caches between runs; MEM and JOBS cap the build.
 # Output: selkies-<sha7>-styx-x86_64-pc-windows-gnu.zip, for build_windows_release.ps1 -EngineZip.
 set -euo pipefail
-SHA=fe521ed4d6766d0b7bcbbd0644a7d4c74d3aa84a
+SHA=5811a6621dac215d10ec78232382bfc729c5ddbe
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mkdir -p "${1:-.}" && cd "${1:-.}" && pwd)
 work=${WORK:-$HOME/.cache/styx-windows-engine}
@@ -25,6 +25,8 @@ if [ -z "$src" ]; then
   git -C "$src" -c user.name=styx-build -c user.email=build@localhost am -q --3way "$here"/../docs/upstream/windows/*.patch
   (cd "$src" && sh scripts/ci/build-web.sh)
 fi
+# cargo goes by file times: sources older than the last build's would be taken for built.
+git -C "$src" ls-files -z crates | (cd "$src" && xargs -0 touch -c)
 [ -f "$src/dist/web/index.html" ] || { echo "no web client in $src/dist/web" >&2; exit 1; }
 
 docker build -q -t styx-windows-engine "$here/windows-engine" >/dev/null

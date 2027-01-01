@@ -1,10 +1,10 @@
 # Linux engine patches
 
-The Linux agent's engine is built from the same source as the Windows one: selkies main at `fe521ed4`,
+The Linux agent's engine is built from the same source as the Windows one: selkies main at `5811a662`,
 then every patch in [`../windows`](../windows), then the ones here.
 
 ```sh
-git worktree add ../styx-linux fe521ed4 && cd ../styx-linux
+git worktree add ../styx-linux 5811a662 && cd ../styx-linux
 git am <this repo>/docs/upstream/windows/*.patch <this repo>/docs/upstream/linux/*.patch
 ```
 
@@ -20,4 +20,4 @@ ones change no file a Linux build compiles.
 
 Up to 2026-12-26 this folder held five patches on an older selkies. Three are upstream
 ([#861](https://github.com/selkies-project/selkies/pull/861), [#862](https://github.com/selkies-project/selkies/pull/862),
-[#863](https://github.com/selkies-project/selkies/pull/863)); the other two are `0008` and `0009` of the shared set.
+[#863](https://github.com/selkies-project/selkies/pull/863)); the other two are `0007` and `0008` of the shared set.
