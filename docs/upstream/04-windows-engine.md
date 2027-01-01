@@ -15,7 +15,8 @@
 | `0015` very slow links | At 200 kbit/s the page dropped a working connection 8 s in, and the server another 25 s in. The first picture now goes in pieces, and what the page counts is progress to the server. | Yes. |
 | `0016` first picture | One log line per capture says how long its first picture took. | Maybe. |
 | `0017` kept decoder | Settings that change nothing no longer close the page's decoder, which froze the picture until the next key frame. | Yes. |
-| `0018` lint | A check of our own test tool. | No. |
+| `0018`, `0019`, `0020` WebRTC opens | The picture comes over the path the page's encryption came in on, before ICE selects one, and the page asks for its session and its relay sooner. Through coturn on the test VM Chrome shows the picture after 0.66 s instead of 1.00 (60 ms there and back) and 1.92 s instead of 2.79 (200 ms); Firefox 1.01 instead of 1.07 and 2.55 instead of 2.75. | Offered in 1129 and 1130. |
+| `0021` lint | A check of our own test tool. | No. |
 
 Upstream has taken our early capture (1087), no media for a page that is gone (1088), wide AV1 windows on NVIDIA (1062, tested on Direct3D in 1084), faster WebRTC opens (1063), large windows behind padding (1065), a display about to sleep (1067), kept capture size (957), shut clipboard (958), composited cursor (980), black first picture (981) and dead WebRTC path (988), gamepad blue screen (1013), picture before the panel (1025, 1038) smaller core (1041), slow start (1050), still screen (1056) and kept rate (1057, corrected on the way in: as we had it, a path that had become slower showed 20 pictures in 12 s instead of 328), and has the two stall fixes of 976 in a version of its own, so they are patches no more. The base holds the fixes of the 2.3.2 security release (GHSA-jw9g-cp92-g9m6).
 
