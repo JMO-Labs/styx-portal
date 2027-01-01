@@ -25,6 +25,8 @@ if [ -z "$src" ]; then
   git -C "$src" -c user.name=styx-build -c user.email=build@localhost am -q --3way "$here"/../docs/upstream/windows/*.patch
   (cd "$src" && sh scripts/ci/build-web.sh)
 fi
+# cargo goes by file times: sources older than the last build's would be taken for built.
+git -C "$src" ls-files -z crates | (cd "$src" && xargs -0 touch -c)
 [ -f "$src/dist/web/index.html" ] || { echo "no web client in $src/dist/web" >&2; exit 1; }
 
 docker build -q -t styx-windows-engine "$here/windows-engine" >/dev/null
