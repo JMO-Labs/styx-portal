@@ -14,7 +14,7 @@ and the offer is there a round trip sooner.
  3 files changed, 22 insertions(+), 14 deletions(-)
 
 diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
-index 4ca4e6adf..8fd97a983 100644
+index 51a64c721..cebdcba35 100644
 --- a/release-notes/2.4.0.md
 +++ b/release-notes/2.4.0.md
 @@ -190,6 +190,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies

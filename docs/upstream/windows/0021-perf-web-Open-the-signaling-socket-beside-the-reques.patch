@@ -137,7 +137,7 @@ index f1f2d9e35..473161813 100644
      suite("tools/signaling_reconnect_audit.ts", "unit", 120),
      suite("tools/worker_stripes_audit.ts", "unit", 120),
 diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
-index 21e72dd3a..5c797f471 100644
+index 1489ef7be..2037dcc13 100644
 --- a/release-notes/2.4.0.md
 +++ b/release-notes/2.4.0.md
 @@ -191,6 +191,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies

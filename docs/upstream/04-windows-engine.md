@@ -1,6 +1,6 @@
 # Windows engine patches
 
-`docs/upstream/windows/*.patch` go on selkies-project/selkies main at `5811a662` (pinned in `scripts/build_selkies_windows.sh`). Up to agent 0.1.87 this was 89 patches on an older Windows branch; upstream has since brought its own Windows engine, built on the pipeline Linux uses, and most of ours became part of it or unnecessary.
+`docs/upstream/windows/*.patch` go on selkies-project/selkies main at `ac3d326b` (pinned in `scripts/build_selkies_windows.sh`). Up to agent 0.1.87 this was 89 patches on an older Windows branch; upstream has since brought its own Windows engine, built on the pipeline Linux uses, and most of ours became part of it or unnecessary.
 
 | Patch | What it does | For upstream? |
 |---|---|---|
@@ -18,6 +18,7 @@
 | `0018`, `0019`, `0020` WebRTC opens | The picture comes over the path the page's encryption came in on, before ICE selects one, and the page asks for its session and its relay sooner. Through coturn on the test VM Chrome shows the picture after 0.66 s instead of 1.00 (60 ms there and back) and 1.92 s instead of 2.79 (200 ms); Firefox 1.01 instead of 1.07 and 2.55 instead of 2.75. | Offered in 1129 and 1130. |
 | `0021`, `0022` WebRTC opens | The page opens its signaling socket while it asks for the ICE servers, and asks for those while its client still loads; the server holds a socket that comes while it starts. In Chrome, medians: direct 552 to 499 ms at 60 ms round trip and 1477 to 1258 ms at 200 ms; through coturn 656 to 590 ms and 1927 to 1722 ms. | Yes, once 1130 is merged. |
 | `0023` lint | A check of our own test tool. | No. |
+| `0024` size after the answer | The screen takes the page's size once its answer starts the picture, and not before the offer. The agent lets the offer pass while the private display is switched on and holds the page's answer until it is, so nothing is sized, captured or typed before. Medians of first opens on the test VM at 60 ms round trip: 1.20 to 1.10 s; at 200 ms 1.79 to 1.73 s. | Yes. |
 
 Upstream has taken our early capture (1087), no media for a page that is gone (1088), wide AV1 windows on NVIDIA (1062, tested on Direct3D in 1084), faster WebRTC opens (1063), large windows behind padding (1065), a display about to sleep (1067), kept capture size (957), shut clipboard (958), composited cursor (980), black first picture (981) and dead WebRTC path (988), gamepad blue screen (1013), picture before the panel (1025, 1038) smaller core (1041), slow start (1050), still screen (1056) and kept rate (1057, corrected on the way in: as we had it, a path that had become slower showed 20 pictures in 12 s instead of 328), and has the two stall fixes of 976 in a version of its own, so they are patches no more. The base holds the fixes of the 2.3.2 security release (GHSA-jw9g-cp92-g9m6).
 

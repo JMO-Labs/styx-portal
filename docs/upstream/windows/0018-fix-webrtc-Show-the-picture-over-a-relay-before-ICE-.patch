@@ -504,7 +504,7 @@ index 527fe6115..257c7aac3 100644
          }
      }
 diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
-index d4e282ad0..4ca4e6adf 100644
+index bed7b8e93..51a64c721 100644
 --- a/release-notes/2.4.0.md
 +++ b/release-notes/2.4.0.md
 @@ -185,7 +185,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies

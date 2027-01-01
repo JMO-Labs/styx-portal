@@ -15,7 +15,7 @@ the last session ran over WebRTC, and the client takes its answer.
  4 files changed, 14 insertions(+), 1 deletion(-)
 
 diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
-index 5c797f471..34f1e48d2 100644
+index 2037dcc13..3e698e8bd 100644
 --- a/release-notes/2.4.0.md
 +++ b/release-notes/2.4.0.md
 @@ -191,6 +191,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies
