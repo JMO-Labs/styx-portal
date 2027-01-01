@@ -248,12 +248,16 @@ async fn session(
     };
     drop(handover); // counted: the old sockets' closes can no longer zero the count
     if first {
-        sh.notify_stream(true).await;
-        ready.cancel();
+        let (sh, ready) = (sh.clone(), ready.clone());
+        tokio::spawn(async move {
+            sh.notify_stream(true).await;
+            ready.cancel();
+        });
     }
-    // Its media goes past this gateway, so nothing passes before the screens are ready.
+    let check = || watch(&sh, &sid);
+    let closed = raw_pump(&sh, socket, up, check, Some(krx), Some(&ready)).await;
+    // A page that left early: the platform hears of the end only after the start.
     ready.cancelled().await;
-    let closed = raw_pump(&sh, socket, up, || watch(&sh, &sid), Some(krx)).await;
     let now = now_unix();
     let (zero, cancels) = {
         let mut rt = sh.rt.lock().unwrap();
@@ -308,14 +312,22 @@ fn watch(sh: &Shared, sid: &str) -> Result<Duration, (u16, &'static str)> {
     Ok(Duration::from_secs_f64(left.max(0.0) + 0.001))
 }
 
-/// Raw text/binary pump both ways with ping heartbeat; `check` drives timed cuts. Whether the
-/// stream was closed for good: by its page closing, or by a timed cut.
+/// Whether a page's message only asks for the engine's offer. Media and input go past this gateway
+/// once the engine has the page's answer, so all else waits for the platform's screens.
+fn asks_for_offer(m: &Message) -> bool {
+    matches!(m, Message::Text(t) if t.starts_with("HELLO ") || t.starts_with("SESSION "))
+}
+
+/// Raw text/binary pump both ways with ping heartbeat; `check` drives timed cuts, and until
+/// `ready` the page's side passes only what asks for an offer. Whether the stream was closed for
+/// good: by its page closing, or by a timed cut.
 async fn raw_pump(
     sh: &Shared,
     socket: WebSocket,
     up: Upstream,
     check: impl Fn() -> Result<Duration, (u16, &'static str)>,
     mut kick: Option<UnboundedReceiver<(u16, String)>>,
+    ready: Option<&CancellationToken>,
 ) -> bool {
     let hb = sh.cfg.timing.ws_heartbeat;
     let (csink, mut cstream) = socket.split();
@@ -332,6 +344,9 @@ async fn raw_pump(
                 break;
             }
             let Some(out) = to_up(&m) else { continue };
+            if let Some(ready) = ready.filter(|_| !asks_for_offer(&m)) {
+                ready.cancelled().await;
+            }
             if usink.send(out).await.is_err() {
                 break;
             }
@@ -438,7 +453,7 @@ async fn sub_signaling(
                 Ok(Duration::from_millis(200))
             }
         };
-        raw_pump(&sh, s, upstream, check, None).await;
+        raw_pump(&sh, s, upstream, check, None, None).await;
         if let Some(v) = sh.rt.lock().unwrap().subs.get_mut(&owner) {
             v.retain(|(k, _)| *k != sock);
         }

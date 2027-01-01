@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Fri, 1 Jan 2027 11:19:27 -0500
+Subject: [PATCH] perf(webrtc): Size the screen once the page answers and not
+ before its offer
+
+A page's hello names the size it will ask for, and the session start applied it before it made
+the offer, so the offer waited for the screen's resize. The size is now kept until the media of
+the primary starts, which the page's answer does, and a size the page asks for itself meanwhile
+takes its place.
+---
+ crates/selkies/src/webrtc/layout.rs  |  3 +++
+ crates/selkies/src/webrtc/service.rs | 10 ++++++--
+ crates/selkies/src/webrtc/tests.rs   | 35 ++++++++++++++++++++++++++++
+ 3 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/crates/selkies/src/webrtc/layout.rs b/crates/selkies/src/webrtc/layout.rs
+index ebfbdeabd..6da65256f 100644
+--- a/crates/selkies/src/webrtc/layout.rs
++++ b/crates/selkies/src/webrtc/layout.rs
+@@ -43,6 +43,9 @@ impl WebRtcService {
+             warn!(target: "webrtc", "remote resizing disabled, skipping resize to {res}");
+             return;
+         }
++        if display == "primary" {
++            self.st.lock().hello_size = None;
++        }
+         let has_secondaries = self.st.lock().displays.keys().any(|d| d != "primary");
+         if display != "primary" || has_secondaries {
+             let (w, h) = match self.server_locked_dims() {
+diff --git a/crates/selkies/src/webrtc/service.rs b/crates/selkies/src/webrtc/service.rs
+index bb9a4cef3..1a9ce767c 100644
+--- a/crates/selkies/src/webrtc/service.rs
++++ b/crates/selkies/src/webrtc/service.rs
+@@ -214,6 +214,10 @@ pub(crate) struct State {
+     pub display_dpis: HashMap<String, i32>,
+     pub last_idr: HashMap<String, f64>,
+     pub primary_dims: Option<(i32, i32)>,
++    /// The size the hello of the primary's controller named, until its media starts or the page
++    /// asks for one itself. Resizing a screen can take half a second, which the offer need not
++    /// wait for.
++    pub hello_size: Option<(u32, u32)>,
+     pub manual_dims: Option<(i32, i32)>,
+     pub last_resize_request: Option<(i32, i32)>,
+     pub last_resize_success: bool,
+@@ -390,6 +394,7 @@ impl WebRtcService {
+                 display_dpis: HashMap::new(),
+                 last_idr: HashMap::new(),
+                 primary_dims: None,
++                hello_size: None,
+                 manual_dims,
+                 last_resize_request: None,
+                 last_resize_success: true,
+@@ -970,8 +975,7 @@ impl WebRtcService {
+         {
+             // A page beside the owner sizes the display only once it owns it.
+             self.primary_sized.send_replace(false);
+-            self.apply_hello_size(info.as_ref().and_then(|i| i.page_size))
+-                .await;
++            self.st.lock().hello_size = info.as_ref().and_then(|i| i.page_size);
+         }
+         self.engine
+             .start_rtc_connection(PeerRequest {
+@@ -1358,6 +1362,8 @@ impl WebRtcService {
+             return;
+         };
+         self.cancel_primary_stop_grace();
++        let hello_size = self.st.lock().hello_size.take();
++        self.apply_hello_size(hello_size).await;
+         if self.deps.display.host_monitors() {
+             let _guard = self.display_lock.lock().await;
+             self.arrange_host().await;
+diff --git a/crates/selkies/src/webrtc/tests.rs b/crates/selkies/src/webrtc/tests.rs
+index 9d2689bbb..76f1ecae5 100644
+--- a/crates/selkies/src/webrtc/tests.rs
++++ b/crates/selkies/src/webrtc/tests.rs
+@@ -4317,6 +4317,41 @@ async fn the_host_is_arranged_before_its_first_resize() {
+     assert!(arranged(&rig), "{:?}", rig.steps());
+ }
+ 
++/// The offer goes out with the screen as it was; the size of the hello is applied as the media
++/// starts, and one the page asked for meanwhile stands in its place.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn a_hellos_size_waits_for_the_media_and_not_the_offer_for_it() {
++    for (asked, root) in [(None, "root 1280 720"), (Some("1400x800"), "root 1400 800")] {
++        let rig = monitors_rig().await;
++        let registry = rig.service.peer_registry().expect("running");
++        let (peer_socket, _outbox) = socket();
++        let (tx, rx) = tokio::sync::mpsc::channel(16);
++        tokio::spawn(async move { registry.serve(peer_socket, rx, "test", None, None).await });
++        let hello = json!({"client_type": "controller", "client_slot": 1, "display_id": "primary",
++            "page_size": [1280, 720]});
++        for line in [format!("HELLO client {hello}"), "SESSION server".into()] {
++            tx.send(Inbound::Text(line)).await.unwrap();
++        }
++        for _ in 0..400 {
++            if rig.service.engine.has_peers() {
++                break;
++            }
++            tokio::time::sleep(Duration::from_millis(5)).await;
++        }
++        assert!(rig.service.engine.has_peers(), "the offer is made");
++        let sized = || rig.steps().iter().any(|s| s.starts_with("root"));
++        assert!(!sized() && !arranged(&rig), "{:?}", rig.steps());
++        if let Some(res) = asked {
++            rig.service.on_resize_handler(res, "primary").await;
++        }
++        rig.service.start_primary_media().await;
++        let roots: Vec<String> = rig.steps();
++        let roots: Vec<&String> = roots.iter().filter(|s| s.starts_with("root")).collect();
++        assert_eq!(roots, [root]);
++        rig.service.shutdown().await;
++    }
++}
++
+ /// A page whose token goes after its hello, before its session starts or while it does, when no
+ /// reconciliation finds a peer of it, is given no stream.
+ #[tokio::test]

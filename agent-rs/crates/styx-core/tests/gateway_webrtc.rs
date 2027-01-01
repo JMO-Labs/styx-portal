@@ -232,3 +232,33 @@ async fn signaling_takeover_and_viewer_exempt() {
     send_echo(&mut b, "undisturbed").await;
     assert_eq!(g.platform.stream_events(), vec![true]);
 }
+
+/// While the platform's screens switch, a page gets the engine's offer and nothing it sends after
+/// that passes, its answer before all: media and input start with it.
+#[tokio::test]
+async fn an_offer_passes_before_the_screens_are_ready_and_an_answer_does_not() {
+    let (_e, g) = gw_with(|_| {}).await;
+    g.platform.start_takes(600);
+    let began = std::time::Instant::now();
+    let mut a = sig(&g, "S1").await;
+    for m in ["HELLO client {}", "SESSION server"] {
+        send(&mut a, m).await;
+        assert_eq!(recv_text(&mut a).await, m);
+    }
+    assert!(began.elapsed() < MS(500), "{:?}", began.elapsed());
+    for m in [r#"{"sdp":{"type":"answer"}}"#, r#"{"ice":{}}"#] {
+        send(&mut a, m).await;
+        assert_eq!(recv_text(&mut a).await, m, "in the order sent");
+        assert!(began.elapsed() >= MS(600), "{:?}", began.elapsed());
+    }
+}
+
+/// The platform hears that a stream began before it hears that it ended.
+#[tokio::test]
+async fn a_page_that_leaves_while_the_screens_switch_ends_after_the_start() {
+    let (_e, g) = gw_with(|_| {}).await;
+    g.platform.start_takes(300);
+    drop(sig(&g, "S1").await);
+    wait_for("both events", || g.platform.stream_events().len() == 2).await;
+    assert_eq!(g.platform.stream_events(), [true, false]);
+}

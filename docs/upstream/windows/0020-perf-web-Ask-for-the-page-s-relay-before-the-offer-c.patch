@@ -18,7 +18,7 @@ the first picture with the commit before, before > after:
  2 files changed, 10 insertions(+), 9 deletions(-)
 
 diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
-index 8fd97a983..21e72dd3a 100644
+index cebdcba35..1489ef7be 100644
 --- a/release-notes/2.4.0.md
 +++ b/release-notes/2.4.0.md
 @@ -190,7 +190,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies
