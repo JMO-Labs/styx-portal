@@ -1,0 +1,444 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sgtslaughta <sgtslaughta@dev.local>
+Date: Fri, 1 Jan 2027 07:00:30 -0500
+Subject: [PATCH] perf(web): Open the signaling socket beside the request for
+ ICE servers
+
+The page asked `/api/turn` first and opened its signaling socket on the
+answer, one round trip spent alone. Both now leave together: the peer
+connection is made without servers, takes them as they come, and the offer
+waits for that. An engine without `setConfiguration` keeps the old order.
+
+`/api/turn` was also what held a page back while the service starts, so the
+signaling route waits for the start as it does, where it refused the socket
+with a 503 and the page backed off.
+---
+ crates/selkies/src/webrtc/routes.rs     |  41 +++++++--
+ crates/selkies/src/webrtc/tests.rs      |  17 ++++
+ crates/xtask/src/suites/table.rs        |   1 +
+ release-notes/2.4.0.md                  |   1 +
+ tests/tools/webrtc_late_config_audit.ts | 117 ++++++++++++++++++++++++
+ web/selkies-web-core/lib/webrtc.ts      |  35 ++++---
+ web/selkies-web-core/selkies-wr-core.ts |  69 +++++++-------
+ 7 files changed, 226 insertions(+), 55 deletions(-)
+ create mode 100644 tests/tools/webrtc_late_config_audit.ts
+
+diff --git a/crates/selkies/src/webrtc/routes.rs b/crates/selkies/src/webrtc/routes.rs
+index caba10fea..1bdbf6668 100644
+--- a/crates/selkies/src/webrtc/routes.rs
++++ b/crates/selkies/src/webrtc/routes.rs
+@@ -36,6 +36,13 @@ use crate::ws::upgrade::{UpgradeRejection, WebSocket, WebSocketUpgrade};
+ /// How long a page's socket has to take what was queued for it once its service ended.
+ const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+ 
++/// How long a page's socket waits for a service that is starting, as its `/api/turn` beside it does.
++const START_WAIT: Duration = if cfg!(test) {
++    Duration::from_millis(400)
++} else {
++    Duration::from_secs(15)
++};
++
+ /// The routes this transport mounts: `/api/ws` and `/api/webrtc/signaling`. `/api/turn` is served by
+ /// `crate::http`, which reads the service as its `TurnSource`.
+ pub fn routes() -> Routes<Arc<WebRtcService>> {
+@@ -45,6 +52,23 @@ pub fn routes() -> Routes<Arc<WebRtcService>> {
+         .get("/api/webrtc/signaling/", Access::Socket, signaling_handler)
+ }
+ 
++/// The registry of a service that is up, its RTC configuration known. While it starts this waits,
++/// up to [`START_WAIT`], and gives the registry as it is then, as long as the transport is this one.
++async fn started_registry(service: &WebRtcService) -> Option<Arc<PeerRegistry>> {
++    let until = tokio::time::Instant::now() + START_WAIT;
++    loop {
++        let registry = service.peer_registry();
++        let up = registry.as_ref().is_some_and(|r| r.rtc_config().is_some());
++        if up
++            || tokio::time::Instant::now() >= until
++            || service.current_mode().as_deref() != Some("webrtc")
++        {
++            return registry;
++        }
++        tokio::time::sleep(Duration::from_millis(50)).await;
++    }
++}
++
+ /// `GET /api/ws`: refuse while this transport is inactive, answer the probe, and upgrade once
+ /// the encoder menu holds the host's answer ([`crate::settings::encoder_probe`]).
+ pub async fn signaling_handler(
+@@ -55,7 +79,17 @@ pub async fn signaling_handler(
+     if service.current_mode().as_deref() != Some("webrtc") {
+         return (StatusCode::CONFLICT, "WebRTC mode is inactive").into_response();
+     }
+-    let Some(registry) = service.peer_registry() else {
++    let wants_upgrade = parts
++        .headers
++        .get(header::UPGRADE)
++        .and_then(|v| v.to_str().ok())
++        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
++    let registry = if wants_upgrade {
++        started_registry(&service).await
++    } else {
++        service.peer_registry()
++    };
++    let Some(registry) = registry else {
+         return (
+             StatusCode::SERVICE_UNAVAILABLE,
+             [(header::RETRY_AFTER, "1")],
+@@ -63,11 +97,6 @@ pub async fn signaling_handler(
+         )
+             .into_response();
+     };
+-    let wants_upgrade = parts
+-        .headers
+-        .get(header::UPGRADE)
+-        .and_then(|v| v.to_str().ok())
+-        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+     if !wants_upgrade {
+         return StatusCode::NO_CONTENT.into_response();
+     }
+diff --git a/crates/selkies/src/webrtc/tests.rs b/crates/selkies/src/webrtc/tests.rs
+index a12d79eac..9d2689bbb 100644
+--- a/crates/selkies/src/webrtc/tests.rs
++++ b/crates/selkies/src/webrtc/tests.rs
+@@ -2221,6 +2221,23 @@ mod probe {
+             StatusCode::SERVICE_UNAVAILABLE,
+             "503 while the service starts"
+         );
++        // A socket is held for the start instead. The request carries no connection to upgrade,
++        // so a served one is refused as 426 here.
++        let socket = tokio::spawn({
++            let request = Request::get("/api/ws")
++                .header("connection", "upgrade")
++                .header("upgrade", "websocket")
++                .header("sec-websocket-version", "13")
++                .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
++                .body(Body::empty())
++                .unwrap();
++            let router = router();
++            async move { router.oneshot(request).await.unwrap().status() }
++        });
++        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
++        assert!(!socket.is_finished(), "held while the service starts");
++        service.set_rtc_config(Some("{}".into()), Vec::new());
++        assert_eq!(socket.await.unwrap(), StatusCode::UPGRADE_REQUIRED);
+         service.begin().await.unwrap();
+         assert_eq!(status(router(), "/api/ws").await, StatusCode::NO_CONTENT);
+         assert_eq!(
+diff --git a/crates/xtask/src/suites/table.rs b/crates/xtask/src/suites/table.rs
+index f1f2d9e35..473161813 100644
+--- a/crates/xtask/src/suites/table.rs
++++ b/crates/xtask/src/suites/table.rs
+@@ -86,6 +86,7 @@ pub static SUITES: &[Suite] = &[
+     suite("tools/page_ping_audit.ts", "unit", 120),
+     suite("tools/output_device_audit.ts", "unit", 120),
+     suite("tools/webrtc_uplink_audit.ts", "unit", 120),
++    suite("tools/webrtc_late_config_audit.ts", "unit", 120),
+     suite("tools/input_hold_audit.ts", "unit", 120),
+     suite("tools/signaling_reconnect_audit.ts", "unit", 120),
+     suite("tools/worker_stripes_audit.ts", "unit", 120),
+diff --git a/release-notes/2.4.0.md b/release-notes/2.4.0.md
+index 21e72dd3a..5c797f471 100644
+--- a/release-notes/2.4.0.md
++++ b/release-notes/2.4.0.md
+@@ -191,6 +191,7 @@ SELKIES_BASIC_AUTH_PASSWORD_FILE=~/.config/selkies/password selkies
+ - A STUN server is asked over IPv6 as well, so a host whose public IPv6 address changes is found without `webrtc_public_ip`. ([#1015](https://github.com/selkies-project/selkies/issues/1015))
+ - With `webrtc_public_ip` set, media leaves by the interface the browser reached, on a host with a VPN too.
+ - The page asks for its session a round trip sooner, and for its relay before the offer comes. Through a relay with 60 ms there and back Chrome shows the picture 0.2 s earlier, with 200 ms 0.6 s. Firefox gains the round trip alone.
++- The page opens its signaling socket while it still asks for the ICE servers, another round trip sooner. On a direct path of 60 ms there and back Chrome shows the picture 0.05 s earlier, on one of 200 ms 0.2 s.
+ - The microphone and the webcam are sent again after a session was replaced, where they were shown as on and sent nothing.
+ - A TURN relay with short-lived nonces is refreshed and kept.
+ - A page beside the owner that pauses and resumes its video over and over no longer costs the others a key frame each time.
+diff --git a/tests/tools/webrtc_late_config_audit.ts b/tests/tools/webrtc_late_config_audit.ts
+new file mode 100644
+index 000000000..b83abb6b7
+--- /dev/null
++++ b/tests/tools/webrtc_late_config_audit.ts
+@@ -0,0 +1,117 @@
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
++ */
++
++/**
++ * A WebRTC page whose ICE servers are still on their way.
++ *
++ * `WebRTCClient` (lib/webrtc.ts) runs over a stand-in peer connection and is
++ * given the promise of its configuration, so it is pinned that the signaling
++ * client connects at once; that an offer and a candidate that come first wait
++ * for the servers, in their order; that a configuration that never comes
++ * leaves the offer answered without them; that one which arrives for a closed
++ * connection leaves it alone; and that a relay-only page is so throughout.
++ *
++ * Prints one PASS/FAIL line per check and exits non-zero if any failed.
++ * @module
++ */
++import type { PeerConfig } from '../../web/selkies-web-core/lib/webrtc.ts';
++import type { WebRTCSignaling } from '../../web/selkies-web-core/lib/signaling.ts';
++import { standIn } from './stand_in.ts';
++
++let failed = 0;
++
++/** Prints one check's line and counts a failure. */
++function check(label: string, did: string[], expected: string[]): void {
++  const ok = did.join() === expected.join();
++  if (!ok) failed++;
++  said(`${ok ? 'PASS' : 'FAIL'}  [webrtc-late-config] ${label}  ${JSON.stringify(did)}`);
++}
++
++/** What the page did, in order. */
++let did: string[] = [];
++const servers = (config: RTCConfiguration): string => `${config.iceServers?.length ?? 0} ${config.iceTransportPolicy ?? 'all'}`;
++
++/** A peer connection that notes what is asked of it. */
++class FakePeer {
++  signalingState = 'stable';
++  localDescription = { type: 'answer', sdp: '' };
++  constructor(config: RTCConfiguration) { did.push(`made ${servers(config)}`); }
++  setConfiguration(config: RTCConfiguration): void { did.push(`configured ${servers(config)}`); }
++  addIceCandidate(): Promise<void> { did.push('candidate'); return Promise.resolve(); }
++  setRemoteDescription(): Promise<void> { did.push('offer'); return Promise.resolve(); }
++  createAnswer(): Promise<object> { return Promise.resolve({ type: 'answer', sdp: '' }); }
++  setLocalDescription(): Promise<void> { return Promise.resolve(); }
++  getTransceivers(): object[] { return []; }
++  getReceivers(): object[] { return []; }
++  close(): void { this.signalingState = 'closed'; }
++}
++
++const store = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
++const page = globalThis;
++Object.assign(page, { window: page, addEventListener: () => {}, localStorage: store, sessionStorage: store, RTCPeerConnection: FakePeer });
++const said = console.log;
++console.log = console.warn = () => {};
++const { WebRTCClient } = await import('../../web/selkies-web-core/lib/webrtc.ts');
++
++const settle = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 5); });
++const CONFIG: PeerConfig = { iceServers: [{ urls: 'stun:a.test' }, { urls: 'turn:a.test' }] };
++
++/** A client connected with the promise of a configuration, and what settles that promise. */
++function connecting(forceTurn = false) {
++  did = [];
++  const signaling = standIn<WebRTCSignaling>({ connect: () => { did.push('signaling'); }, leave: () => {}, sendSDP: () => { did.push('answer'); } });
++  const client = new WebRTCClient(signaling, standIn<HTMLVideoElement>({}), 1);
++  const config = Promise.withResolvers<PeerConfig>();
++  client.forceTurn = forceTurn;
++  client.rtcPeerConfig = config.promise;
++  client.connect();
++  const signal = (): void => {
++    client._onSDP(standIn<RTCSessionDescription>({ type: 'offer', sdp: '' }));
++    client._onSignalingICE(standIn<RTCIceCandidate>({ candidate: 'relay' }));
++  };
++  return { client, config, signal };
++}
++
++{
++  const { config, signal } = connecting();
++  signal();
++  await settle();
++  check('signaling connects before the servers are known, and the offer waits for them', did, ['made 0 all', 'signaling']);
++  config.resolve(CONFIG);
++  await settle();
++  check('the offer and its candidate follow the servers', did, ['made 0 all', 'signaling', 'configured 2 all', 'offer', 'candidate', 'answer']);
++}
++{
++  const { client, config } = connecting();
++  config.resolve(CONFIG);
++  await settle();
++  did = [];
++  client.reset();
++  check('a later connection is made with the servers', did, ['made 2 all', 'signaling']);
++}
++{
++  const { config, signal } = connecting();
++  signal();
++  config.reject(new Error('refused'));
++  await settle();
++  check('an offer is answered without servers that never come', did, ['made 0 all', 'signaling', 'offer', 'candidate', 'answer']);
++}
++{
++  const { client, config } = connecting();
++  client.close();
++  config.resolve(CONFIG);
++  await settle();
++  check('a closed connection is left alone', did, ['made 0 all', 'signaling']);
++}
++{
++  const { config } = connecting(true);
++  config.resolve(CONFIG);
++  await settle();
++  check('a relay-only page is so from the start', did, ['made 0 relay', 'signaling', 'configured 2 relay']);
++}
++
++said(`[webrtc-late-config] ${failed ? 'FAILED' : 'OK'}`);
++process.exit(failed ? 1 : 0);
+diff --git a/web/selkies-web-core/lib/webrtc.ts b/web/selkies-web-core/lib/webrtc.ts
+index 779c83425..25624b065 100644
+--- a/web/selkies-web-core/lib/webrtc.ts
++++ b/web/selkies-web-core/lib/webrtc.ts
+@@ -430,7 +430,9 @@ export class WebRTCClient {
+     forceTurn!: boolean;
+     /** Whether `close` ended it, after which nothing connects it again. */
+     _closed = false;
+-    rtcPeerConfig!: PeerConfig;
++    rtcPeerConfig!: PeerConfig | Promise<PeerConfig>;
++    /** Settled once the peer connection has its configuration, before which no offer and no candidate is taken. */
++    _configured: Promise<void> = Promise.resolve();
+     peerConnection!: RTCPeerConnection | null;
+     _micTransceiver!: RTCRtpTransceiver | null | undefined;
+     _micStream!: MediaStream | null | undefined;
+@@ -499,7 +501,7 @@ export class WebRTCClient {
+ 		/** Accept only relay ICE candidates and force `iceTransportPolicy` to `relay`. */
+ 		this.forceTurn = false;
+ 
+-		/** Configuration handed to `RTCPeerConnection`. */
++		/** Configuration handed to `RTCPeerConnection`, or the promise of it. */
+ 		this.rtcPeerConfig = {
+ 			"lifetimeDuration": "86400s",
+ 			"iceServers": [
+@@ -665,7 +667,8 @@ export class WebRTCClient {
+ 			this._setDebug("Rejecting non-relay ICE candidate: " + JSON.stringify(icecandidate));
+ 			return;
+ 		}
+-		this.peerConnection!.addIceCandidate(icecandidate).catch(this._setError);
++		const pc = this.peerConnection!;
++		void this._configured.then((): Promise<void> => pc.addIceCandidate(icecandidate)).catch(this._setError);
+ 	}
+ 
+ 	/**
+@@ -696,7 +699,8 @@ export class WebRTCClient {
+ 				return;
+ 		}
+ 		console.log("Received remote SDP", sdp);
+-		this.peerConnection!.setRemoteDescription(sdp).then((): void => {
++		const pc = this.peerConnection!;
++		this._configured.then((): Promise<void> => pc.setRemoteDescription(sdp)).then((): void => {
+ 			this._setDebug("received SDP offer, creating answer");
+ 			this._prepareUplinkTransceivers(sdp.sdp);
+ 			this.peerConnection!.createAnswer()
+@@ -1698,19 +1702,28 @@ export class WebRTCClient {
+ 
+ 	/**
+ 	 * Creates the peer connection (relay-only when `forceTurn` is set) and
+-	 * connects the signaling client, which starts the offer/answer exchange.
++	 * connects the signaling client, which starts the offer/answer exchange,
++	 * without waiting for a configuration still on its way.
+ 	 * The browser asks the STUN and TURN servers for its addresses meanwhile,
+ 	 * rather than once the offer is there, which a relay takes two round trips
+ 	 * to answer.
+ 	 */
+ 	connect(): void {
+ 		if (this._closed) return;
+-		const config: RTCConfiguration = { ...this.rtcPeerConfig, iceCandidatePoolSize: 1 };
+-		if (this.forceTurn) {
+-			this._setStatus("forcing use of TURN server");
+-			config.iceTransportPolicy = "relay";
+-		}
+-		this.peerConnection = new RTCPeerConnection(config);
++		if (this.forceTurn) this._setStatus("forcing use of TURN server");
++		const policy: RTCConfiguration = this.forceTurn ? { iceTransportPolicy: "relay" } : {};
++		const pending = this.rtcPeerConfig;
++		const pc = new RTCPeerConnection(pending instanceof Promise ? policy : { ...pending, iceCandidatePoolSize: 1, ...policy });
++		this.peerConnection = pc;
++		this._configured = pending instanceof Promise ? pending.then((config: PeerConfig): void => {
++			this.rtcPeerConfig = config;
++			if (pc.signalingState === "closed") return;
++			// What a connection takes once it exists; any other member is refused along with the servers.
++			const { iceServers, iceTransportPolicy } = config;
++			pc.setConfiguration({ iceServers, iceTransportPolicy, iceCandidatePoolSize: 1, ...policy });
++		}).catch((e: unknown): void => {
++			this._setError("No ICE servers: " + e);
++		}) : Promise.resolve();
+ 		this.peerConnection.ontrack = this._ontrack.bind(this);
+ 		this.peerConnection.onicecandidate = this._onPeerICE.bind(this);
+ 		this.peerConnection.ondatachannel = this._onPeerdDataChannel.bind(this);
+diff --git a/web/selkies-web-core/selkies-wr-core.ts b/web/selkies-web-core/selkies-wr-core.ts
+index 086fd988d..6d2361722 100644
+--- a/web/selkies-web-core/selkies-wr-core.ts
++++ b/web/selkies-web-core/selkies-wr-core.ts
+@@ -4518,55 +4518,48 @@ perms = parsed;
+ 				clipboardStatus = 'enabled';
+ 			}
+ 
+-			/**
+-			 * Applies an RTC configuration and opens the connection. Shared by
+-			 * the fetched and the fallback configuration, so a failed TURN fetch
+-			 * still connects: the data channel delivers the server settings, and
+-			 * without it the dashboard never renders its controls or the
+-			 * transport toggle.
+-			 */
+-			const applyRtcConfigAndConnect = (config: PeerConfig): void => {
+-				webrtc!.forceTurn = turnSwitch;
++			webrtc!.forceTurn = turnSwitch;
+ 
+-				windowResolution = input!.getWindowResolution();
+-				signaling.currRes = windowResolution;
++			windowResolution = input!.getWindowResolution();
++			signaling.currRes = windowResolution;
+ 
+-				if (scaleLocal === false) {
+-						// Already CSS pixels; dividing by devicePixelRatio again would leave the
+-						// element too small until the first restyle.
+-						webrtc!.element.style.width = windowResolution[0]+'px';
+-						webrtc!.element.style.height = windowResolution[1]+'px';
+-				}
++			if (scaleLocal === false) {
++				// Already CSS pixels; dividing by devicePixelRatio again would leave the
++				// element too small until the first restyle.
++				webrtc!.element.style.width = windowResolution[0]+'px';
++				webrtc!.element.style.height = windowResolution[1]+'px';
++			}
+ 
+-				if (config.iceServers && config.iceServers.length > 1) {
++			// A failed fetch still connects: the data channel delivers the server settings, and
++			// without it the dashboard never renders its controls or the transport toggle.
++			const rtcConfig = fetch(getRoutePrefix() + "/api/turn", { headers: sessionAuthHeaders() })
++				.then(async (response: Response): Promise<PeerConfig> => {
++					if (!response.ok) throw new Error(`Status: ${response.status}`);
++					const config: unknown = await response.json();
++					if (!isPeerConfig(config)) throw new Error('the TURN service answered with no peer configuration');
++					if (config.iceServers && config.iceServers.length > 1) {
+ 						pushCapped(debugEntries, applyTimestamp("using TURN servers: " + [config.iceServers[1].urls].flat().join(", ")));
+-				} else {
++					} else {
+ 						pushCapped(debugEntries, applyTimestamp("no TURN servers found."));
+-				}
+-				webrtc!.rtcPeerConfig = config;
+-				webrtc!.connect();
+-			};
+-
+-			fetch(getRoutePrefix() + "/api/turn", { headers: sessionAuthHeaders() })
+-				.then(function (response: Response): Promise<PeerConfig> {
+-					if (!response.ok) {
+-						throw new Error(`Status: ${response.status}`);
+ 					}
+-					return response.json().then((config: unknown): PeerConfig => {
+-	if (!isPeerConfig(config)) throw new Error('the TURN service answered with no peer configuration');
+-	return config;
+-});
+-				})
+-				.then((config: PeerConfig): void => {
+-					applyRtcConfigAndConnect(config);
++					return config;
+ 				})
+-				.catch((error: unknown): void => {
++				.catch((error: unknown): PeerConfig => {
+ 					// A 404 is expected with no TURN server configured; host and STUN candidates
+ 					// still serve LANs.
+ 					pushCapped(debugEntries, applyTimestamp(`TURN config unavailable (${error}); connecting without TURN.`));
+ 					console.warn(`Failed to fetch TURN server details (${error}); continuing without TURN.`);
+-					applyRtcConfigAndConnect({ iceServers: [] });
+-				})
++					return { iceServers: [] };
++				});
++			const client = webrtc!;
++			const connect = (config: PeerConfig | Promise<PeerConfig>): void => {
++				client.rtcPeerConfig = config;
++				client.connect();
++			};
++			// The signaling socket opens beside the fetch; an engine that configures a connection
++			// only as it makes it waits for the answer first.
++			if ('setConfiguration' in RTCPeerConnection.prototype) connect(rtcConfig);
++			else void rtcConfig.then(connect);
+ 		},
+ 		/** Tears the session down: listeners, timers, the worker, and every session-scoped value back to its default. */
+ 		cleanup(): void {
