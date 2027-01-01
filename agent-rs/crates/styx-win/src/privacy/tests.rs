@@ -95,6 +95,18 @@ fn a_page_that_never_streams_ends_what_it_started() {
 }
 
 #[test]
+fn a_page_slow_to_load_renews_what_its_request_started() {
+    let (dir, p, log) = fixture(true);
+    std::fs::create_dir(dir.path().join(MARKER)).unwrap();
+    let asked = p.open_early().unwrap();
+    let loaded = p.open_early().expect("waits for the stream");
+    p.end_if_still_gone(asked);
+    assert!(log.lock().unwrap().is_empty());
+    p.end_if_still_gone(loaded);
+    assert_eq!(*log.lock().unwrap(), ["lock"]);
+}
+
+#[test]
 fn a_stream_that_follows_its_page_is_never_cut() {
     let (dir, p, log) = fixture(true);
     std::fs::create_dir(dir.path().join(MARKER)).unwrap();

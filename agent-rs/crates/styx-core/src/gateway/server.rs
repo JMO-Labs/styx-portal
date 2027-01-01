@@ -300,7 +300,10 @@ async fn handle(sh: Arc<Shared>, req: axum::extract::Request) -> Response {
         "/styx/thumb" if post => misc::thumb(&sh, req).await,
         "/styx/opened" if post => misc::opened(req).await,
         "/styx/viewport" if post => misc::viewport(&sh, req).await,
-        "/" if get => index_page(&sh, req.headers()).await,
+        "/" if get => {
+            misc::page_asked(&sh, req.headers(), req.uri().query().unwrap_or_default());
+            index_page(&sh, req.headers()).await
+        }
         "/styx-favicon" if get => misc::favicon(&sh),
         p if (get || req.method() == Method::HEAD)
             && (p == "/files" || p.starts_with("/files/")) =>

@@ -77,7 +77,7 @@ struct State {
     /// Bumped by every viewer arrival and departure: a departure's grace timer ends the session
     /// only if nothing happened since ([`Privacy::left`], [`Privacy::end_if_still_gone`]).
     seen: u64,
-    /// The last viewer left and its grace timer has not ended the session yet.
+    /// No viewer yet, or the last one left, and no ticket has ended the session yet.
     waiting: bool,
     /// Parsec opened at least once: a later miss is an adapter re-enumerating, worth a wait.
     parsec_seen: bool,
@@ -296,6 +296,7 @@ impl Privacy {
         st.seen += 1;
         tracing::info!("a page is opening; starting ahead of its stream");
         self.begin(&mut st);
+        st.waiting = true; // for its viewer: what the page sends next renews the ticket
         Some(st.seen)
     }
 

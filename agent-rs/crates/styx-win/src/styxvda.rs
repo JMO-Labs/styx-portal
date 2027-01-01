@@ -162,13 +162,21 @@ impl StyxVda {
         refresh_mhz: u32,
         name: &str,
     ) -> Result<Display, String> {
-        let guid = GUID::new().map_err(|e| e.to_string())?;
         let mut out = [0u8; ADD_OUT_LEN];
-        self.dev.call(
-            IOCTL_ADD,
-            &add_params(width, height, refresh_mhz, &guid, name),
-            &mut out,
-        )?;
+        let mut add = |guid: GUID| {
+            self.dev
+                .call(
+                    IOCTL_ADD,
+                    &add_params(width, height, refresh_mhz, &guid, name),
+                    &mut out,
+                )
+                .map(|_| guid)
+        };
+        // The driver refuses an identity that is in use: by another display of this size, or by
+        // the agent before this one, whose displays are on their way out.
+        let guid = add(identity(width, height, 0))
+            .or_else(|_| add(identity(width, height, 1)))
+            .or_else(|_| add(GUID::new().map_err(|e| e.to_string())?))?;
         Ok(Display {
             guid,
             width,
@@ -217,9 +225,32 @@ impl Drop for StyxVda {
     }
 }
 
+/// The identity of the `nth` display of a size, the same in every session. Windows keeps a layout
+/// for each monitor it ever saw, for good, so a new identity per display left one behind with
+/// every stream; it also shows a monitor it knows sooner. The EDID serial is the first 32 bits.
+fn identity(width: u32, height: u32, nth: u32) -> GUID {
+    let serial = (nth << 30) | ((width & 0x7fff) << 15) | (height & 0x7fff);
+    GUID::from_u128((u128::from(serial) << 96) | 0x5379_4f0e_9c51_7d2e_88a4_1b00)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_has_the_same_identities_every_time_and_no_other_size_has_them() {
+        let all = [
+            identity(1920, 1080, 0),
+            identity(1920, 1080, 1),
+            identity(1080, 1920, 0),
+            identity(8192, 8192, 1),
+            identity(1, 1, 0),
+        ];
+        assert_eq!(all[0], identity(1920, 1080, 0));
+        let serials: std::collections::HashSet<u32> = all.iter().map(|g| g.data1).collect();
+        assert_eq!(serials.len(), all.len());
+        assert!(!serials.contains(&0));
+    }
 
     #[test]
     fn ioctl_codes_match_the_driver_header() {
