@@ -3,7 +3,7 @@ use super::config::Transport;
 use super::server::{Shared, empty, origin_ok, text};
 use crate::engine_spec::read_stream_mode;
 use axum::body::Body;
-use axum::http::header;
+use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -164,6 +164,7 @@ pub async fn opened(req: axum::extract::Request) -> Response {
 /// `{display: "display2", closed: true}` as it closes. `opening: true` is a page that has just
 /// loaded and streams next.
 pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
+    let before = loaded_size(req.headers());
     let d = match json_body(req).await {
         Ok(d) => d,
         Err(r) => return r,
@@ -209,8 +210,75 @@ pub async fn viewport(sh: &Shared, req: axum::extract::Request) -> Response {
         }
         replaced
     };
-    match tokio::task::spawn_blocking(asked).await {
+    let mut r = match tokio::task::spawn_blocking(asked).await {
         Ok(true) => axum::Json(serde_json::json!({ "replaced": true })).into_response(),
         _ => empty(204),
+    };
+    if opening && !second {
+        let again = if before.is_some_and(|b| b.0 == (w, h)) {
+            AGAIN
+        } else {
+            ""
+        };
+        let c = format!(
+            "{SIZE_COOKIE}={w}x{h}{again}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax"
+        );
+        if let Ok(c) = c.parse() {
+            r.headers_mut().insert(header::SET_COOKIE, c);
+        }
     }
+    r
+}
+
+/// The size a browser's page had as it last loaded, and not one it took later: a game leaves at
+/// full screen and the next page opens in a window.
+const SIZE_COOKIE: &str = "styx-size";
+/// Follows the size where the load before had the same one.
+const AGAIN: &str = "+";
+
+/// A browser asked for the page: where its last two loads had one size, what the stream start
+/// needs begins now at that size, a round trip and the page's load sooner than the page itself
+/// can ask. A wrong size costs a resize of 0.5 s and a right one saves 0.08 s, hence two.
+///
+/// The start locks the machine's own screen, so a browser has to say that someone here opened the
+/// page: an address on another site's page, an image for one, starts nothing, and neither does a
+/// page that only watches or is loaded ahead of a click that may never come.
+pub fn page_asked(sh: &Shared, asked: &HeaderMap, query: &str) {
+    let is = |name: &str, any: &[&str]| {
+        let v = asked.get(name).and_then(|v| v.to_str().ok());
+        v.is_some_and(|v| any.contains(&v))
+    };
+    let opened = is("sec-fetch-mode", &["navigate"])
+        && is("sec-fetch-dest", &["document", "iframe"])
+        && is("sec-fetch-site", &["same-origin", "none"])
+        && !asked.contains_key("sec-purpose")
+        && !asked.contains_key("purpose");
+    if !opened || query.split('&').any(|q| q == "role=viewer") || !sh.idle() {
+        return;
+    }
+    let Some((size, true)) = loaded_size(asked) else {
+        return;
+    };
+    let size = if webrtc(sh) { webrtc_size(size) } else { size };
+    let platform = sh.platform.clone();
+    tokio::task::spawn_blocking(move || {
+        platform.viewport(size);
+        platform.stream_opening();
+    });
+}
+
+/// The size in the browser's cookie, and whether two loads in a row had it.
+fn loaded_size(asked: &HeaderMap) -> Option<((u32, u32), bool)> {
+    let side = |s: &str| s.parse().ok().filter(|v| (1..=20000).contains(v));
+    asked
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix(SIZE_COOKIE)?.strip_prefix('='))
+        .and_then(|v| v.split_once('x'))
+        .and_then(|(w, h)| {
+            let size = h.strip_suffix(AGAIN);
+            Some(((side(w)?, side(size.unwrap_or(h))?), size.is_some()))
+        })
 }

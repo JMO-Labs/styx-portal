@@ -342,6 +342,63 @@ async fn an_opening_page_gets_the_size_its_transport_will_ask_for() {
 }
 
 #[tokio::test]
+async fn asking_for_the_page_starts_the_screen_at_a_size_two_loads_had() {
+    let e = fake_engine().await;
+    let g = start_gw(e.addr.port(), None, |_| {}).await;
+    let get = |path: &str, headers: &[(&str, &str)]| {
+        let r = client().get(g.url(path)).basic_auth(USER, Some(PASS));
+        headers.iter().fold(r, |r, (k, v)| r.header(*k, *v)).send()
+    };
+    // What the gateway has a browser with `cookie` keep after it reports `body`.
+    let post = async |cookie: &str, body: Value| {
+        let r = client().post(g.url("/styx/viewport"));
+        let r = r.basic_auth(USER, Some(PASS)).header("cookie", cookie);
+        let r = r.json(&body).send().await.unwrap();
+        let set = r.headers().get("set-cookie")?.to_str().unwrap();
+        Some(set.split(';').next().unwrap().to_string())
+    };
+    let load = json!({"w":1500,"h":900,"opening":true});
+    let once = post("", load.clone()).await.unwrap();
+    let twice = post(&once, load.clone()).await.unwrap();
+    assert_eq!(post(&twice, load).await.as_ref(), Some(&twice));
+    let other = json!({"w":1400,"h":900,"opening":true});
+    assert_eq!(post(&twice, other).await.unwrap(), "styx-size=1400x900");
+    // A size taken later, full screen for one, is not what the next load has.
+    assert_eq!(post(&twice, json!({"w":2560,"h":1440})).await, None);
+
+    let before = g.platform.viewports().len();
+    // `how` is what a browser says of the request: its mode, destination and site.
+    let ask = async |path: &str, cookie: &str, how: &str, more: &[(&str, &str)]| {
+        let names = ["sec-fetch-mode", "sec-fetch-dest", "sec-fetch-site"];
+        let mut headers: Vec<_> = names.into_iter().zip(how.split(' ')).collect();
+        headers.push(("cookie", cookie));
+        headers.extend(more);
+        assert_eq!(get(path, &headers).await.unwrap().status(), 200);
+    };
+    let opened = "navigate document none";
+    ask("/", "", opened, &[]).await;
+    ask("/", &once, opened, &[]).await;
+    ask("/", "styx-size=0x900+", opened, &[]).await;
+    ask("/?role=viewer", &twice, opened, &[]).await;
+    let ahead = [("sec-purpose", "prefetch;prerender")];
+    ask("/", &twice, opened, &ahead).await;
+    for how in [
+        "",
+        "no-cors image same-site",
+        "navigate iframe same-site",
+        "navigate document cross-site",
+    ] {
+        ask("/", &twice, how, &[]).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(g.platform.viewports().len(), before, "nothing may start");
+    let among = format!("a=b; {twice}");
+    ask("/", &among, opened, &[]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(g.platform.viewports()[before..], [(1500, 900), (1, 1)]);
+}
+
+#[tokio::test]
 async fn gamemode_bad_size_400_and_origin_403() {
     let (_e, g) = gw().await;
     let post = |body: Value, origin: Option<&str>| {
