@@ -14,7 +14,7 @@ page went on counting what the proxy held: what the page counts is progress too.
  2 files changed, 113 insertions(+), 9 deletions(-)
 
 diff --git a/crates/selkies/src/ws/client.rs b/crates/selkies/src/ws/client.rs
-index 5b0db13de..ff2c22ad7 100644
+index e410f2459..7af0c2941 100644
 --- a/crates/selkies/src/ws/client.rs
 +++ b/crates/selkies/src/ws/client.rs
 @@ -13,8 +13,8 @@
@@ -93,7 +93,7 @@ index 5b0db13de..ff2c22ad7 100644
          let probed = client.probed_path(now()).unwrap_or(narrow);
          let piece = ((narrow * PIECE_S) as usize).max(PIECE_MIN_BYTES);
          // A frame the path, as it showed last, takes within a piece's time goes whole.
-@@ -2924,6 +2946,45 @@ mod tests {
+@@ -2934,6 +2956,45 @@ mod tests {
          writer.abort();
      }
  
@@ -139,7 +139,7 @@ index 5b0db13de..ff2c22ad7 100644
      /// A frame a paced path takes longer than `PIECE_STARVES_S` to carry starves the audio,
      /// and one past `PIECE_NARROWED_S` narrows it, and its pieces say so; one cut that crosses
      /// within that does neither, and nor does any once the path is no longer paced.
-@@ -3335,6 +3396,38 @@ mod tests {
+@@ -3345,6 +3406,38 @@ mod tests {
          fast.stop();
      }
  
@@ -179,10 +179,10 @@ index 5b0db13de..ff2c22ad7 100644
      async fn a_gzip_capable_client_takes_large_text_compressed() {
          let page = Page::new(3, "controller");
 diff --git a/crates/selkies/src/ws/flight.rs b/crates/selkies/src/ws/flight.rs
-index e5ac8789f..e055df162 100644
+index e7ff6e00a..13b6f7180 100644
 --- a/crates/selkies/src/ws/flight.rs
 +++ b/crates/selkies/src/ws/flight.rs
-@@ -1179,6 +1179,17 @@ impl Flight {
+@@ -1195,6 +1195,17 @@ impl Flight {
              .reduce(f64::max)
      }
  
@@ -200,3 +200,6 @@ index e5ac8789f..e055df162 100644
      /// Whether bulk frames are paced to what the path delivers.
      pub fn paced(&self) -> bool {
          self.paced
+-- 
+2.53.0
+

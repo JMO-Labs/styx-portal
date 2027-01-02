@@ -46,3 +46,6 @@ index 49f3f8077..1c54576b4 100644
              self.black = false;
              self.captured_ns = Some(crate::clock::now_ns());
              return Ok(true);
+-- 
+2.53.0
+

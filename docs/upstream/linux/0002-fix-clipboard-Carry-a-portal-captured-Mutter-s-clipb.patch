@@ -13,10 +13,10 @@ Subject: [PATCH] fix(clipboard): Carry a portal-captured Mutter's clipboard
  5 files changed, 113 insertions(+), 15 deletions(-)
 
 diff --git a/crates/pixelflux/src/wayland/host.rs b/crates/pixelflux/src/wayland/host.rs
-index 954ab4313..1eb66ade6 100644
+index 12271de91..10a0ec53c 100644
 --- a/crates/pixelflux/src/wayland/host.rs
 +++ b/crates/pixelflux/src/wayland/host.rs
-@@ -1381,9 +1381,12 @@ impl HostSession {
+@@ -1383,9 +1383,12 @@ impl HostSession {
                  .and_then(|()| portal::mutter_session_offered())
                  .map_err(|why| format!("host compositor has no wl_output ({why})"))?;
          }
@@ -32,7 +32,7 @@ index 954ab4313..1eb66ade6 100644
          let portal_devices = if state.vk_mgr.is_none() {
              portal::DEVICE_KEYBOARD
          } else {
-@@ -1397,7 +1400,11 @@ impl HostSession {
+@@ -1399,7 +1402,11 @@ impl HostSession {
              None
          } else if !native_capture || portal_devices != 0 {
              match PortalSession::probe() {
@@ -45,7 +45,7 @@ index 954ab4313..1eb66ade6 100644
                  Err(_) if native_capture => None,
                  Err(why) => {
                      return Err(format!(
-@@ -3025,8 +3032,8 @@ pub(crate) struct PortalCtl {
+@@ -3059,8 +3066,8 @@ pub(crate) struct PortalCtl {
  }
  
  impl PortalCtl {
@@ -277,3 +277,6 @@ index 552209cdf..823db101f 100644
  #[tokio::test]
  async fn a_session_without_a_nested_compositor_leaves_the_users_desktop_alone() {
      let (runtime, _listeners) = live_sockets(&["wayland-1", "wayland-0"]);
+-- 
+2.53.0
+

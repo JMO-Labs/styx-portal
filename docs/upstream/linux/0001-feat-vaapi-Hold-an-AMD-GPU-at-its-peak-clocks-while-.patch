@@ -275,7 +275,7 @@ index 000000000..7086e1eed
 +    }
 +}
 diff --git a/crates/pixelflux/src/encoders/vaapi/mod.rs b/crates/pixelflux/src/encoders/vaapi/mod.rs
-index d3afc2c4c..c3b337019 100644
+index be55cebfc..cea283278 100644
 --- a/crates/pixelflux/src/encoders/vaapi/mod.rs
 +++ b/crates/pixelflux/src/encoders/vaapi/mod.rs
 @@ -39,6 +39,7 @@
@@ -373,7 +373,7 @@ index d3afc2c4c..c3b337019 100644
              vendor,
              vce,
              whole_picture_vdenc,
-@@ -1167,6 +1173,8 @@ pub struct VaapiEncoder {
+@@ -1229,6 +1235,8 @@ pub struct VaapiEncoder {
      codec: Codec,
      input: Input,
      device: Arc<Device>,
@@ -382,7 +382,7 @@ index d3afc2c4c..c3b337019 100644
      config: VAConfigID,
      context: VAContextID,
      vpp_config: VAConfigID,
-@@ -1505,6 +1513,11 @@ impl VaapiEncoder {
+@@ -1570,6 +1578,11 @@ impl VaapiEncoder {
              codec,
              input,
              device: Arc::clone(device),
@@ -394,7 +394,7 @@ index d3afc2c4c..c3b337019 100644
              config,
              context: VA_INVALID_ID,
              vpp_config: VA_INVALID_ID,
-@@ -2858,6 +2871,9 @@ impl VaapiEncoder {
+@@ -2927,6 +2940,9 @@ impl VaapiEncoder {
          crf: u32,
          force_idr: bool,
      ) -> Result<Vec<u8>, String> {
@@ -404,3 +404,6 @@ index d3afc2c4c..c3b337019 100644
          if !self.rate.cbr {
              self.qp = self
                  .codec
+-- 
+2.53.0
+

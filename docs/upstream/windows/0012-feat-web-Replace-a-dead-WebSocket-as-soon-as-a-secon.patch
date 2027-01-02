@@ -109,10 +109,10 @@ index cbd4b73ec..1d50b8599 100644
  s.bufferedAmount = 1e6;
  for (let i = 0; i < 30; i++) { s.bufferedAmount -= 1e4; tick(1); }
 diff --git a/web/selkies-web-core/selkies-ws-core.ts b/web/selkies-web-core/selkies-ws-core.ts
-index ffc98aefe..09fff1e76 100644
+index 1a21b9e59..31ee588eb 100644
 --- a/web/selkies-web-core/selkies-ws-core.ts
 +++ b/web/selkies-web-core/selkies-ws-core.ts
-@@ -1022,13 +1022,29 @@ const SENT_PROBE_BUSY_MS = 250;
+@@ -1025,13 +1025,29 @@ const SENT_PROBE_BUSY_MS = 250;
  const SENT_PROBE_RETRY_MS = 2000;
  /**
   * The path watchdog, in one-second ticks of the socket worker in a row with
@@ -146,7 +146,7 @@ index ffc98aefe..09fff1e76 100644
  /**
   * Raw bytes per clipboard chunk, before base64 expansion, and the socket
   * backlog a transfer waits below before queueing the next.
-@@ -8137,25 +8153,53 @@ function noteVideo(d) {
+@@ -8225,25 +8241,53 @@ function noteVideo(d) {
  // too, so silence is first answered with a '_sent,<n>' the server echoes. Ticks
  // are counted, not time: a machine back from sleep gets its echo first. Nothing
  // is due before the first binary message, while a server may hold the page, nor
@@ -209,7 +209,7 @@ index ffc98aefe..09fff1e76 100644
    ws = null;
    self.postMessage({ type: 'close', code: ev.code, reason: ev.reason, wasClean: ev.wasClean });
  }
-@@ -8318,7 +8362,7 @@ function attach() {
+@@ -8406,7 +8450,7 @@ function attach() {
      } else watchPath();
      ws.onmessage = (ev) => {
        let d = ev.data;
@@ -218,3 +218,6 @@ index ffc98aefe..09fff1e76 100644
        if (d instanceof ArrayBuffer) {
          if (!apart) receivedBytes += d.byteLength;
          // A 0x09 piece: joined back into the message it cut (joinPiece).
+-- 
+2.53.0
+
