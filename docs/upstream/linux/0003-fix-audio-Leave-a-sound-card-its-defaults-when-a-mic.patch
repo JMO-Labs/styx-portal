@@ -5,14 +5,23 @@ Subject: [PATCH] fix(audio): Leave a sound card its defaults when a microphone
  starts beside devices made before
 
 ---
- crates/selkies/src/audio/control.rs | 60 ++++++++++++++++++++++++++---
- 1 file changed, 55 insertions(+), 5 deletions(-)
+ crates/selkies/src/audio/control.rs | 61 ++++++++++++++++++++++++++---
+ 1 file changed, 55 insertions(+), 6 deletions(-)
 
 diff --git a/crates/selkies/src/audio/control.rs b/crates/selkies/src/audio/control.rs
-index 64131b4d3..b8cc05e00 100644
+index c6fd14a05..24a76f373 100644
 --- a/crates/selkies/src/audio/control.rs
 +++ b/crates/selkies/src/audio/control.rs
-@@ -711,7 +711,6 @@ impl AudioControl {
+@@ -657,7 +657,7 @@ impl AudioControl {
+     /// A sound card's sink belongs to the sound server and must not be impersonated by a null
+     /// sink while the card is disconnected. Other capture sinks can be provisioned here.
+     async fn provide_capture_sink(&mut self, name: &str) -> Option<bool> {
+-        if name.starts_with("alsa_") || name.starts_with("bluez_") {
++        if is_card(name) {
+             return self
+                 .sinks()
+                 .await
+@@ -726,7 +726,6 @@ impl AudioControl {
      /// Make the captured sink again, which a sound server that restarted comes back without. One
      /// named as a sound card's is left to the server, which has it again with the card.
      pub async fn restore_capture_sink(&mut self, audio_device_name: &str) -> bool {
@@ -20,8 +29,8 @@ index 64131b4d3..b8cc05e00 100644
          !is_card(&capture_sink_name(Some(audio_device_name)))
              && self.ensure_capture_sink(Some(audio_device_name)).await
      }
-@@ -871,6 +870,10 @@ impl AudioControl {
-     /// sources fails. The PCM data
+@@ -886,6 +885,10 @@ impl AudioControl {
+     /// sources fails, or the capture's sink is unavailable. The PCM data
      /// plane (pcmflux `AudioPlayback` into the `input` sink) belongs to the caller.
      ///
 +    /// A default that is a sound card's stays where the device it would give way to was there
@@ -31,27 +40,27 @@ index 64131b4d3..b8cc05e00 100644
      /// Idempotent: an existing `SelkiesVirtualMic` is reused, so the websockets mic path and the
      /// WebRTC mic playback never double-load the module when both are live. With
      /// `is_pcmflux_capturing`, pcmflux's record stream is verified to sit on a valid capture
-@@ -888,10 +891,16 @@ impl AudioControl {
+@@ -903,11 +906,16 @@ impl AudioControl {
          let direct_source = self.is_direct_capture_source(audio_device_name).await;
          let output_sink = capture_sink_name(audio_device_name);
          self.ensure_null_sink(VIRTUAL_MIC_SINK, 2).await;
 +        let (default_sink, default_source) = self.default_devices().await;
 +        let on_card = |default: Option<String>| default.is_some_and(|name| is_card(&name));
-         if direct_source == Some(false) {
--            self.ensure_null_sink(&output_sink, capture_channels())
--                .await;
--            if self.set_default_sink(&output_sink).await {
-+            let sink_was_there = self
-+                .provide_null_sink(&output_sink, capture_channels())
-+                .await
-+                == Some(false);
-+            if sink_was_there && on_card(default_sink) {
+         if direct_source == Some(false)
+-            && self.provide_capture_sink(&output_sink).await.is_some()
+-            && self.set_default_sink(&output_sink).await
++            && let Some(created) = self.provide_capture_sink(&output_sink).await
+         {
+-            debug!(target: "audio", "Set system default sink to '{output_sink}'.");
++            if !created && on_card(default_sink) {
 +                debug!(target: "audio", "The sound card stays the default sink beside '{output_sink}'.");
 +            } else if self.set_default_sink(&output_sink).await {
-                 debug!(target: "audio", "Set system default sink to '{output_sink}'.");
-             }
++                debug!(target: "audio", "Set system default sink to '{output_sink}'.");
++            }
          }
-@@ -908,7 +917,9 @@ impl AudioControl {
+         let existing = self
+             .sources()
+@@ -922,7 +930,9 @@ impl AudioControl {
                  {
                      warn!(target: "audio", "Existing source '{}' is linked to '{master}', not '{VIRTUAL_MIC_MASTER}'.", existing.name);
                  }
@@ -62,7 +71,7 @@ index 64131b4d3..b8cc05e00 100644
                  (existing.owner_module, false)
              }
              None => {
-@@ -943,6 +954,11 @@ impl AudioControl {
+@@ -957,6 +967,11 @@ impl AudioControl {
      }
  }
  
@@ -74,7 +83,7 @@ index 64131b4d3..b8cc05e00 100644
  /// One-shot [`AudioControl::ensure_capture_sink`] over a short-lived connection.
  pub async fn ensure_capture_sink(audio_device_name: Option<&str>, client_name: &str) -> bool {
      let mut control = AudioControl::new(client_name);
-@@ -1505,6 +1521,40 @@ pub(super) mod tests {
+@@ -1593,6 +1608,40 @@ pub(super) mod tests {
          ctl.close().await;
      }
  
@@ -115,3 +124,6 @@ index 64131b4d3..b8cc05e00 100644
      #[tokio::test]
      async fn recorders_lists_uncorked_streams_of_the_virtual_source_only() {
          install_test_settings();
+-- 
+2.53.0
+

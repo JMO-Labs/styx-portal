@@ -9,11 +9,11 @@ Subject: [PATCH] fix(input): Keep a session's keyboard and pointer off the
  1 file changed, 19 insertions(+), 2 deletions(-)
 
 diff --git a/crates/pixelflux/src/uinput.rs b/crates/pixelflux/src/uinput.rs
-index cd345ba4d..d28f11d5a 100644
+index b9d0c9210..5471854ae 100644
 --- a/crates/pixelflux/src/uinput.rs
 +++ b/crates/pixelflux/src/uinput.rs
-@@ -144,9 +144,20 @@ struct InputEvent {
-     value: i32,
+@@ -163,9 +163,20 @@ pub(crate) fn test_events(bytes: &[u8]) -> Vec<(u16, u16, i32)> {
+         .collect()
  }
  
 -/// Whether this process can create kernel input devices.
@@ -35,7 +35,7 @@ index cd345ba4d..d28f11d5a 100644
  }
  
  /// Declare absolute axis `code` over `minimum..=maximum`.
-@@ -484,6 +495,12 @@ mod tests {
+@@ -508,6 +519,12 @@ mod tests {
      ///
      /// The emulator's ioctl log is a buffered `FILE*` this process cannot flush,
      /// so the assertion is on the event stream, which it writes straight through.
@@ -48,3 +48,6 @@ index cd345ba4d..d28f11d5a 100644
      #[test]
      #[ignore]
      fn emitted_events_reach_the_device_byte_for_byte() {
+-- 
+2.53.0
+

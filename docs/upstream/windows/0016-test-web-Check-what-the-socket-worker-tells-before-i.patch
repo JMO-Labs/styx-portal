@@ -26,3 +26,6 @@ index 1d50b8599..0886c54fe 100644
  startWorker(workerSource(readSource(CORE), 'SOCKET_WORKER_SRC'), 'socket-worker.js', scope);
  
  /** Opens a socket, `streaming` once its first binary message came. */
+-- 
+2.53.0
+
