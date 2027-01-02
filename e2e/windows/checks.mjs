@@ -254,12 +254,11 @@ const CASES = {
       for (let i = 0; i < 60 && want1.join('x') === '300x150'; i++) { await p.waitForTimeout(250); want1 = await frameSize(p); }
       const q = await p.context().newPage();
       await q.setViewportSize({ width: 1280, height: 800 });
+      // Over WebSockets the page sizes its canvas before a picture: only the event tells of one.
+      await q.addInitScript(() => addEventListener('selkiesStreamShown', () => { self.__shown = true; }, { once: true }));
       const t0 = Date.now();
       await q.goto(`${URL}#display2`);
-      let got = [0, 0];
-      while (Date.now() - t0 < 30000 && !(got[0] === 1280 && got[1] === 800)) {
-        await q.waitForTimeout(250); got = await frameSize(q);
-      }
+      const shown = await q.waitForFunction(() => self.__shown, null, { timeout: 30000 }).then(() => true, () => false);
       const ms = Date.now() - t0;
       await q.waitForTimeout(3000);
       const [first, second] = [await frameSize(p), await frameSize(q)];
@@ -276,8 +275,8 @@ const CASES = {
         if (now !== '1280x720') strayed.push(`${now} at ${i * 400} ms`);
         await p.waitForTimeout(400);
       }
-      const pass = second.join('x') === '1280x800' && first.join('x') === want1.join('x') && resized.pass && main.pass && !strayed.length;
-      return { pass, ms, strayed: strayed.length, stray: strayed[0], want1: want1.join('x'), first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms, reconnects: resized.reconnects };
+      const pass = shown && second.join('x') === '1280x800' && first.join('x') === want1.join('x') && resized.pass && main.pass && !strayed.length;
+      return { pass, shown, ms, strayed: strayed.length, stray: strayed[0], want1: want1.join('x'), first: first.join('x'), second: second.join('x'), resized: resized.got, resizeMs: resized.ms, reconnects: resized.reconnects };
     } finally { await b.close(); }
   },
 };
