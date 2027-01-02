@@ -100,6 +100,11 @@
         <!-- StyxVDA drops every display when the agent's 1 s keepalive is silent this long (its
              default, 3 s, is tight under a game's load); a closed handle drops them anyway. -->
         <RegistryValue Root="HKLM" Key="SOFTWARE\Styx\StyxVDA" Name="watchdog" Type="integer" Value="15" />
+        <!-- Windows 11 fades the desktop in from black after every display change, over 2 s, and a
+             stream opening on an unlocked desktop waits for it. The window manager reads this when
+             it starts, so it counts from the next restart of Windows. Display changes made at the
+             PC lose the fade too. Older builds ignore the value. -->
+        <RegistryValue Root="HKLM" Key="SOFTWARE\Microsoft\Windows\Dwm" Name="ForceDisableModeChangeAnimation" Type="integer" Value="1" />
       </Component>
     </ComponentGroup>
   </Fragment>
